@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sheetflow-v2';
+const CACHE_NAME = 'sheetflow-v3';
 
 const PRECACHE_ASSETS = [
   './',

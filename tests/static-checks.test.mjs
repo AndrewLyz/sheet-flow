@@ -78,7 +78,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
 
 test('Slice 6: sw.js implements versioned Cache-First with ./ relative precache paths', () => {
   const sw = readText('sw.js');
-  assert.ok(/CACHE_NAME\s*=\s*['"]sheetflow-v2['"]/.test(sw));
+  assert.ok(/CACHE_NAME\s*=\s*['"]sheetflow-v\d+['"]/.test(sw));
   assert.ok(sw.includes('./index.html'));
   assert.ok(sw.includes('./styles.css'));
   assert.ok(sw.includes('./app.js'));
