@@ -57,6 +57,7 @@ body {
   padding: 0;
   max-width: 100%;
   overflow-x: hidden;
+  touch-action: manipulation;
   background: var(--bg);
   color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang TC", "Noto Sans TC", sans-serif;
@@ -69,6 +70,12 @@ input,
 select {
   font-family: inherit;
   color: inherit;
+}
+
+button {
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 input {

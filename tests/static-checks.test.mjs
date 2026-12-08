@@ -62,6 +62,7 @@ test('Slice 6: icons are solid opaque PNGs at 192x192 and 512x512', () => {
 test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths', () => {
   const html = readText('index.html');
   assert.ok(html.includes('viewport-fit=cover'));
+  assert.ok(html.includes('user-scalable=no'));
   assert.ok(html.includes('apple-mobile-web-app-capable'));
   assert.ok(html.includes('apple-mobile-web-app-status-bar-style'));
   assert.ok(html.includes('apple-touch-icon'));
@@ -79,6 +80,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   const css = readText('styles.css');
   assert.ok(css.includes('overflow-x: hidden'));
   assert.ok(css.includes('minmax(0, 1fr)'));
+  assert.ok(css.includes('touch-action: manipulation'));
 });
 
 test('Slice 6: sw.js implements versioned Cache-First with ./ relative precache paths', () => {

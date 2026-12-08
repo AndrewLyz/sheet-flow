@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '1.01.1.0';
+export const APP_VERSION = '1.01.1.1';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
   '餐飲',
@@ -1530,6 +1530,12 @@ function initBrowserApp() {
       void runBackgroundSync();
     }
   });
+
+  document.addEventListener(
+    'gesturestart',
+    (event) => event.preventDefault(),
+    { passive: false },
+  );
 
   if ('serviceWorker' in navigator) {
     const hadController = Boolean(navigator.serviceWorker.controller);
