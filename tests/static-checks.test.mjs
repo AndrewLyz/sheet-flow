@@ -84,11 +84,11 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
 test('Slice 6: sw.js implements versioned Cache-First with ./ relative precache paths', () => {
   const sw = readText('sw.js');
   const app = readText('app.js');
-  const swVersionMatch = sw.match(/const\s+APP_VERSION\s*=\s*['"](\d+\.\d{2}\.\d+)['"]/);
-  assert.ok(swVersionMatch, 'sw.js must define APP_VERSION in x.xx.x format');
+  const swVersionMatch = sw.match(/const\s+APP_VERSION\s*=\s*['"](\d+\.\d{2}\.\d+\.\d+)['"]/);
+  assert.ok(swVersionMatch, 'sw.js must define APP_VERSION in x.xx.x.x format');
   assert.ok(/CACHE_NAME\s*=\s*`sheetflow-v\$\{APP_VERSION\}`/.test(sw), 'CACHE_NAME must use APP_VERSION');
-  const appVersionMatch = app.match(/export\s+const\s+APP_VERSION\s*=\s*['"](\d+\.\d{2}\.\d+)['"]/);
-  assert.ok(appVersionMatch, 'app.js must export APP_VERSION in x.xx.x format');
+  const appVersionMatch = app.match(/export\s+const\s+APP_VERSION\s*=\s*['"](\d+\.\d{2}\.\d+\.\d+)['"]/);
+  assert.ok(appVersionMatch, 'app.js must export APP_VERSION in x.xx.x.x format');
   assert.equal(appVersionMatch[1], swVersionMatch[1], 'app.js and sw.js APP_VERSION must match');
   assert.ok(sw.includes('./index.html'));
   assert.ok(sw.includes('./styles.css'));
