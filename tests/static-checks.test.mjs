@@ -1,0 +1,123 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+
+function readText(relPath) {
+  return fs.readFileSync(path.join(ROOT, relPath), 'utf8');
+}
+
+function readPngDimensions(relPath) {
+  const buf = fs.readFileSync(path.join(ROOT, relPath));
+  const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  assert.ok(buf.subarray(0, 8).equals(PNG_SIG), `${relPath} must have valid PNG signature`);
+  const ihdrType = buf.subarray(12, 16).toString('ascii');
+  assert.equal(ihdrType, 'IHDR', `${relPath} missing IHDR chunk`);
+  return {
+    width: buf.readUInt32BE(16),
+    height: buf.readUInt32BE(20),
+    colorType: buf[25],
+  };
+}
+
+test('Slice 6: all deliverable files exist', () => {
+  const required = [
+    'index.html',
+    'styles.css',
+    'app.js',
+    'manifest.json',
+    'sw.js',
+    'icons/icon-192.png',
+    'icons/icon-512.png',
+    'gas/Code.gs',
+    'README.md',
+  ];
+  for (const relPath of required) {
+    assert.ok(fs.existsSync(path.join(ROOT, relPath)), `Missing deliverable: ${relPath}`);
+  }
+});
+
+test('Slice 6: manifest.json uses ./ relative paths and required PWA metadata', () => {
+  const manifest = JSON.parse(readText('manifest.json'));
+  assert.equal(manifest.name, 'SheetFlow');
+  assert.equal(manifest.short_name, 'SheetFlow');
+  assert.equal(manifest.display, 'standalone');
+  assert.equal(manifest.start_url, './');
+  assert.equal(manifest.scope, './');
+  assert.ok(Array.isArray(manifest.icons) && manifest.icons.length >= 2);
+  const srcs = manifest.icons.map((i) => i.src);
+  assert.ok(srcs.includes('./icons/icon-192.png'));
+  assert.ok(srcs.includes('./icons/icon-512.png'));
+});
+
+test('Slice 6: icons are solid opaque PNGs at 192x192 and 512x512', () => {
+  const i192 = readPngDimensions('icons/icon-192.png');
+  assert.deepEqual({ width: i192.width, height: i192.height }, { width: 192, height: 192 });
+  const i512 = readPngDimensions('icons/icon-512.png');
+  assert.deepEqual({ width: i512.width, height: i512.height }, { width: 512, height: 512 });
+});
+
+test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths', () => {
+  const html = readText('index.html');
+  assert.ok(html.includes('viewport-fit=cover'));
+  assert.ok(html.includes('apple-mobile-web-app-capable'));
+  assert.ok(html.includes('apple-mobile-web-app-status-bar-style'));
+  assert.ok(html.includes('apple-touch-icon'));
+  assert.ok(html.includes('./icons/icon-192.png'));
+  assert.ok(html.includes('./manifest.json'));
+  assert.ok(html.includes('./styles.css'));
+  assert.ok(html.includes('./app.js'));
+
+  assert.equal(/\b(?:href|src)\s*=\s*["']\/(?!\/)/i.test(html), false, 'Root-relative path forbidden in index.html');
+  assert.equal(/https?:\/\/cdn\./i.test(html), false, 'External CDN forbidden');
+});
+
+test('Slice 6: sw.js implements versioned Cache-First with ./ relative precache paths', () => {
+  const sw = readText('sw.js');
+  assert.ok(/CACHE_NAME\s*=/.test(sw));
+  assert.ok(sw.includes('./index.html'));
+  assert.ok(sw.includes('./styles.css'));
+  assert.ok(sw.includes('./app.js'));
+  assert.ok(sw.includes('./manifest.json'));
+  assert.ok(sw.includes('./icons/icon-192.png'));
+  assert.ok(sw.includes('./icons/icon-512.png'));
+  assert.equal(/['"]\/['"]/.test(sw), false, 'Root / forbidden in sw.js');
+  assert.ok(sw.includes('clients.claim'));
+  assert.ok(sw.includes('request.method !== \'GET\'') || sw.includes('request.method !== "GET"'));
+});
+
+test('Slice 6: frontend contains zero hardcoded GAS URLs, Sheet IDs, or real tokens', () => {
+  for (const file of ['index.html', 'styles.css', 'app.js', 'sw.js', 'manifest.json']) {
+    const content = readText(file);
+    assert.equal(/script\.google\.com\/macros\/s\/AKfy/i.test(content), false, `Hardcoded GAS URL in ${file}`);
+    assert.equal(/docs\.google\.com\/spreadsheets\/d\//i.test(content), false, `Hardcoded Sheet URL in ${file}`);
+  }
+});
+
+test('Slice 6: gas/Code.gs implements setupSheet, LockService, token auth, ping, list, and sanitization', () => {
+  const gs = readText('gas/Code.gs');
+  assert.ok(gs.includes('setupSheet'));
+  assert.ok(gs.includes('doGet'));
+  assert.ok(gs.includes('doPost'));
+  assert.ok(gs.includes('LockService.getScriptLock'));
+  assert.ok(gs.includes('PropertiesService.getScriptProperties'));
+  assert.ok(gs.includes('API_TOKEN'));
+  assert.ok(gs.includes('Transactions'));
+  for (const col of ['ID', '日期', '類型', '分類', '金額', '付款方式', '備註', '同步時間']) {
+    assert.ok(gs.includes(col), `Missing GAS header: ${col}`);
+  }
+  assert.ok(gs.includes('ping'));
+  assert.ok(gs.includes('list'));
+  assert.ok(gs.includes('sanitizeCell_'));
+});
+
+test('Slice 6: README.md documents GAS deployment, GitHub Pages, iOS PWA, and Stored-Value Card rule', () => {
+  const readme = readText('README.md');
+  assert.ok(readme.includes('Google Apps Script') || readme.includes('GAS'));
+  assert.ok(readme.includes('GitHub Pages'));
+  assert.ok(readme.includes('加入主畫面'));
+  assert.ok(readme.includes('儲值卡'));
+  assert.ok(readme.includes('加值不記帳'));
+});

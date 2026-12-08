@@ -1,0 +1,511 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  EXPENSE_CATEGORIES,
+  INCOME_CATEGORIES,
+  PAYMENT_METHODS,
+  formatLocalDate,
+  formatCurrency,
+  validateGasUrl,
+  createAmountKeypad,
+  createLedgerStore,
+  createSyncEngine,
+} from '../app.js';
+
+function createMemoryStorage(initial = {}) {
+  const map = new Map(Object.entries(initial));
+  return {
+    getItem(key) {
+      return map.has(key) ? map.get(key) : null;
+    },
+    setItem(key, value) {
+      map.set(key, String(value));
+    },
+    removeItem(key) {
+      map.delete(key);
+    },
+  };
+}
+
+test('Slice 1: exports expected domain catalogs and helper formatters', () => {
+  assert.deepEqual(EXPENSE_CATEGORIES, [
+    '餐飲',
+    '交通',
+    '購物',
+    '日用',
+    '娛樂',
+    '居家',
+    '醫療',
+    '其他',
+  ]);
+  assert.deepEqual(INCOME_CATEGORIES, ['薪資', '獎金', '投資', '副業', '其他']);
+  assert.deepEqual(PAYMENT_METHODS, ['現金', '信用卡', '行動支付', '儲值卡', '轉帳']);
+
+  assert.equal(formatLocalDate(new Date(2026, 11, 8, 23, 50, 0)), '2026-12-08');
+  assert.equal(formatLocalDate(new Date(2026, 0, 5, 0, 15, 0)), '2026-01-05');
+  assert.equal(formatCurrency(0), '0');
+  assert.equal(formatCurrency(12500), '12,500');
+
+  assert.equal(
+    validateGasUrl('  https://script.google.com/macros/s/demo/exec  '),
+    'https://script.google.com/macros/s/demo/exec',
+  );
+  assert.equal(validateGasUrl('http://example.com/exec'), null);
+  assert.equal(validateGasUrl('not-a-url'), null);
+  assert.equal(validateGasUrl(''), null);
+});
+
+test('Slice 1: createAmountKeypad handles integer TWD digits, leading zero, max 8 digits, backspace, and clear', () => {
+  const keypad = createAmountKeypad();
+  assert.equal(keypad.getValue(), 0);
+  assert.equal(keypad.formatDisplay(), '0');
+
+  // Leading zero and non-digits ignored
+  keypad.pressDigit('0');
+  assert.equal(keypad.getValue(), 0);
+  keypad.pressDigit('.');
+  keypad.pressDigit('+');
+  keypad.pressDigit('a');
+  assert.equal(keypad.getValue(), 0);
+
+  // Digits & formatting
+  keypad.pressDigit('1');
+  keypad.pressDigit('2');
+  keypad.pressDigit('5');
+  keypad.pressDigit('0');
+  assert.equal(keypad.getValue(), 1250);
+  assert.equal(keypad.formatDisplay(), '1,250');
+
+  // Backspace back to zero
+  keypad.backspace();
+  assert.equal(keypad.getValue(), 125);
+  keypad.backspace();
+  keypad.backspace();
+  keypad.backspace();
+  assert.equal(keypad.getValue(), 0);
+  keypad.backspace();
+  assert.equal(keypad.getValue(), 0);
+
+  // Max 8 digits protection (99,999,999)
+  for (const ch of ['9', '8', '7', '6', '5', '4', '3', '2', '1']) {
+    keypad.pressDigit(ch);
+  }
+  assert.equal(keypad.getValue(), 98765432);
+  assert.equal(keypad.formatDisplay(), '98,765,432');
+
+  // Clear resets to 0
+  keypad.clear();
+  assert.equal(keypad.getValue(), 0);
+  assert.equal(keypad.formatDisplay(), '0');
+});
+
+test('Slice 2: createLedgerStore manages BYOC config, corrupted storage recovery, clearConfig, and lastPaymentMethod', () => {
+  const storage = createMemoryStorage({
+    sheetflow_config: '{broken-json',
+    sheetflow_queue: 'not-an-array',
+    sheetflow_prefs: '"bad"',
+  });
+  const store = createLedgerStore({
+    storage,
+    clock: () => '2026-12-08T14:00:00.000Z',
+    idGenerator: () => 'id-1',
+  });
+
+  // Graceful fallback on corrupted storage
+  assert.deepEqual(store.getConfig(), { gasUrl: '', token: '' });
+  assert.equal(store.hasValidConfig(), false);
+  assert.equal(store.getLastPaymentMethod(), '現金');
+
+  // Rejects invalid URL or blank token
+  assert.throws(() => store.saveConfig({ gasUrl: 'http://insecure.example/exec', token: 'abc' }));
+  assert.throws(() => store.saveConfig({ gasUrl: 'https://script.google.com/macros/s/demo/exec', token: '   ' }));
+
+  // Saves valid trimmed config
+  const saved = store.saveConfig({
+    gasUrl: '  https://script.google.com/macros/s/demo/exec  ',
+    token: '  secret-token-123  ',
+  });
+  assert.deepEqual(saved, {
+    gasUrl: 'https://script.google.com/macros/s/demo/exec',
+    token: 'secret-token-123',
+  });
+  assert.equal(store.hasValidConfig(), true);
+  assert.deepEqual(store.getConfig(), saved);
+
+  // Payment method preference
+  store.setLastPaymentMethod('儲值卡');
+  assert.equal(store.getLastPaymentMethod(), '儲值卡');
+  store.setLastPaymentMethod('不存在的方式');
+  assert.equal(store.getLastPaymentMethod(), '儲值卡');
+
+  // clearConfig clears credentials without throwing
+  store.clearConfig();
+  assert.equal(store.hasValidConfig(), false);
+  assert.deepEqual(store.getConfig(), { gasUrl: '', token: '' });
+});
+
+test('Slice 3: createLedgerStore validates transactions and manages Sync Queue lifecycle', () => {
+  let seq = 0;
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({
+    storage,
+    clock: () => `2026-12-08T12:00:0${seq}.000Z`,
+    idGenerator: () => `tx-${++seq}`,
+  });
+
+  // Validation guards
+  assert.throws(() =>
+    store.addTransaction({
+      date: '2026-12-08',
+      type: '支出',
+      category: '餐飲',
+      amount: 0,
+      paymentMethod: '現金',
+    }),
+  );
+  assert.throws(() =>
+    store.addTransaction({
+      date: '2026-12-08',
+      type: '轉帳',
+      category: '餐飲',
+      amount: 100,
+      paymentMethod: '現金',
+    }),
+  );
+  assert.throws(() =>
+    store.addTransaction({
+      date: '2026-12-08',
+      type: '支出',
+      category: '薪資',
+      amount: 100,
+      paymentMethod: '現金',
+    }),
+  );
+  assert.throws(() =>
+    store.addTransaction({
+      date: '2026/12/08',
+      type: '支出',
+      category: '餐飲',
+      amount: 100,
+      paymentMethod: '現金',
+    }),
+  );
+
+  // Valid transaction creation + remembers payment method
+  const tx1 = store.addTransaction({
+    date: '2026-12-08',
+    type: '支出',
+    category: '餐飲',
+    amount: 185,
+    paymentMethod: '儲值卡',
+    note: '  捷運早餐  ',
+  });
+  assert.equal(tx1.id, 'tx-1');
+  assert.equal(tx1.note, '捷運早餐');
+  assert.equal(tx1.syncStatus, 'pending');
+  assert.equal(store.getLastPaymentMethod(), '儲值卡');
+  assert.equal(store.getQueue().length, 1);
+
+  const tx2 = store.addTransaction({
+    date: '2026-12-08',
+    type: '收入',
+    category: '薪資',
+    amount: 50000,
+    paymentMethod: '轉帳',
+    note: '',
+  });
+  assert.equal(store.getQueue().length, 2);
+
+  // markFailed & retryQueueItem
+  store.markFailed([tx1.id], 'Token 驗證失敗');
+  let queue = store.getQueue();
+  assert.equal(queue[0].syncStatus, 'failed');
+  assert.equal(queue[0].lastError, 'Token 驗證失敗');
+
+  store.retryQueueItem(tx1.id);
+  queue = store.getQueue();
+  assert.equal(queue[0].syncStatus, 'pending');
+  assert.equal(queue[0].lastError, '');
+
+  // markSynced removes from queue and moves into remote cache for immediate visibility
+  store.markSynced([tx1.id]);
+  assert.deepEqual(
+    store.getQueue().map((item) => item.id),
+    [tx2.id],
+  );
+
+  // discardQueueItem removes unsynced item from queue
+  store.discardQueueItem(tx2.id);
+  assert.equal(store.getQueue().length, 0);
+});
+
+test('Slice 4: createLedgerStore merges remote month with queue by transaction date, deduplicates, and computes breakdown', () => {
+  let seq = 0;
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({
+    storage,
+    clock: () => `2026-12-08T10:00:0${++seq}.000Z`,
+    idGenerator: () => `local-${seq}`,
+  });
+
+  // Backdated offline transaction in November
+  const novTx = store.addTransaction({
+    date: '2026-11-29',
+    type: '支出',
+    category: '交通',
+    amount: 300,
+    paymentMethod: '儲值卡',
+    note: '跨月補記',
+  });
+
+  // Two December offline transactions
+  const decTx1 = store.addTransaction({
+    date: '2026-12-05',
+    type: '支出',
+    category: '餐飲',
+    amount: 200,
+    paymentMethod: '現金',
+    note: '午餐',
+  });
+  const decTx2 = store.addTransaction({
+    date: '2026-12-08',
+    type: '支出',
+    category: '購物',
+    amount: 600,
+    paymentMethod: '信用卡',
+    note: '外套',
+  });
+  store.markFailed([decTx2.id], '網路逾時');
+
+  // Remote December fetch contains decTx1 (already synced in sheet) + one remote income & one remote food
+  store.applyRemoteMonth('2026-12', [
+    {
+      id: decTx1.id,
+      date: '2026-12-05',
+      type: '支出',
+      category: '餐飲',
+      amount: 200,
+      paymentMethod: '現金',
+      note: '午餐',
+    },
+    {
+      id: 'remote-inc-1',
+      date: '2026-12-01',
+      type: '收入',
+      category: '薪資',
+      amount: 5000,
+      paymentMethod: '轉帳',
+      note: '十二月薪水',
+    },
+    {
+      id: 'remote-exp-2',
+      date: '2026-12-07',
+      type: '支出',
+      category: '餐飲',
+      amount: 200,
+      paymentMethod: '行動支付',
+      note: '晚餐',
+    },
+  ]);
+
+  // decTx1 should be deduplicated out of local queue
+  assert.deepEqual(
+    store.getQueue().map((item) => item.id),
+    [novTx.id, decTx2.id],
+  );
+
+  // December view: expenses = 600 (購物) + 200 (餐飲 remote) + 200 (餐飲 decTx1) = 1000, income = 5000, balance = 4000
+  const decView = store.getMonthView('2026-12');
+  assert.equal(decView.month, '2026-12');
+  assert.equal(decView.totalExpense, 1000);
+  assert.equal(decView.totalIncome, 5000);
+  assert.equal(decView.balance, 4000);
+  assert.equal(decView.totalQueueCount, 2);
+  assert.equal(decView.pendingQueueCount, 1);
+
+  assert.deepEqual(decView.expenseBreakdown, [
+    { category: '購物', amount: 600, percentage: 60 },
+    { category: '餐飲', amount: 400, percentage: 40 },
+  ]);
+
+  // Sorted descending by date
+  assert.deepEqual(
+    decView.transactions.map((tx) => tx.id),
+    [decTx2.id, 'remote-exp-2', decTx1.id, 'remote-inc-1'],
+  );
+  assert.equal(decView.transactions[0].syncStatus, 'failed');
+  assert.equal(decView.transactions[2].syncStatus, 'synced');
+
+  // November view captures the backdated offline transaction
+  const novView = store.getMonthView('2026-11');
+  assert.equal(novView.totalExpense, 300);
+  assert.equal(novView.totalIncome, 0);
+  assert.equal(novView.balance, -300);
+  assert.deepEqual(
+    novView.transactions.map((tx) => tx.id),
+    [novTx.id],
+  );
+});
+
+test('Slice 5: createSyncEngine handles testConnection, text/plain POST, re-entrancy lock, offline vs auth failure, and refreshMonth', async () => {
+  let seq = 0;
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({
+    storage,
+    clock: () => '2026-12-08T14:00:00.000Z',
+    idGenerator: () => `tx-${++seq}`,
+  });
+
+  // Unconfigured skip
+  let fetchCalls = [];
+  let online = true;
+  const engine = createSyncEngine({
+    store,
+    isOnline: () => online,
+    fetchImpl: async (url, options = {}) => {
+      fetchCalls.push({ url, options });
+      if (url.includes('action=ping')) {
+        return {
+          ok: true,
+          async json() {
+            return { ok: true, action: 'ping', sheetName: 'Transactions', serverTime: '2026-12-08T14:00:00Z' };
+          },
+        };
+      }
+      if (url.includes('action=list')) {
+        return {
+          ok: true,
+          async json() {
+            return {
+              ok: true,
+              month: '2026-12',
+              transactions: [
+                {
+                  id: 'tx-1',
+                  date: '2026-12-08',
+                  type: '支出',
+                  category: '餐飲',
+                  amount: 120,
+                  paymentMethod: '現金',
+                  note: '牛肉麵',
+                },
+              ],
+            };
+          },
+        };
+      }
+      // POST
+      await new Promise((r) => setTimeout(r, 15));
+      const payload = JSON.parse(options.body);
+      return {
+        ok: true,
+        async json() {
+          return {
+            ok: true,
+            insertedIds: payload.transactions.slice(0, 1).map((t) => t.id),
+            duplicateIds: payload.transactions.slice(1).map((t) => t.id),
+          };
+        },
+      };
+    },
+  });
+
+  // testConnection validates before fetch
+  const invalidTest = await engine.testConnection({ gasUrl: 'http://bad', token: 'abc' });
+  assert.equal(invalidTest.ok, false);
+  assert.equal(fetchCalls.length, 0);
+
+  const validTest = await engine.testConnection({
+    gasUrl: 'https://script.google.com/macros/s/demo/exec',
+    token: 'tok-123',
+  });
+  assert.equal(validTest.ok, true);
+  assert.equal(validTest.sheetName, 'Transactions');
+  assert.equal(fetchCalls[0].options.redirect, 'follow');
+  assert.ok(fetchCalls[0].url.includes('action=ping'));
+  assert.ok(fetchCalls[0].url.includes('token=tok-123'));
+
+  // Offline transaction before saving config stays pending
+  const tx1 = store.addTransaction({
+    date: '2026-12-08',
+    type: '支出',
+    category: '餐飲',
+    amount: 120,
+    paymentMethod: '現金',
+    note: '牛肉麵',
+  });
+  const skipped = await engine.syncPending();
+  assert.equal(skipped.skipped, true);
+  assert.equal(store.getQueue().length, 1);
+
+  // Save config & add a second item, test re-entrancy lock on concurrent syncPending calls
+  store.saveConfig({
+    gasUrl: 'https://script.google.com/macros/s/demo/exec',
+    token: 'tok-123',
+  });
+  store.addTransaction({
+    date: '2026-12-08',
+    type: '支出',
+    category: '交通',
+    amount: 30,
+    paymentMethod: '儲值卡',
+    note: '公車',
+  });
+
+  fetchCalls = [];
+  const p1 = engine.syncPending();
+  const p2 = engine.syncPending();
+  assert.equal(p1, p2);
+  const res = await p1;
+  assert.equal(res.ok, true);
+  assert.equal(res.syncedCount, 2);
+  assert.equal(fetchCalls.length, 1);
+  assert.equal(fetchCalls[0].options.method, 'POST');
+  assert.equal(fetchCalls[0].options.redirect, 'follow');
+  assert.equal(fetchCalls[0].options.headers['Content-Type'], 'text/plain;charset=utf-8');
+  assert.equal(store.getQueue().length, 0);
+
+  // Refresh month fetches from GAS list
+  const refreshed = await engine.refreshMonth('2026-12');
+  assert.equal(refreshed.ok, true);
+  assert.equal(refreshed.view.totalExpense, 120);
+  assert.equal(refreshed.view.transactions[0].id, tx1.id);
+
+  // Network error keeps item as pending (does not mark failed)
+  const offlineEngine = createSyncEngine({
+    store,
+    isOnline: () => true,
+    fetchImpl: async () => {
+      throw new Error('Network down');
+    },
+  });
+  const tx3 = store.addTransaction({
+    date: '2026-12-08',
+    type: '支出',
+    category: '日用',
+    amount: 99,
+    paymentMethod: '現金',
+  });
+  const netFail = await offlineEngine.syncPending();
+  assert.equal(netFail.ok, false);
+  assert.equal(netFail.offline, true);
+  assert.equal(store.getQueue().find((i) => i.id === tx3.id).syncStatus, 'pending');
+
+  // Server auth rejection marks item as failed with reason
+  const authRejectEngine = createSyncEngine({
+    store,
+    isOnline: () => true,
+    fetchImpl: async () => ({
+      ok: true,
+      async json() {
+        return { ok: false, error: 'UNAUTHORIZED', message: 'Token 驗證失敗' };
+      },
+    }),
+  });
+  const authFail = await authRejectEngine.syncPending();
+  assert.equal(authFail.ok, false);
+  const failedItem = store.getQueue().find((i) => i.id === tx3.id);
+  assert.equal(failedItem.syncStatus, 'failed');
+  assert.equal(failedItem.lastError, 'Token 驗證失敗');
+});

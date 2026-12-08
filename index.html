@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>SheetFlow — 個人極速記帳</title>
+  <meta name="description" content="SheetFlow 個人單手記帳 PWA，即時同步 Google Sheets">
+  <meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="SheetFlow">
+  <link rel="apple-touch-icon" sizes="192x192" href="./icons/icon-192.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Toast 回饋 -->
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+    <!-- 分頁 1：快速記帳（預設首頁） -->
+    <section id="view-capture" class="view view-capture" aria-label="快速記帳">
+      <header class="capture-header">
+        <div class="segmented-control" role="tablist" aria-label="收支類型">
+          <button type="button" class="segment-btn is-active" data-type="支出" role="tab" aria-selected="true">支出</button>
+          <button type="button" class="segment-btn" data-type="收入" role="tab" aria-selected="false">收入</button>
+        </div>
+        <span id="capture-network-pill" class="network-pill" aria-live="polite">本機待同步 0</span>
+      </header>
+
+      <div class="amount-banner" aria-label="輸入金額">
+        <span class="amount-currency">NT$</span>
+        <span id="amount-display" class="amount-digits">0</span>
+      </div>
+
+      <div class="capture-card">
+        <div id="category-grid" class="category-grid" role="radiogroup" aria-label="選擇分類"></div>
+
+        <div class="payment-pills" id="payment-pills" role="radiogroup" aria-label="選擇付款方式"></div>
+
+        <div class="meta-row">
+          <label class="meta-date-wrap" aria-label="交易日期">
+            <span class="meta-icon" aria-hidden="true">📅</span>
+            <input id="tx-date" type="date" class="meta-input meta-date" required>
+          </label>
+          <input id="tx-note" type="text" class="meta-input meta-note" maxlength="60" placeholder="備註（選填）" autocomplete="off">
+        </div>
+      </div>
+
+      <div class="keypad-wrap">
+        <div class="keypad-grid" id="keypad-grid" role="group" aria-label="數字鍵盤">
+          <button type="button" class="key-btn" data-key="7">7</button>
+          <button type="button" class="key-btn" data-key="8">8</button>
+          <button type="button" class="key-btn" data-key="9">9</button>
+          <button type="button" class="key-btn" data-key="4">4</button>
+          <button type="button" class="key-btn" data-key="5">5</button>
+          <button type="button" class="key-btn" data-key="6">6</button>
+          <button type="button" class="key-btn" data-key="1">1</button>
+          <button type="button" class="key-btn" data-key="2">2</button>
+          <button type="button" class="key-btn" data-key="3">3</button>
+          <button type="button" class="key-btn key-muted" data-action="clear">C</button>
+          <button type="button" class="key-btn" data-key="0">0</button>
+          <button type="button" class="key-btn key-muted" data-action="backspace" aria-label="退格">⌫</button>
+        </div>
+
+        <button type="button" id="submit-tx-btn" class="primary-btn submit-btn" disabled>
+          記一筆
+        </button>
+      </div>
+    </section>
+
+    <!-- 分頁 2：紀錄與本月統計 -->
+    <section id="view-records" class="view view-records" aria-label="紀錄與本月統計" hidden>
+      <header class="page-header">
+        <div class="month-switcher">
+          <button type="button" id="prev-month-btn" class="icon-btn" aria-label="上個月">‹</button>
+          <input id="month-picker" type="month" class="month-input" aria-label="選擇帳務月份">
+          <button type="button" id="next-month-btn" class="icon-btn" aria-label="下個月">›</button>
+        </div>
+        <button type="button" id="sync-now-btn" class="sync-btn">
+          立即同步
+        </button>
+      </header>
+
+      <div id="records-status-banner" class="info-banner" hidden></div>
+
+      <div class="summary-grid">
+        <article class="summary-card">
+          <span class="summary-label">本月總支出</span>
+          <strong id="summary-expense" class="summary-value is-expense">NT$ 0</strong>
+        </article>
+        <article class="summary-card">
+          <span class="summary-label">本月總收入</span>
+          <strong id="summary-income" class="summary-value is-income">NT$ 0</strong>
+        </article>
+        <article class="summary-card">
+          <span class="summary-label">本月結餘</span>
+          <strong id="summary-balance" class="summary-value">NT$ 0</strong>
+        </article>
+      </div>
+
+      <section class="panel-card" aria-label="支出分類佔比">
+        <div class="panel-head">
+          <h2>支出分類佔比</h2>
+          <span id="breakdown-hint" class="panel-hint"></span>
+        </div>
+        <div id="breakdown-list" class="breakdown-list"></div>
+      </section>
+
+      <section class="panel-card" aria-label="記帳明細">
+        <div class="panel-head">
+          <h2>記帳明細</h2>
+          <span id="records-count" class="panel-hint">0 筆</span>
+        </div>
+        <p class="panel-subnote">已同步紀錄如需修改或刪除，請直接於 Google Sheets 編修後點選「立即同步」。</p>
+        <ul id="tx-list" class="tx-list"></ul>
+      </section>
+    </section>
+
+    <!-- 分頁 3：連線與系統設定 -->
+    <section id="view-settings" class="view view-settings" aria-label="設定" hidden>
+      <header class="page-header">
+        <h1 class="page-title">連線與設定</h1>
+      </header>
+
+      <div id="onboarding-banner" class="onboarding-banner" hidden>
+        <strong>尚未設定 Google Apps Script 連線</strong>
+        <p>請貼上你的 GAS Web App 網址與自訂通關密鑰。設定完成前，仍可切換至「記帳」先離線暫存紀錄。</p>
+      </div>
+
+      <form id="settings-form" class="panel-card settings-form" novalidate>
+        <div class="field-group">
+          <label for="gas-url-input">GAS Web App URL</label>
+          <input
+            id="gas-url-input"
+            type="url"
+            inputmode="url"
+            class="text-input"
+            placeholder="https://script.google.com/macros/s/.../exec"
+            autocomplete="off"
+            spellcheck="false"
+            required
+          >
+        </div>
+
+        <div class="field-group">
+          <label for="gas-token-input">自訂通關密鑰（Token）</label>
+          <div class="token-row">
+            <input
+              id="gas-token-input"
+              type="password"
+              class="text-input"
+              placeholder="請輸入與 Code.gs 一致的密鑰"
+              autocomplete="off"
+              spellcheck="false"
+              required
+            >
+            <button type="button" id="toggle-token-btn" class="secondary-btn compact-btn">顯示</button>
+          </div>
+        </div>
+
+        <div class="settings-actions">
+          <button type="submit" id="save-settings-btn" class="primary-btn">儲存設定</button>
+          <button type="button" id="test-connection-btn" class="secondary-btn">測試連線</button>
+        </div>
+
+        <div id="connection-result" class="connection-result" role="status" aria-live="polite" hidden></div>
+      </form>
+
+      <section class="panel-card">
+        <h2 class="section-heading">記帳原則與本機資料</h2>
+        <ul class="guide-list">
+          <li><strong>儲值卡原則</strong>：悠遊卡、一卡通等票證採「加值不記帳、實際消費才記帳」，避免重複計算支出。</li>
+          <li><strong>隱私安全</strong>：GAS 網址與密鑰僅存於此裝置瀏覽器的 <code>localStorage</code>，不會上傳或寫入程式碼。</li>
+          <li><strong>修改已同步明細</strong>：請直接前往 Google Sheets 的 <code>Transactions</code> 工作表編修後再同步更新。</li>
+        </ul>
+        <button type="button" id="clear-config-btn" class="danger-outline-btn">清除本機連線設定（保留待同步佇列）</button>
+      </section>
+    </section>
+
+    <!-- 底部導覽列（iOS Tab Bar） -->
+    <nav class="tab-bar" aria-label="主要導覽">
+      <button type="button" class="tab-item is-active" data-tab="capture" aria-current="page">
+        <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9"></circle>
+          <line x1="12" y1="8" x2="12" y2="16"></line>
+          <line x1="8" y1="12" x2="16" y2="12"></line>
+        </svg>
+        <span>記帳</span>
+      </button>
+
+      <button type="button" class="tab-item" data-tab="records">
+        <span class="tab-icon-wrap">
+          <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="20" x2="18" y2="10"></line>
+            <line x1="12" y1="20" x2="12" y2="4"></line>
+            <line x1="6" y1="20" x2="6" y2="14"></line>
+          </svg>
+          <span id="nav-queue-badge" class="tab-badge" hidden>0</span>
+        </span>
+        <span>統計</span>
+      </button>
+
+      <button type="button" class="tab-item" data-tab="settings">
+        <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+        <span>設定</span>
+      </button>
+    </nav>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
