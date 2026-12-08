@@ -163,16 +163,7 @@ function doPost(e) {
 
       existingIds[id] = true;
       insertedIds.push(id);
-      rowsToAppend.push([
-        sanitizeCell_(id),
-        sanitizeCell_(String(tx.date || '')),
-        sanitizeCell_(tx.type === '收入' ? '收入' : '支出'),
-        sanitizeCell_(String(tx.category || '其他')),
-        amount,
-        sanitizeCell_(String(tx.paymentMethod || '現金')),
-        sanitizeCell_(String(tx.note || '')),
-        syncTime,
-      ]);
+      rowsToAppend.push([sanitizeCell_(id)].concat(buildTransactionRowCells_(tx, amount, syncTime)));
     }
 
     if (rowsToAppend.length > 0) {
@@ -219,15 +210,7 @@ function handleUpdate_(sheet, payload, syncTime) {
   }
 
   sheet.getRange(rowIndex, 2, 1, HEADERS.length - 1).setValues([
-    [
-      sanitizeCell_(String(tx.date || '')),
-      sanitizeCell_(tx.type === '收入' ? '收入' : '支出'),
-      sanitizeCell_(String(tx.category || '其他')),
-      amount,
-      sanitizeCell_(String(tx.paymentMethod || '現金')),
-      sanitizeCell_(String(tx.note || '')),
-      syncTime,
-    ],
+    buildTransactionRowCells_(tx, amount, syncTime),
   ]);
 
   return {
@@ -236,6 +219,18 @@ function handleUpdate_(sheet, payload, syncTime) {
     id: id,
     syncTime: syncTime,
   };
+}
+
+function buildTransactionRowCells_(tx, amount, syncTime) {
+  return [
+    sanitizeCell_(String(tx.date || '')),
+    sanitizeCell_(tx.type === '收入' ? '收入' : '支出'),
+    sanitizeCell_(String(tx.category || '其他')),
+    amount,
+    sanitizeCell_(String(tx.paymentMethod || '現金')),
+    sanitizeCell_(String(tx.note || '')),
+    syncTime,
+  ];
 }
 
 function handleDelete_(sheet, payload) {
