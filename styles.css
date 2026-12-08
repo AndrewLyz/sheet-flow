@@ -994,3 +994,11 @@ select.text-input {
   background-position: right 10px center;
   background-size: 14px;
 }
+
+.app-version {
+  margin: 4px 0 8px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}

@@ -3,6 +3,8 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
+export const APP_VERSION = '1.01.0';
+
 export const EXPENSE_CATEGORIES = Object.freeze([
   '餐飲',
   '交通',
@@ -892,6 +894,7 @@ function initBrowserApp() {
     testConnectionBtn: document.getElementById('test-connection-btn'),
     connectionResult: document.getElementById('connection-result'),
     clearConfigBtn: document.getElementById('clear-config-btn'),
+    appVersion: document.getElementById('app-version'),
     editModal: document.getElementById('edit-modal'),
     editForm: document.getElementById('edit-form'),
     editCloseBtn: document.getElementById('edit-close-btn'),
@@ -1545,6 +1548,9 @@ function initBrowserApp() {
   }
 
   // 初始化首屏狀態
+  if (els.appVersion) {
+    els.appVersion.textContent = `SheetFlow v${APP_VERSION}`;
+  }
   els.txDate.value = formatLocalDate(new Date());
   renderCategories();
   renderPaymentMethods();

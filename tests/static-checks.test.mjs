@@ -71,6 +71,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('./app.js'));
   assert.ok(html.includes('id="edit-modal"'));
   assert.ok(html.includes('id="edit-form"'));
+  assert.ok(html.includes('id="app-version"'));
 
   assert.equal(/\b(?:href|src)\s*=\s*["']\/(?!\/)/i.test(html), false, 'Root-relative path forbidden in index.html');
   assert.equal(/https?:\/\/cdn\./i.test(html), false, 'External CDN forbidden');
@@ -82,7 +83,13 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
 
 test('Slice 6: sw.js implements versioned Cache-First with ./ relative precache paths', () => {
   const sw = readText('sw.js');
-  assert.ok(/CACHE_NAME\s*=\s*['"]sheetflow-v\d+['"]/.test(sw));
+  const app = readText('app.js');
+  const swVersionMatch = sw.match(/const\s+APP_VERSION\s*=\s*['"](\d+\.\d{2}\.\d+)['"]/);
+  assert.ok(swVersionMatch, 'sw.js must define APP_VERSION in x.xx.x format');
+  assert.ok(/CACHE_NAME\s*=\s*`sheetflow-v\$\{APP_VERSION\}`/.test(sw), 'CACHE_NAME must use APP_VERSION');
+  const appVersionMatch = app.match(/export\s+const\s+APP_VERSION\s*=\s*['"](\d+\.\d{2}\.\d+)['"]/);
+  assert.ok(appVersionMatch, 'app.js must export APP_VERSION in x.xx.x format');
+  assert.equal(appVersionMatch[1], swVersionMatch[1], 'app.js and sw.js APP_VERSION must match');
   assert.ok(sw.includes('./index.html'));
   assert.ok(sw.includes('./styles.css'));
   assert.ok(sw.includes('./app.js'));
