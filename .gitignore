@@ -1,1 +1,4 @@
 .DS_Store
+.env
+.scratch/.setup.env
+.scratch/setup-wizard.sh
