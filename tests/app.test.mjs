@@ -8,6 +8,7 @@ import {
   formatLocalDate,
   formatCurrency,
   validateGasUrl,
+  resolveDateInput,
   createAmountKeypad,
   createLedgerStore,
   createSyncEngine,
@@ -756,4 +757,11 @@ test('Slice B: createSyncEngine updates and deletes synced transactions online a
   assert.equal(deleteBody.action, 'delete');
   assert.equal(deleteBody.id, 'remote-100');
   assert.equal(store.getMonthView('2026-12').transactions.length, 0);
+});
+
+test('Slice C: resolveDateInput restores fallback date when iOS date picker reset clears input', () => {
+  assert.equal(resolveDateInput('', '2026-12-09'), '2026-12-09');
+  assert.equal(resolveDateInput(null, '2026-12-09'), '2026-12-09');
+  assert.equal(resolveDateInput('invalid', '2026-12-09'), '2026-12-09');
+  assert.equal(resolveDateInput('2026-12-01', '2026-12-09'), '2026-12-01');
 });

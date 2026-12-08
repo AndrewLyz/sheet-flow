@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '1.01.1.1';
+export const APP_VERSION = '1.01.1.2';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
   '餐飲',
@@ -63,6 +63,16 @@ export function formatLocalDate(date = new Date()) {
 export function formatCurrency(amount) {
   const n = Number.isFinite(amount) ? Math.trunc(amount) : 0;
   return n.toLocaleString('en-US');
+}
+
+/**
+ * 解析日期輸入值；若 iOS Safari 日期選擇器按「重置」清空，自動回復為預設日期。
+ */
+export function resolveDateInput(rawValue, fallbackDate) {
+  if (typeof rawValue === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(rawValue)) {
+    return rawValue;
+  }
+  return fallbackDate;
 }
 
 export const TX_TYPE = Object.freeze({
@@ -1319,12 +1329,22 @@ function initBrowserApp() {
     void runBackgroundSync();
   });
 
-  els.monthPicker.addEventListener('change', () => {
+  const syncCaptureDate = () => {
+    els.txDate.value = resolveDateInput(els.txDate.value, formatLocalDate(new Date()));
+  };
+  els.txDate.addEventListener('change', syncCaptureDate);
+  els.txDate.addEventListener('blur', syncCaptureDate);
+
+  const syncMonthPicker = () => {
     if (/^\d{4}-\d{2}$/.test(els.monthPicker.value)) {
       state.selectedMonth = els.monthPicker.value;
       renderRecords();
+    } else {
+      els.monthPicker.value = state.selectedMonth;
     }
-  });
+  };
+  els.monthPicker.addEventListener('change', syncMonthPicker);
+  els.monthPicker.addEventListener('blur', syncMonthPicker);
 
   els.prevMonthBtn.addEventListener('click', () => {
     state.selectedMonth = shiftYearMonth(state.selectedMonth, -1);
@@ -1436,6 +1456,15 @@ function initBrowserApp() {
     const digits = els.editAmount.value.replace(/[^0-9]/g, '').slice(0, 8);
     els.editAmount.value = digits;
   });
+
+  const syncEditDate = () => {
+    els.editDate.value = resolveDateInput(
+      els.editDate.value,
+      state.editingTx?.date || formatLocalDate(new Date()),
+    );
+  };
+  els.editDate.addEventListener('change', syncEditDate);
+  els.editDate.addEventListener('blur', syncEditDate);
 
   els.editCloseBtn.addEventListener('click', closeEditModal);
   els.editCancelBtn.addEventListener('click', closeEditModal);
