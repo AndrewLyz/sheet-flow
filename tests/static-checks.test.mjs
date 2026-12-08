@@ -74,6 +74,10 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
 
   assert.equal(/\b(?:href|src)\s*=\s*["']\/(?!\/)/i.test(html), false, 'Root-relative path forbidden in index.html');
   assert.equal(/https?:\/\/cdn\./i.test(html), false, 'External CDN forbidden');
+
+  const css = readText('styles.css');
+  assert.ok(css.includes('overflow-x: hidden'));
+  assert.ok(css.includes('minmax(0, 1fr)'));
 });
 
 test('Slice 6: sw.js implements versioned Cache-First with ./ relative precache paths', () => {

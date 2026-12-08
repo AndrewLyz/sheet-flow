@@ -55,6 +55,8 @@ html,
 body {
   margin: 0;
   padding: 0;
+  max-width: 100%;
+  overflow-x: hidden;
   background: var(--bg);
   color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang TC", "Noto Sans TC", sans-serif;
@@ -751,6 +753,8 @@ input {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .field-group label {
@@ -760,14 +764,24 @@ input {
 }
 
 .text-input {
+  display: block;
   width: 100%;
   min-width: 0;
+  max-width: 100%;
   padding: 11px 12px;
   border-radius: 12px;
   border: 1px solid var(--border);
   background: var(--bg);
   font-size: 16px;
   outline: none;
+}
+
+input[type="date"].text-input {
+  -webkit-appearance: none;
+  appearance: none;
+  min-height: 44px;
+  line-height: 1.3;
+  text-align: left;
 }
 
 .token-row {
@@ -778,7 +792,7 @@ input {
 
 .settings-actions {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 
@@ -911,18 +925,21 @@ input {
   position: fixed;
   inset: 0;
   z-index: 60;
+  overflow: hidden;
   background: rgba(0, 0, 0, 0.45);
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  padding: 12px;
-  padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  padding: 12px calc(12px + env(safe-area-inset-right, 0px))
+    calc(12px + env(safe-area-inset-bottom, 0px))
+    calc(12px + env(safe-area-inset-left, 0px));
 }
 
 .modal-sheet {
   width: 100%;
-  max-width: 456px;
+  max-width: min(456px, calc(100vw - 24px));
   max-height: 88dvh;
+  overflow-x: hidden;
   overflow-y: auto;
   background: var(--surface);
   border-radius: 20px;
@@ -949,6 +966,8 @@ input {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .edit-type-toggle {
@@ -957,7 +976,7 @@ input {
 
 .edit-two-col {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 
