@@ -111,6 +111,7 @@ test('Slice 6: gas/Code.gs implements setupSheet, LockService, token auth, ping,
   assert.ok(gs.includes('ping'));
   assert.ok(gs.includes('list'));
   assert.ok(gs.includes('sanitizeCell_'));
+  assert.ok(gs.includes('sanitizeCell_(id)'));
 });
 
 test('Slice 6: README.md documents GAS deployment, GitHub Pages, iOS PWA, and Stored-Value Card rule', () => {

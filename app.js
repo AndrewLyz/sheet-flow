@@ -63,6 +63,40 @@ export function formatCurrency(amount) {
   return n.toLocaleString('en-US');
 }
 
+export const TX_TYPE = Object.freeze({
+  expense: '支出',
+  income: '收入',
+});
+
+export const SYNC_STATUS = Object.freeze({
+  synced: 'synced',
+  pending: 'pending',
+  failed: 'failed',
+});
+
+/**
+ * 驗證並正規化 BYOC 設定欄位（供 saveConfig 與 testConnection 共用）。
+ */
+function validateConfigInput(rawConfig) {
+  const validUrl = validateGasUrl(rawConfig?.gasUrl);
+  if (!validUrl) {
+    return {
+      ok: false,
+      error: 'INVALID_URL',
+      message: '請輸入有效的 HTTPS Google Apps Script Web App 網址',
+    };
+  }
+  const cleanToken = typeof rawConfig?.token === 'string' ? rawConfig.token.trim() : '';
+  if (!cleanToken) {
+    return {
+      ok: false,
+      error: 'MISSING_TOKEN',
+      message: '請輸入自訂通關密鑰（Token）',
+    };
+  }
+  return { ok: true, config: { gasUrl: validUrl, token: cleanToken } };
+}
+
 /**
  * 驗證 GAS Web App 網址是否為合法的 HTTPS URL。
  */
@@ -162,18 +196,13 @@ export function createLedgerStore({
     return Boolean(validateGasUrl(cfg.gasUrl) && cfg.token.trim());
   }
 
-  function saveConfig({ gasUrl, token }) {
-    const validUrl = validateGasUrl(gasUrl);
-    if (!validUrl) {
-      throw new Error('請輸入有效的 HTTPS Google Apps Script Web App 網址');
+  function saveConfig(rawConfig) {
+    const validated = validateConfigInput(rawConfig);
+    if (!validated.ok) {
+      throw new Error(validated.message);
     }
-    const cleanToken = typeof token === 'string' ? token.trim() : '';
-    if (!cleanToken) {
-      throw new Error('請輸入自訂通關密鑰（Token）');
-    }
-    const next = { gasUrl: validUrl, token: cleanToken };
-    writeJson(storage, STORAGE_KEYS.config, next);
-    return next;
+    writeJson(storage, STORAGE_KEYS.config, validated.config);
+    return validated.config;
   }
 
   function clearConfig() {
@@ -421,6 +450,12 @@ export function createLedgerStore({
   };
 }
 
+const NON_RETRYABLE_ERRORS = new Set([
+  'UNAUTHORIZED',
+  'SERVER_TOKEN_UNCONFIGURED',
+  'INVALID_JSON',
+]);
+
 /**
  * 同步引擎：負責 GAS 連線測試、背景佇列補傳與月度帳本拉取。
  */
@@ -428,8 +463,22 @@ export function createSyncEngine({
   store,
   fetchImpl = (...args) => globalThis.fetch(...args),
   isOnline = () => (typeof navigator === 'undefined' ? true : navigator.onLine !== false),
+  timeoutMs = 15000,
 }) {
   let inflightSync = null;
+
+  async function fetchWithTimeout(url, options) {
+    if (typeof AbortController === 'undefined' || !timeoutMs || timeoutMs <= 0) {
+      return fetchImpl(url, options);
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetchImpl(url, { ...options, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
   function buildGetUrl(gasUrl, params) {
     const url = new URL(gasUrl);
@@ -452,22 +501,20 @@ export function createSyncEngine({
 
   async function testConnection(overrideConfig) {
     const rawCfg = overrideConfig || store.getConfig();
-    const validUrl = validateGasUrl(rawCfg?.gasUrl);
-    const cleanToken = typeof rawCfg?.token === 'string' ? rawCfg.token.trim() : '';
-
-    if (!validUrl) {
-      return { ok: false, error: 'INVALID_URL', message: '請輸入有效的 HTTPS Google Apps Script 網址' };
-    }
-    if (!cleanToken) {
-      return { ok: false, error: 'MISSING_TOKEN', message: '請輸入自訂通關密鑰（Token）' };
+    const validated = validateConfigInput(rawCfg);
+    if (!validated.ok) {
+      return validated;
     }
     if (!isOnline()) {
       return { ok: false, error: 'OFFLINE', message: '目前處於離線狀態，無法測試連線' };
     }
 
     try {
-      const url = buildGetUrl(validUrl, { action: 'ping', token: cleanToken });
-      const res = await fetchImpl(url, { method: 'GET', redirect: 'follow' });
+      const url = buildGetUrl(validated.config.gasUrl, {
+        action: 'ping',
+        token: validated.config.token,
+      });
+      const res = await fetchWithTimeout(url, { method: 'GET', redirect: 'follow' });
       const data = await parseJsonResponse(res);
       if (!data.ok) {
         return {
@@ -490,7 +537,7 @@ export function createSyncEngine({
     if (inflightSync) return inflightSync;
 
     inflightSync = (async () => {
-      const pending = store.getQueue().filter((item) => item.syncStatus === 'pending');
+      const pending = store.getQueue().filter((item) => item.syncStatus === SYNC_STATUS.pending);
       if (pending.length === 0) {
         return { ok: true, syncedCount: 0, skipped: true };
       }
@@ -505,7 +552,7 @@ export function createSyncEngine({
       const sentIds = pending.map((item) => item.id);
 
       try {
-        const res = await fetchImpl(gasUrl, {
+        const res = await fetchWithTimeout(gasUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           redirect: 'follow',
@@ -515,22 +562,27 @@ export function createSyncEngine({
 
         if (!data.ok) {
           const reason = data.message || '同步遭伺服器拒絕';
-          store.markFailed(sentIds, reason);
+          if (NON_RETRYABLE_ERRORS.has(data.error)) {
+            store.markFailed(sentIds, reason);
+          }
           return { ok: false, error: data.error || 'SYNC_REJECTED', message: reason };
         }
 
-        const syncedIds = [
-          ...(Array.isArray(data.insertedIds) ? data.insertedIds : []),
-          ...(Array.isArray(data.duplicateIds) ? data.duplicateIds : []),
-        ];
-        const finalIds = syncedIds.length > 0 ? syncedIds : sentIds;
-        store.markSynced(finalIds);
-        return { ok: true, syncedCount: finalIds.length };
+        const hasAckArrays =
+          Array.isArray(data.insertedIds) || Array.isArray(data.duplicateIds);
+        const syncedIds = hasAckArrays
+          ? [
+              ...(Array.isArray(data.insertedIds) ? data.insertedIds : []),
+              ...(Array.isArray(data.duplicateIds) ? data.duplicateIds : []),
+            ]
+          : sentIds;
+        store.markSynced(syncedIds);
+        return { ok: true, syncedCount: syncedIds.length };
       } catch {
         return {
           ok: false,
           offline: true,
-          message: '目前離線或網路異常，將於連線恢復後自動補傳',
+          message: '目前離線或網路逾時，將於連線恢復後自動補傳',
         };
       }
     })();
@@ -564,7 +616,7 @@ export function createSyncEngine({
     const { gasUrl, token } = store.getConfig();
     try {
       const url = buildGetUrl(gasUrl, { action: 'list', month, token });
-      const res = await fetchImpl(url, { method: 'GET', redirect: 'follow' });
+      const res = await fetchWithTimeout(url, { method: 'GET', redirect: 'follow' });
       const data = await parseJsonResponse(res);
       if (!data.ok) {
         return {
@@ -580,7 +632,7 @@ export function createSyncEngine({
       return {
         ok: false,
         offline: true,
-        message: '網路連線失敗，顯示本機快取資料',
+        message: '網路連線失敗或逾時，顯示本機快取資料',
         view: store.getMonthView(month),
       };
     }
@@ -1049,16 +1101,17 @@ function initBrowserApp() {
       });
       els.connectionResult.hidden = false;
       if (res.ok) {
+        store.saveConfig({
+          gasUrl: els.gasUrlInput.value,
+          token: els.gasTokenInput.value,
+        });
+        renderSettings();
+        updateStatusIndicators();
         els.connectionResult.className = 'connection-result is-ok';
-        const saved = store.getConfig();
-        const matchesSaved =
-          saved.gasUrl === validateGasUrl(els.gasUrlInput.value) &&
-          saved.token === els.gasTokenInput.value.trim();
-        els.connectionResult.textContent = matchesSaved
-          ? `連線成功（工作表：${res.sheetName}）`
-          : `連線成功（工作表：${res.sheetName}），請點擊「儲存設定」套用。`;
-        if (matchesSaved) {
-          void runBackgroundSync();
+        els.connectionResult.textContent = `連線成功並已儲存設定（工作表：${res.sheetName}）`;
+        const syncRes = await runBackgroundSync();
+        if (syncRes.ok && syncRes.syncedCount > 0) {
+          showToast(`連線成功，已補傳 ${syncRes.syncedCount} 筆待同步紀錄`);
         }
       } else {
         els.connectionResult.className = 'connection-result is-error';

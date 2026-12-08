@@ -508,4 +508,51 @@ test('Slice 5: createSyncEngine handles testConnection, text/plain POST, re-entr
   const failedItem = store.getQueue().find((i) => i.id === tx3.id);
   assert.equal(failedItem.syncStatus, 'failed');
   assert.equal(failedItem.lastError, 'Token 驗證失敗');
+
+  // Transient LOCK_TIMEOUT or HTTP 503 keeps items pending (not failed)
+  store.retryQueueItem(tx3.id);
+  const transientEngine = createSyncEngine({
+    store,
+    isOnline: () => true,
+    fetchImpl: async () => ({
+      ok: true,
+      async json() {
+        return { ok: false, error: 'LOCK_TIMEOUT', message: '試算表忙碌中，請稍後重試' };
+      },
+    }),
+  });
+  const transientRes = await transientEngine.syncPending();
+  assert.equal(transientRes.ok, false);
+  assert.equal(store.getQueue().find((i) => i.id === tx3.id).syncStatus, 'pending');
+
+  // Empty insertedIds & duplicateIds does NOT falsely remove sentIds from queue
+  const emptyAckEngine = createSyncEngine({
+    store,
+    isOnline: () => true,
+    fetchImpl: async () => ({
+      ok: true,
+      async json() {
+        return { ok: true, insertedIds: [], duplicateIds: [] };
+      },
+    }),
+  });
+  const emptyAckRes = await emptyAckEngine.syncPending();
+  assert.equal(emptyAckRes.ok, true);
+  assert.equal(emptyAckRes.syncedCount, 0);
+  assert.equal(store.getQueue().some((i) => i.id === tx3.id), true);
+
+  // Request timeout aborts hung fetch and keeps item pending
+  const timeoutEngine = createSyncEngine({
+    store,
+    isOnline: () => true,
+    timeoutMs: 25,
+    fetchImpl: (_url, opts) =>
+      new Promise((_resolve, reject) => {
+        opts.signal?.addEventListener('abort', () => reject(new Error('Aborted')));
+      }),
+  });
+  const timeoutRes = await timeoutEngine.syncPending();
+  assert.equal(timeoutRes.ok, false);
+  assert.equal(timeoutRes.offline, true);
+  assert.equal(store.getQueue().find((i) => i.id === tx3.id).syncStatus, 'pending');
 });

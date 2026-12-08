@@ -152,7 +152,7 @@ function doPost(e) {
       existingIds[id] = true;
       insertedIds.push(id);
       rowsToAppend.push([
-        id,
+        sanitizeCell_(id),
         sanitizeCell_(String(tx.date || '')),
         sanitizeCell_(tx.type === '收入' ? '收入' : '支出'),
         sanitizeCell_(String(tx.category || '其他')),
