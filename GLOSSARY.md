@@ -25,11 +25,11 @@ _Avoid_：Account、Wallet、帳戶
 _Avoid_：預付帳戶、票證餘額
 
 **Cloud Ledger（雲端帳本）**：
-位於使用者試算表中的權威 `Transactions` 工作表，用於附加已同步的 **Transaction（記帳紀錄）**，並在需要修正時作為人工修改或刪除的唯一來源。
+位於使用者試算表中的權威 `Transactions` 工作表，用於儲存已同步的 **Transaction（記帳紀錄）**；連線狀態下可於 App 內依 `ID` 編輯或刪除，亦可直接於試算表中人工修改。
 _Avoid_：Remote Database、後端資料表
 
 **Sync Queue（待同步佇列）**：
-儲存在裝置本機、尚未確認寫入 **Cloud Ledger（雲端帳本）** 的 **Transaction（記帳紀錄）** 清單；佇列內的項目可於本機單筆重試或移除。
+儲存在裝置本機、尚未確認寫入 **Cloud Ledger（雲端帳本）** 的 **Transaction（記帳紀錄）** 清單；佇列內的項目即使在離線狀態也可於本機編輯、重試或移除。
 _Avoid_：Outbox、Local Cache
 
 **Sync Status（同步狀態）**：

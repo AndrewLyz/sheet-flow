@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by ADR-0004
 ---
 
 # GAS 採 text/plain 傳輸與 App 端 Append-Only 同步

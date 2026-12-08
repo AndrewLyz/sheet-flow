@@ -114,7 +114,7 @@
           <h2>記帳明細</h2>
           <span id="records-count" class="panel-hint">0 筆</span>
         </div>
-        <p class="panel-subnote">已同步紀錄如需修改或刪除，請直接於 Google Sheets 編修後點選「立即同步」。</p>
+        <p class="panel-subnote">已同步紀錄連線時可直接編輯或刪除；離線時僅可編修本機待同步項目。</p>
         <ul id="tx-list" class="tx-list"></ul>
       </section>
     </section>
@@ -174,11 +174,61 @@
         <ul class="guide-list">
           <li><strong>儲值卡原則</strong>：悠遊卡、一卡通等票證採「加值不記帳、實際消費才記帳」，避免重複計算支出。</li>
           <li><strong>隱私安全</strong>：GAS 網址與密鑰僅存於此裝置瀏覽器的 <code>localStorage</code>，不會上傳或寫入程式碼。</li>
-          <li><strong>修改已同步明細</strong>：請直接前往 Google Sheets 的 <code>Transactions</code> 工作表編修後再同步更新。</li>
+          <li><strong>修改已記帳明細</strong>：未同步項目離線即可編輯或移除；已同步紀錄於連線時可直接於「統計」頁編修或刪除，亦可在 Google Sheets 人工修改後同步。</li>
         </ul>
         <button type="button" id="clear-config-btn" class="danger-outline-btn">清除本機連線設定（保留待同步佇列）</button>
       </section>
     </section>
+
+    <!-- 編輯記帳彈窗 -->
+    <div id="edit-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="edit-modal-title" hidden>
+      <div class="modal-sheet">
+        <div class="modal-header">
+          <h2 id="edit-modal-title">編輯記帳紀錄</h2>
+          <button type="button" id="edit-close-btn" class="icon-btn" aria-label="關閉">✕</button>
+        </div>
+
+        <form id="edit-form" class="edit-form" novalidate>
+          <div class="segmented-control edit-type-toggle" role="tablist" aria-label="編輯收支類型">
+            <button type="button" class="segment-btn edit-segment-btn is-active" data-edit-type="支出" role="tab" aria-selected="true">支出</button>
+            <button type="button" class="segment-btn edit-segment-btn" data-edit-type="收入" role="tab" aria-selected="false">收入</button>
+          </div>
+
+          <div class="field-group">
+            <label for="edit-amount">金額（NT$ 整數）</label>
+            <input id="edit-amount" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="8" class="text-input" required>
+          </div>
+
+          <div class="edit-two-col">
+            <div class="field-group">
+              <label for="edit-category">分類</label>
+              <select id="edit-category" class="text-input"></select>
+            </div>
+            <div class="field-group">
+              <label for="edit-payment">付款方式</label>
+              <select id="edit-payment" class="text-input"></select>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label for="edit-date">日期</label>
+            <input id="edit-date" type="date" class="text-input" required>
+          </div>
+
+          <div class="field-group">
+            <label for="edit-note">備註（選填）</label>
+            <input id="edit-note" type="text" maxlength="60" class="text-input" placeholder="輸入備註" autocomplete="off">
+          </div>
+
+          <div id="edit-error" class="connection-result is-error" role="alert" hidden></div>
+
+          <div class="settings-actions">
+            <button type="button" id="edit-cancel-btn" class="secondary-btn">取消</button>
+            <button type="submit" id="edit-save-btn" class="primary-btn">儲存變更</button>
+          </div>
+        </form>
+      </div>
+    </div>
 
     <!-- 底部導覽列（iOS Tab Bar） -->
     <nav class="tab-bar" aria-label="主要導覽">

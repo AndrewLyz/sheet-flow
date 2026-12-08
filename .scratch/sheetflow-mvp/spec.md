@@ -43,7 +43,9 @@
 - **月度統計摘要**：顯示指定 **Ledger Month（帳務月份）** 的總支出、總收入與結餘；所有數據（含待同步與補記跨月日期的紀錄）皆嚴格依交易日期歸屬月份。
 - **支出分類佔比長條圖**：以純 CSS 繪製水平長條圖（不引入外部圖表套件），依金額由高至低顯示分類佔比與金額。
 - **記帳明細列表**：顯示 **Category（分類）**、金額、**Payment Method（付款方式）**、備註，並以清楚標籤區分 **Sync Status（同步狀態）**：`已同步`、`待同步`、`同步失敗`。
-- **App 端 Append-Only 修正原則**：已同步的 **Transaction（記帳紀錄）** 如需修改或刪除，直接於 **Cloud Ledger（雲端帳本）** 編輯並於 App 重新整理同步反映；僅未同步成功的 **Sync Queue（待同步佇列）** 項目（`待同步`／`同步失敗`）可在 App 內單筆重試或移除。
+- **App 內編輯與刪除原則**：
+  - 未同步的 **Sync Queue（待同步佇列）** 項目（`待同步`／`同步失敗`）：於離線狀態即可在 App 內直接編輯內容、單筆重試或移除（刪除／移除前須確認提示）。
+  - 已同步的 **Transaction（記帳紀錄）**：於連線狀態且已設定有效連線時，可在 App 內依 `ID` 即時編輯或刪除（刪除前須確認提示）並同步更新 **Cloud Ledger（雲端帳本）**；離線時不允許編修已同步紀錄以避免雙向衝突。使用者亦可直接於 Google Sheets 編修並點選「立即同步」更新。
 - **立即同步／重新整理按鈕**：手動補傳 **Sync Queue（待同步佇列）** 並向 GAS 拉取所選月份明細。
 
 ### 3. 離線記帳與背景同步機制（Optimistic UI）
@@ -65,7 +67,7 @@
 - **Token 驗證**：優先比對 `PropertiesService.getScriptProperties().getProperty('API_TOKEN')`，若未設定則退回腳本頂部常數 `API_TOKEN`；若仍為預設佔位字串或比對失敗，直接回傳錯誤 JSON。
 - **CORS 避開、併發鎖定與防重複寫入**：
   - 前端 `fetch` POST 使用 `Content-Type: text/plain;charset=utf-8` 傳送 `JSON.stringify(payload)` 並設 `redirect: 'follow'`。
-  - `doPost` 使用 `LockService.getScriptLock()` 防止多筆離線補傳併發錯亂，並比對 `ID` 欄位確保冪等不重複寫入（回傳 `insertedIds` 與 `duplicateIds`）。
+  - `doPost` 使用 `LockService.getScriptLock()` 防止多筆離線補傳或編輯／刪除併發錯亂；預設新增行為比對 `ID` 欄位確保冪等不重複寫入（回傳 `insertedIds` 與 `duplicateIds`），並支援 `action: "update"`（依 `ID` 更新第 2～8 欄）與 `action: "delete"`（依 `ID` 刪除整列，找不到時回傳 `NOT_FOUND`）。
   - 文字欄位自動防護試算表公式注入（開頭為 `=`、`+`、`-`、`@` 時補前導單引號）。
 - **查詢與測試端點**：`doGet` 支援 `action=ping`（連線測試）與 `action=list&month=YYYY-MM`（依月份回傳明細）。
 

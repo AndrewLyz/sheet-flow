@@ -83,7 +83,10 @@ function doGet(e) {
 /**
  * 處理 POST 請求：
  * 前端以 Content-Type: text/plain;charset=utf-8 送入 JSON 字串，避免觸發 GAS CORS Preflight。
- * 支援單筆 { token, transaction } 或批次 { token, transactions: [...] }，並以 ScriptLock 與 ID 去重確保冪等。
+ * 支援：
+ * - 預設新增：單筆 { token, transaction } 或批次 { token, transactions: [...] }（Lock + ID 去重）
+ * - action: 'update' -> { action: 'update', token, transaction }（依 ID 更新第 2~8 欄）
+ * - action: 'delete' -> { action: 'delete', token, id }（依 ID 刪除整列）
  */
 function doPost(e) {
   const lock = LockService.getScriptLock();
@@ -113,6 +116,19 @@ function doPost(e) {
       return jsonResponse_(authError);
     }
 
+    const sheet = ensureTransactionsSheet_();
+    const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone() || 'Asia/Taipei';
+    const syncTime = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd HH:mm:ss');
+    const action = String((payload && payload.action) || '').trim();
+
+    if (action === 'update') {
+      return jsonResponse_(handleUpdate_(sheet, payload, syncTime));
+    }
+
+    if (action === 'delete') {
+      return jsonResponse_(handleDelete_(sheet, payload));
+    }
+
     const items = Array.isArray(payload.transactions)
       ? payload.transactions
       : payload.transaction
@@ -127,11 +143,7 @@ function doPost(e) {
       });
     }
 
-    const sheet = ensureTransactionsSheet_();
     const existingIds = getExistingIds_(sheet);
-    const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone() || 'Asia/Taipei';
-    const syncTime = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd HH:mm:ss');
-
     const rowsToAppend = [];
     const insertedIds = [];
     const duplicateIds = [];
@@ -183,6 +195,90 @@ function doPost(e) {
   } finally {
     lock.releaseLock();
   }
+}
+
+function handleUpdate_(sheet, payload, syncTime) {
+  const tx = (payload && payload.transaction) || {};
+  const id = String(tx.id || '').trim();
+  const amount = Math.round(Number(tx.amount) || 0);
+  if (!id || amount <= 0) {
+    return {
+      ok: false,
+      error: 'INVALID_TRANSACTION',
+      message: '更新資料缺少有效 ID 或正整數金額',
+    };
+  }
+
+  const rowIndex = findRowIndexById_(sheet, id);
+  if (rowIndex === -1) {
+    return {
+      ok: false,
+      error: 'NOT_FOUND',
+      message: '試算表中找不到該筆紀錄',
+    };
+  }
+
+  sheet.getRange(rowIndex, 2, 1, HEADERS.length - 1).setValues([
+    [
+      sanitizeCell_(String(tx.date || '')),
+      sanitizeCell_(tx.type === '收入' ? '收入' : '支出'),
+      sanitizeCell_(String(tx.category || '其他')),
+      amount,
+      sanitizeCell_(String(tx.paymentMethod || '現金')),
+      sanitizeCell_(String(tx.note || '')),
+      syncTime,
+    ],
+  ]);
+
+  return {
+    ok: true,
+    action: 'update',
+    id: id,
+    syncTime: syncTime,
+  };
+}
+
+function handleDelete_(sheet, payload) {
+  const id = String((payload && payload.id) || '').trim();
+  if (!id) {
+    return {
+      ok: false,
+      error: 'INVALID_ID',
+      message: '缺少要刪除的紀錄 ID',
+    };
+  }
+
+  const rowIndex = findRowIndexById_(sheet, id);
+  if (rowIndex === -1) {
+    return {
+      ok: false,
+      error: 'NOT_FOUND',
+      message: '試算表中找不到該筆紀錄',
+    };
+  }
+
+  sheet.deleteRow(rowIndex);
+  return {
+    ok: true,
+    action: 'delete',
+    id: id,
+  };
+}
+
+function findRowIndexById_(sheet, targetId) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow <= 1) return -1;
+
+  const cleanTarget = String(targetId || '').trim();
+  const sanitizedTarget = sanitizeCell_(cleanTarget);
+  const idValues = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+  for (var i = 0; i < idValues.length; i++) {
+    const cellVal = String(idValues[i][0] || '').trim();
+    if (cellVal === cleanTarget || cellVal === sanitizedTarget) {
+      return i + 2;
+    }
+  }
+  return -1;
 }
 
 /**

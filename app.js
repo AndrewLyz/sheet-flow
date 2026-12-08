@@ -98,6 +98,36 @@ function validateConfigInput(rawConfig) {
 }
 
 /**
+ * 驗證並正規化記帳紀錄欄位，供新增與編輯共用。
+ */
+function validateTransactionFields({ date, type, category, amount, paymentMethod, note = '' }) {
+  if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    throw new Error('交易日期格式須為 YYYY-MM-DD');
+  }
+  if (type !== TX_TYPE.expense && type !== TX_TYPE.income) {
+    throw new Error('收支類型僅限支出或收入');
+  }
+  const allowedCategories = type === TX_TYPE.income ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+  if (!allowedCategories.includes(category)) {
+    throw new Error('分類不屬於指定的收支類型');
+  }
+  if (!Number.isSafeInteger(amount) || amount <= 0) {
+    throw new Error('金額必須為大於 0 的新台幣整數');
+  }
+  if (!PAYMENT_METHODS.includes(paymentMethod)) {
+    throw new Error('不支援的付款方式');
+  }
+  return {
+    date,
+    type,
+    category,
+    amount,
+    paymentMethod,
+    note: typeof note === 'string' ? note.trim() : '',
+  };
+}
+
+/**
  * 驗證 GAS Web App 網址是否為合法的 HTTPS URL。
  */
 export function validateGasUrl(rawUrl) {
@@ -249,33 +279,12 @@ export function createLedgerStore({
     return readQueue().map((item) => ({ ...item }));
   }
 
-  function addTransaction({ date, type, category, amount, paymentMethod, note = '' }) {
-    if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-      throw new Error('交易日期格式須為 YYYY-MM-DD');
-    }
-    if (type !== '支出' && type !== '收入') {
-      throw new Error('收支類型僅限支出或收入');
-    }
-    const allowedCategories = type === '支出' ? EXPENSE_CATEGORIES : INCOME_CATEGORIES;
-    if (!allowedCategories.includes(category)) {
-      throw new Error('分類不屬於指定的收支類型');
-    }
-    if (!Number.isSafeInteger(amount) || amount <= 0) {
-      throw new Error('金額必須為大於 0 的新台幣整數');
-    }
-    if (!PAYMENT_METHODS.includes(paymentMethod)) {
-      throw new Error('不支援的付款方式');
-    }
-
+  function addTransaction(fields) {
+    const valid = validateTransactionFields(fields);
     const tx = {
       id: idGenerator(),
-      date,
-      type,
-      category,
-      amount,
-      paymentMethod,
-      note: typeof note === 'string' ? note.trim() : '',
-      syncStatus: 'pending',
+      ...valid,
+      syncStatus: SYNC_STATUS.pending,
       lastError: '',
       createdAt: clock(),
     };
@@ -283,8 +292,79 @@ export function createLedgerStore({
     const queue = readQueue();
     queue.push(tx);
     writeQueue(queue);
-    setLastPaymentMethod(paymentMethod);
+    setLastPaymentMethod(valid.paymentMethod);
     return { ...tx };
+  }
+
+  function updateQueueItem(id, fields) {
+    const valid = validateTransactionFields(fields);
+    const queue = readQueue();
+    const index = queue.findIndex((item) => item.id === id);
+    if (index === -1) {
+      throw new Error('找不到該筆待同步紀錄');
+    }
+
+    const updated = {
+      ...queue[index],
+      ...valid,
+      syncStatus: SYNC_STATUS.pending,
+      lastError: '',
+    };
+    queue[index] = updated;
+    writeQueue(queue);
+    setLastPaymentMethod(valid.paymentMethod);
+    return { ...updated };
+  }
+
+  function updateRemoteTransaction(updatedTx) {
+    const id = String(updatedTx?.id || '').trim();
+    if (!id) {
+      throw new Error('缺少記帳紀錄 ID');
+    }
+    const valid = validateTransactionFields(updatedTx);
+    const cache = readRemoteCache();
+
+    let preservedCreatedAt = String(updatedTx.createdAt || updatedTx.syncedAt || '');
+    for (const [monthKey, rows] of Object.entries(cache)) {
+      if (!Array.isArray(rows)) continue;
+      const hit = rows.find((row) => row.id === id);
+      if (hit && !preservedCreatedAt) {
+        preservedCreatedAt = String(hit.createdAt || '');
+      }
+      cache[monthKey] = rows.filter((row) => row.id !== id);
+    }
+
+    const targetMonth = valid.date.slice(0, 7);
+    const bucket = Array.isArray(cache[targetMonth]) ? cache[targetMonth] : [];
+    const normalized = {
+      id,
+      ...valid,
+      syncStatus: SYNC_STATUS.synced,
+      lastError: '',
+      createdAt: preservedCreatedAt || clock(),
+    };
+    bucket.push(normalized);
+    cache[targetMonth] = bucket;
+    writeRemoteCache(cache);
+    return { ...normalized };
+  }
+
+  function deleteRemoteTransaction(id) {
+    const targetId = String(id || '').trim();
+    if (!targetId) return;
+    const cache = readRemoteCache();
+    let changed = false;
+    for (const [monthKey, rows] of Object.entries(cache)) {
+      if (!Array.isArray(rows)) continue;
+      const filtered = rows.filter((row) => row.id !== targetId);
+      if (filtered.length !== rows.length) {
+        cache[monthKey] = filtered;
+        changed = true;
+      }
+    }
+    if (changed) {
+      writeRemoteCache(cache);
+    }
   }
 
   function markSynced(ids) {
@@ -445,6 +525,9 @@ export function createLedgerStore({
     markFailed,
     retryQueueItem,
     discardQueueItem,
+    updateQueueItem,
+    updateRemoteTransaction,
+    deleteRemoteTransaction,
     applyRemoteMonth,
     getMonthView,
   };
@@ -638,10 +721,101 @@ export function createSyncEngine({
     }
   }
 
+  async function postGasAction(payload) {
+    const { gasUrl, token } = store.getConfig();
+    const res = await fetchWithTimeout(gasUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      redirect: 'follow',
+      body: JSON.stringify({ ...payload, token }),
+    });
+    return parseJsonResponse(res);
+  }
+
+  async function updateTransaction(tx) {
+    const id = String(tx?.id || '').trim();
+    if (!id) {
+      return { ok: false, error: 'INVALID_ID', message: '缺少記帳紀錄 ID' };
+    }
+    let validFields;
+    try {
+      validFields = validateTransactionFields(tx);
+    } catch (err) {
+      return { ok: false, error: 'VALIDATION_ERROR', message: err.message };
+    }
+
+    if (!isOnline()) {
+      return { ok: false, offline: true, message: '離線狀態無法編輯已同步紀錄，請連線後再試' };
+    }
+    if (!store.hasValidConfig()) {
+      return { ok: false, unconfigured: true, message: '尚未設定連線資訊' };
+    }
+
+    const normalized = { id, ...validFields };
+    try {
+      const data = await postGasAction({ action: 'update', transaction: normalized });
+      if (!data.ok) {
+        return {
+          ok: false,
+          error: data.error || 'UPDATE_FAILED',
+          message: data.message || '更新雲端紀錄失敗',
+        };
+      }
+      if (data.action !== 'update') {
+        return {
+          ok: false,
+          error: 'OUTDATED_GAS',
+          message: '雲端 GAS 程式尚未更新，請先更新 Code.gs 並重新部署新版本',
+        };
+      }
+      const saved = store.updateRemoteTransaction({ ...tx, ...normalized });
+      return { ok: true, transaction: saved };
+    } catch {
+      return { ok: false, offline: true, message: '網路連線失敗或逾時，請稍後再試' };
+    }
+  }
+
+  async function deleteTransaction(id) {
+    const targetId = String(id || '').trim();
+    if (!targetId) {
+      return { ok: false, error: 'INVALID_ID', message: '缺少記帳紀錄 ID' };
+    }
+    if (!isOnline()) {
+      return { ok: false, offline: true, message: '離線狀態無法刪除已同步紀錄，請連線後再試' };
+    }
+    if (!store.hasValidConfig()) {
+      return { ok: false, unconfigured: true, message: '尚未設定連線資訊' };
+    }
+
+    try {
+      const data = await postGasAction({ action: 'delete', id: targetId });
+      if (!data.ok) {
+        return {
+          ok: false,
+          error: data.error || 'DELETE_FAILED',
+          message: data.message || '刪除雲端紀錄失敗',
+        };
+      }
+      if (data.action !== 'delete') {
+        return {
+          ok: false,
+          error: 'OUTDATED_GAS',
+          message: '雲端 GAS 程式尚未更新，請先更新 Code.gs 並重新部署新版本',
+        };
+      }
+      store.deleteRemoteTransaction(targetId);
+      return { ok: true, id: targetId };
+    } catch {
+      return { ok: false, offline: true, message: '網路連線失敗或逾時，請稍後再試' };
+    }
+  }
+
   return {
     testConnection,
     syncPending,
     refreshMonth,
+    updateTransaction,
+    deleteTransaction,
   };
 }
 
@@ -678,6 +852,9 @@ function initBrowserApp() {
     selectedPayment: store.getLastPaymentMethod(),
     selectedMonth: formatLocalDate(new Date()).slice(0, 7),
     isSyncing: false,
+    editingTx: null,
+    editType: '支出',
+    isSavingEdit: false,
   };
 
   const els = {
@@ -690,7 +867,7 @@ function initBrowserApp() {
     tabBtns: Array.from(document.querySelectorAll('.tab-item')),
     navQueueBadge: document.getElementById('nav-queue-badge'),
     captureNetworkPill: document.getElementById('capture-network-pill'),
-    segmentBtns: Array.from(document.querySelectorAll('.segment-btn')),
+    segmentBtns: Array.from(document.querySelectorAll('#view-capture .segment-btn')),
     amountBanner: document.querySelector('.amount-banner'),
     amountDisplay: document.getElementById('amount-display'),
     categoryGrid: document.getElementById('category-grid'),
@@ -719,6 +896,18 @@ function initBrowserApp() {
     testConnectionBtn: document.getElementById('test-connection-btn'),
     connectionResult: document.getElementById('connection-result'),
     clearConfigBtn: document.getElementById('clear-config-btn'),
+    editModal: document.getElementById('edit-modal'),
+    editForm: document.getElementById('edit-form'),
+    editCloseBtn: document.getElementById('edit-close-btn'),
+    editCancelBtn: document.getElementById('edit-cancel-btn'),
+    editSaveBtn: document.getElementById('edit-save-btn'),
+    editSegmentBtns: Array.from(document.querySelectorAll('.edit-segment-btn')),
+    editAmount: document.getElementById('edit-amount'),
+    editCategory: document.getElementById('edit-category'),
+    editPayment: document.getElementById('edit-payment'),
+    editDate: document.getElementById('edit-date'),
+    editNote: document.getElementById('edit-note'),
+    editError: document.getElementById('edit-error'),
   };
 
   let toastTimer = null;
@@ -914,12 +1103,20 @@ function initBrowserApp() {
         main.appendChild(right);
         li.appendChild(main);
 
-        if (tx.syncStatus !== 'synced') {
-          const queueRow = createEl('div', 'tx-queue-actions');
-          if (tx.syncStatus === 'failed' && tx.lastError) {
-            queueRow.appendChild(createEl('span', '', tx.lastError));
-          }
-          const btnWrap = createEl('div', 'tx-action-btns');
+        const rowFooter = createEl('div', 'tx-row-footer');
+        const errSpan =
+          tx.syncStatus === SYNC_STATUS.failed && tx.lastError
+            ? createEl('span', 'tx-error-msg', tx.lastError)
+            : createEl('span', '', '');
+        rowFooter.appendChild(errSpan);
+
+        const btnWrap = createEl('div', 'tx-action-btns');
+        const editBtn = createEl('button', 'mini-btn', '編輯');
+        editBtn.type = 'button';
+        editBtn.addEventListener('click', () => openEditModal(tx));
+        btnWrap.appendChild(editBtn);
+
+        if (tx.syncStatus !== SYNC_STATUS.synced) {
           const retryBtn = createEl('button', 'mini-btn', '重試');
           retryBtn.type = 'button';
           retryBtn.addEventListener('click', async () => {
@@ -931,6 +1128,7 @@ function initBrowserApp() {
           const discardBtn = createEl('button', 'mini-btn is-danger', '移除');
           discardBtn.type = 'button';
           discardBtn.addEventListener('click', () => {
+            if (!window.confirm('確定要移除這筆本機未同步的記帳紀錄嗎？')) return;
             store.discardQueueItem(tx.id);
             updateStatusIndicators();
             renderRecords();
@@ -938,14 +1136,115 @@ function initBrowserApp() {
           });
           btnWrap.appendChild(retryBtn);
           btnWrap.appendChild(discardBtn);
-          queueRow.appendChild(btnWrap);
-          li.appendChild(queueRow);
+        } else {
+          const deleteBtn = createEl('button', 'mini-btn is-danger', '刪除');
+          deleteBtn.type = 'button';
+          deleteBtn.addEventListener('click', () => handleDeleteSynced(tx, deleteBtn));
+          btnWrap.appendChild(deleteBtn);
         }
+
+        rowFooter.appendChild(btnWrap);
+        li.appendChild(rowFooter);
 
         els.txList.appendChild(li);
       }
     }
     updateStatusIndicators();
+  }
+
+  function renderEditSelectOptions(type, selectedCategory, selectedPayment) {
+    const categories = type === TX_TYPE.income ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+    els.editCategory.replaceChildren();
+    for (const cat of categories) {
+      const opt = createEl('option', '', `${CATEGORY_ICONS[cat] || '📦'} ${cat}`);
+      opt.value = cat;
+      if (cat === selectedCategory) opt.selected = true;
+      els.editCategory.appendChild(opt);
+    }
+
+    els.editPayment.replaceChildren();
+    for (const method of PAYMENT_METHODS) {
+      const opt = createEl('option', '', method);
+      opt.value = method;
+      if (method === selectedPayment) opt.selected = true;
+      els.editPayment.appendChild(opt);
+    }
+  }
+
+  function setEditType(type) {
+    state.editType = type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
+    for (const btn of els.editSegmentBtns) {
+      const active = btn.dataset.editType === state.editType;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', String(active));
+    }
+    renderEditSelectOptions(state.editType, els.editCategory.value, els.editPayment.value);
+  }
+
+  function openEditModal(tx) {
+    if (tx.syncStatus === SYNC_STATUS.synced) {
+      if (!navigator.onLine) {
+        showToast('離線狀態無法編輯已同步紀錄，請連線後再試');
+        return;
+      }
+      if (!store.hasValidConfig()) {
+        showToast('尚未設定連線資訊，請先至設定頁完成設定');
+        return;
+      }
+    }
+
+    state.editingTx = tx;
+    state.editType = tx.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
+    for (const btn of els.editSegmentBtns) {
+      const active = btn.dataset.editType === state.editType;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', String(active));
+    }
+
+    els.editAmount.value = String(tx.amount || '');
+    renderEditSelectOptions(state.editType, tx.category, tx.paymentMethod);
+    els.editDate.value = tx.date || formatLocalDate(new Date());
+    els.editNote.value = tx.note || '';
+    els.editError.hidden = true;
+    els.editError.textContent = '';
+    els.editSaveBtn.disabled = false;
+    els.editSaveBtn.textContent = '儲存變更';
+    els.editModal.hidden = false;
+  }
+
+  function closeEditModal() {
+    state.editingTx = null;
+    els.editModal.hidden = true;
+    els.editError.hidden = true;
+  }
+
+  async function handleDeleteSynced(tx, btnEl) {
+    if (!navigator.onLine) {
+      showToast('離線狀態無法刪除已同步紀錄，請連線後再試');
+      return;
+    }
+    if (!store.hasValidConfig()) {
+      showToast('尚未設定連線資訊，請先至設定頁完成設定');
+      return;
+    }
+    if (!window.confirm(`確定要從 Google Sheets 刪除「${tx.category} NT$ ${formatCurrency(tx.amount)}」嗎？`)) {
+      return;
+    }
+
+    btnEl.disabled = true;
+    btnEl.textContent = '刪除中…';
+    try {
+      const res = await syncEngine.deleteTransaction(tx.id);
+      if (res.ok) {
+        renderRecords();
+        showToast('已刪除雲端紀錄');
+      } else {
+        showToast(res.message || '刪除雲端紀錄失敗');
+      }
+    } finally {
+      btnEl.disabled = false;
+      btnEl.textContent = '刪除';
+    }
   }
 
   function renderSettings() {
@@ -1131,6 +1430,88 @@ function initBrowserApp() {
     showToast('已清除本機連線設定');
   });
 
+  for (const btn of els.editSegmentBtns) {
+    btn.addEventListener('click', () => setEditType(btn.dataset.editType));
+  }
+
+  els.editAmount.addEventListener('input', () => {
+    const digits = els.editAmount.value.replace(/[^0-9]/g, '').slice(0, 8);
+    els.editAmount.value = digits;
+  });
+
+  els.editCloseBtn.addEventListener('click', closeEditModal);
+  els.editCancelBtn.addEventListener('click', closeEditModal);
+  els.editModal.addEventListener('click', (event) => {
+    if (event.target === els.editModal) closeEditModal();
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !els.editModal.hidden) {
+      closeEditModal();
+    }
+  });
+
+  els.editForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!state.editingTx || state.isSavingEdit) return;
+
+    const amount = Number.parseInt(els.editAmount.value.replace(/[^0-9]/g, ''), 10);
+    const patch = {
+      date: els.editDate.value,
+      type: state.editType,
+      category: els.editCategory.value,
+      amount: Number.isSafeInteger(amount) ? amount : 0,
+      paymentMethod: els.editPayment.value,
+      note: els.editNote.value,
+    };
+
+    try {
+      validateTransactionFields(patch);
+    } catch (err) {
+      els.editError.hidden = false;
+      els.editError.textContent = err.message;
+      return;
+    }
+
+    els.editError.hidden = true;
+    const target = state.editingTx;
+
+    if (target.syncStatus !== SYNC_STATUS.synced) {
+      try {
+        store.updateQueueItem(target.id, patch);
+      } catch (err) {
+        els.editError.hidden = false;
+        els.editError.textContent = err.message;
+        return;
+      }
+      closeEditModal();
+      updateStatusIndicators();
+      renderRecords();
+      showToast('已更新本機紀錄');
+      void runBackgroundSync();
+      return;
+    }
+
+    state.isSavingEdit = true;
+    els.editSaveBtn.disabled = true;
+    els.editSaveBtn.textContent = '儲存中…';
+    try {
+      const res = await syncEngine.updateTransaction({ ...target, ...patch });
+      if (!res.ok) {
+        els.editError.hidden = false;
+        els.editError.textContent = res.message || '更新雲端紀錄失敗';
+        return;
+      }
+      closeEditModal();
+      renderRecords();
+      showToast('已更新雲端紀錄');
+    } finally {
+      state.isSavingEdit = false;
+      els.editSaveBtn.disabled = false;
+      els.editSaveBtn.textContent = '儲存變更';
+    }
+  });
+
   window.addEventListener('online', () => {
     updateStatusIndicators();
     void runBackgroundSync();
@@ -1148,8 +1529,18 @@ function initBrowserApp() {
   });
 
   if ('serviceWorker' in navigator) {
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    let swReloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || swReloading) return;
+      swReloading = true;
+      window.location.reload();
+    });
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
+      navigator.serviceWorker
+        .register('./sw.js', { scope: './' })
+        .then((reg) => reg.update().catch(() => {}))
+        .catch(() => {});
     });
   }
 

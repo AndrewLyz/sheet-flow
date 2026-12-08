@@ -69,6 +69,8 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('./manifest.json'));
   assert.ok(html.includes('./styles.css'));
   assert.ok(html.includes('./app.js'));
+  assert.ok(html.includes('id="edit-modal"'));
+  assert.ok(html.includes('id="edit-form"'));
 
   assert.equal(/\b(?:href|src)\s*=\s*["']\/(?!\/)/i.test(html), false, 'Root-relative path forbidden in index.html');
   assert.equal(/https?:\/\/cdn\./i.test(html), false, 'External CDN forbidden');
@@ -76,7 +78,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
 
 test('Slice 6: sw.js implements versioned Cache-First with ./ relative precache paths', () => {
   const sw = readText('sw.js');
-  assert.ok(/CACHE_NAME\s*=/.test(sw));
+  assert.ok(/CACHE_NAME\s*=\s*['"]sheetflow-v2['"]/.test(sw));
   assert.ok(sw.includes('./index.html'));
   assert.ok(sw.includes('./styles.css'));
   assert.ok(sw.includes('./app.js'));
@@ -112,6 +114,10 @@ test('Slice 6: gas/Code.gs implements setupSheet, LockService, token auth, ping,
   assert.ok(gs.includes('list'));
   assert.ok(gs.includes('sanitizeCell_'));
   assert.ok(gs.includes('sanitizeCell_(id)'));
+  assert.ok(gs.includes("action === 'update'") || gs.includes('action === "update"'));
+  assert.ok(gs.includes("action === 'delete'") || gs.includes('action === "delete"'));
+  assert.ok(gs.includes('deleteRow'));
+  assert.ok(gs.includes('NOT_FOUND'));
 });
 
 test('Slice 6: README.md documents GAS deployment, GitHub Pages, iOS PWA, and Stored-Value Card rule', () => {
