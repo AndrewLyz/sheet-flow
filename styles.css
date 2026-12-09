@@ -275,7 +275,7 @@ button:active:not(:disabled) {
   color: var(--text-secondary);
 }
 
-/* Main Scroll Area + Pull-to-Refresh */
+/* Main Scroll Area */
 .scroll-area {
   flex: 1;
   min-height: 0;
@@ -285,37 +285,6 @@ button:active:not(:disabled) {
   touch-action: pan-y;
   -webkit-overflow-scrolling: touch;
   padding: 12px 16px calc(92px + env(safe-area-inset-bottom, 0px));
-}
-
-.ptr-indicator {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  height: 0;
-  overflow: hidden;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-secondary);
-  transition: height 200ms var(--spring), opacity 200ms ease;
-  opacity: 0;
-}
-
-.ptr-indicator.is-visible {
-  opacity: 1;
-}
-
-.spinner {
-  width: 15px;
-  height: 15px;
-  border: 2px solid var(--separator);
-  border-top-color: var(--blue);
-  border-radius: 50%;
-  animation: spin 0.75s linear infinite;
-}
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
 }
 
 /* Info / Error Recovery Banner */

@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.03.0.1';
+export const APP_VERSION = '0.03.0.2';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
   '餐飲',
@@ -1398,7 +1398,6 @@ function initBrowserApp() {
     headerTitle: document.getElementById('header-title'),
     recordsCount: document.getElementById('records-count'),
     scrollArea: document.getElementById('scroll-area'),
-    ptrIndicator: document.getElementById('ptr-indicator'),
     recordsStatusBanner: document.getElementById('records-status-banner'),
     viewLedger: document.getElementById('view-ledger'),
     viewAnalytics: document.getElementById('view-analytics'),
@@ -1951,7 +1950,7 @@ function initBrowserApp() {
     els.settingsModal.hidden = true;
   }
 
-  /* ===== Sync & Pull-to-Refresh ===== */
+  /* ===== Sync ===== */
   async function runBackgroundSync() {
     const result = await syncEngine.syncPending();
     renderAll();
@@ -1963,54 +1962,14 @@ function initBrowserApp() {
     flushPendingDeleteNow();
     state.isSyncing = true;
     updateStatusIndicators();
-    els.ptrIndicator.classList.add('is-visible');
-    els.ptrIndicator.style.height = '34px';
-    els.ptrIndicator.innerHTML = '<span class="spinner"></span><span>正在同步 Google Sheets…</span>';
     try {
       const res = await syncEngine.refreshMonth(state.selectedMonth);
       renderAll();
       showToast(res.ok ? '已同步最新帳本' : res.message || '同步未完成');
     } finally {
       state.isSyncing = false;
-      els.ptrIndicator.style.height = '0px';
-      els.ptrIndicator.classList.remove('is-visible');
-      els.ptrIndicator.replaceChildren();
       updateStatusIndicators();
     }
-  }
-
-  function bindPullToRefresh() {
-    let startY = 0;
-    let pulling = false;
-    els.scrollArea.addEventListener('pointerdown', (e) => {
-      if (els.scrollArea.scrollTop <= 0 && !state.isSyncing) {
-        startY = e.clientY;
-        pulling = true;
-      }
-    });
-    els.scrollArea.addEventListener('pointermove', (e) => {
-      if (!pulling || els.scrollArea.scrollTop > 0) return;
-      const dy = e.clientY - startY;
-      if (dy > 14 && dy < 130) {
-        els.ptrIndicator.classList.add('is-visible');
-        els.ptrIndicator.style.height = `${Math.min(42, Math.round(dy * 0.45))}px`;
-        els.ptrIndicator.textContent = dy > 65 ? '放開立即同步' : '下拉同步雲端明細';
-      }
-    });
-    const endPull = (e) => {
-      if (!pulling) return;
-      const dy = (e.clientY || startY) - startY;
-      pulling = false;
-      if (dy > 65 && els.scrollArea.scrollTop <= 0) {
-        void triggerFullSync();
-      } else if (!state.isSyncing) {
-        els.ptrIndicator.style.height = '0px';
-        els.ptrIndicator.classList.remove('is-visible');
-        els.ptrIndicator.replaceChildren();
-      }
-    };
-    els.scrollArea.addEventListener('pointerup', endPull);
-    els.scrollArea.addEventListener('pointercancel', endPull);
   }
 
   /* ===== Event Wiring ===== */
@@ -2226,7 +2185,6 @@ function initBrowserApp() {
 
   attachSheetDrag(els.editSheetGrab, els.editSheetPanel, closeEditSheet);
   attachSheetDrag(els.settingsSheetGrab, els.settingsSheetPanel, closeSettingsSheet);
-  bindPullToRefresh();
 
   window.addEventListener('online', () => {
     renderAll();

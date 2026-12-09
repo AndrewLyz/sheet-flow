@@ -74,6 +74,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="edit-form"'));
   assert.ok(html.includes('id="app-version"'));
   assert.equal(/<select\b/i.test(html), false, 'Native <select> forbidden; use iOS pills/grids');
+  assert.equal(html.includes('ptr-indicator'), false, 'Pull-to-refresh must be disabled');
 
   assert.equal(/\b(?:href|src)\s*=\s*["']\/(?!\/)/i.test(html), false, 'Root-relative path forbidden in index.html');
   assert.equal(/https?:\/\/cdn\./i.test(html), false, 'External CDN forbidden');
