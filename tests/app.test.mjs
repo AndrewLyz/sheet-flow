@@ -638,12 +638,13 @@ test('Slice A: createLedgerStore supports updating queued items and updating/del
   assert.equal(store.getMonthView('2026-11').transactions.length, 0);
 });
 
-test('Slice B: createSyncEngine updates and deletes synced transactions online and guards offline mutations', async () => {
+test('Slice E: createSyncEngine flushes create -> update -> delete in order with idempotent NOT_FOUND delete and retry safety', async () => {
+  let seq = 0;
   const storage = createMemoryStorage();
   const store = createLedgerStore({
     storage,
-    clock: () => '2026-12-08T16:00:00.000Z',
-    idGenerator: () => 'tx-1',
+    clock: () => '2026-12-10T01:00:00.000Z',
+    idGenerator: () => `new-${++seq}`,
   });
   store.saveConfig({
     gasUrl: 'https://script.google.com/macros/s/demo/exec',
@@ -651,112 +652,159 @@ test('Slice B: createSyncEngine updates and deletes synced transactions online a
   });
   store.applyRemoteMonth('2026-12', [
     {
-      id: 'remote-100',
-      date: '2026-12-08',
+      id: 'sync-edit-ok',
+      date: '2026-12-05',
       type: '支出',
       category: '餐飲',
       amount: 150,
       paymentMethod: '現金',
-      note: '原備註',
+      note: '原早餐',
+    },
+    {
+      id: 'sync-del-idempotent',
+      date: '2026-12-06',
+      type: '支出',
+      category: '交通',
+      amount: 50,
+      paymentMethod: '儲值卡',
+      note: '已人工刪除',
+    },
+    {
+      id: 'sync-edit-missing',
+      date: '2026-12-07',
+      type: '支出',
+      category: '購物',
+      amount: 300,
+      paymentMethod: '信用卡',
+      note: '被雲端刪除',
     },
   ]);
 
+  // Queue all 3 operations while offline
   let online = false;
   const calls = [];
-  let nextResponse = { ok: true, action: 'update', id: 'remote-100' };
   const engine = createSyncEngine({
     store,
     isOnline: () => online,
     fetchImpl: async (url, options) => {
       calls.push({ url, options });
-      return {
-        ok: true,
-        async json() {
-          return nextResponse;
-        },
-      };
+      if (url.includes('action=list')) {
+        return {
+          ok: true,
+          async json() {
+            return { ok: true, month: '2026-12', transactions: [] };
+          },
+        };
+      }
+      const body = JSON.parse(options.body);
+      if (Array.isArray(body.transactions)) {
+        return {
+          ok: true,
+          async json() {
+            return {
+              ok: true,
+              insertedIds: body.transactions.map((t) => t.id),
+              duplicateIds: [],
+            };
+          },
+        };
+      }
+      if (body.action === 'update') {
+        if (body.transaction.id === 'sync-edit-missing') {
+          return {
+            ok: true,
+            async json() {
+              return { ok: false, error: 'NOT_FOUND', message: '試算表中找不到該筆紀錄' };
+            },
+          };
+        }
+        return {
+          ok: true,
+          async json() {
+            return { ok: true, action: 'update', id: body.transaction.id };
+          },
+        };
+      }
+      if (body.action === 'delete') {
+        if (body.id === 'sync-del-idempotent') {
+          return {
+            ok: true,
+            async json() {
+              return { ok: false, error: 'NOT_FOUND', message: '試算表中找不到該筆紀錄' };
+            },
+          };
+        }
+        return {
+          ok: true,
+          async json() {
+            return { ok: true, action: 'delete', id: body.id };
+          },
+        };
+      }
+      throw new Error('Unexpected call');
     },
   });
 
-  // Offline must reject without calling fetch or mutating cache
-  const offlineUpdate = await engine.updateTransaction({
-    id: 'remote-100',
-    date: '2026-12-08',
+  // Queue delete, update, and create in reverse order while offline
+  store.queueDeleteTransaction('sync-del-idempotent');
+  store.queueEditTransaction('sync-edit-ok', {
+    date: '2026-12-05',
     type: '支出',
     category: '交通',
-    amount: 200,
-    paymentMethod: '儲值卡',
-    note: '改備註',
-  });
-  assert.equal(offlineUpdate.ok, false);
-  assert.equal(offlineUpdate.offline, true);
-  assert.equal(calls.length, 0);
-  assert.equal(store.getMonthView('2026-12').transactions[0].amount, 150);
-
-  const offlineDelete = await engine.deleteTransaction('remote-100');
-  assert.equal(offlineDelete.ok, false);
-  assert.equal(offlineDelete.offline, true);
-  assert.equal(calls.length, 0);
-
-  // Online update failure leaves cache unchanged
-  online = true;
-  nextResponse = { ok: false, error: 'NOT_FOUND', message: '試算表中找不到該筆紀錄' };
-  const missingUpdate = await engine.updateTransaction({
-    id: 'remote-100',
-    date: '2026-12-08',
-    type: '支出',
-    category: '交通',
-    amount: 200,
-    paymentMethod: '儲值卡',
-    note: '改備註',
-  });
-  assert.equal(missingUpdate.ok, false);
-  assert.equal(store.getMonthView('2026-12').transactions[0].amount, 150);
-
-  // Outdated GAS without action echo must be rejected instead of faking local update/delete
-  nextResponse = { ok: true, insertedIds: [], duplicateIds: [] };
-  const outdatedUpdate = await engine.updateTransaction({
-    id: 'remote-100',
-    date: '2026-12-08',
-    type: '支出',
-    category: '交通',
-    amount: 200,
-    paymentMethod: '儲值卡',
-    note: '改備註',
-  });
-  assert.equal(outdatedUpdate.ok, false);
-  assert.equal(outdatedUpdate.error, 'OUTDATED_GAS');
-  assert.equal(store.getMonthView('2026-12').transactions[0].amount, 150);
-
-  // Online update success mutates remote cache
-  nextResponse = { ok: true, action: 'update', id: 'remote-100' };
-  const okUpdate = await engine.updateTransaction({
-    id: 'remote-100',
-    date: '2026-12-08',
-    type: '支出',
-    category: '交通',
-    amount: 280,
-    paymentMethod: '儲值卡',
+    amount: 220,
+    paymentMethod: '行動支付',
     note: '更新後',
   });
-  assert.equal(okUpdate.ok, true);
-  const updateBody = JSON.parse(calls[2].options.body);
-  assert.equal(updateBody.action, 'update');
-  assert.equal(updateBody.token, 'tok-abc');
-  assert.equal(updateBody.transaction.amount, 280);
-  assert.equal(calls[2].options.headers['Content-Type'], 'text/plain;charset=utf-8');
-  assert.equal(calls[2].options.redirect, 'follow');
-  assert.equal(store.getMonthView('2026-12').transactions[0].amount, 280);
-  assert.equal(store.getMonthView('2026-12').transactions[0].category, '交通');
+  store.queueEditTransaction('sync-edit-missing', {
+    date: '2026-12-07',
+    type: '支出',
+    category: '購物',
+    amount: 350,
+    paymentMethod: '信用卡',
+    note: '補改不存在列',
+  });
+  const created = store.addTransaction({
+    date: '2026-12-10',
+    type: '支出',
+    category: '餐飲',
+    amount: 100,
+    paymentMethod: '現金',
+    note: '新消費',
+  });
 
-  // Online delete success removes from remote cache
-  nextResponse = { ok: true, action: 'delete', id: 'remote-100' };
-  const okDelete = await engine.deleteTransaction('remote-100');
-  assert.equal(okDelete.ok, true);
-  const deleteBody = JSON.parse(calls[3].options.body);
-  assert.equal(deleteBody.action, 'delete');
-  assert.equal(deleteBody.id, 'remote-100');
-  assert.equal(store.getMonthView('2026-12').transactions.length, 0);
+  // Offline flush skips without network calls
+  const offlineRes = await engine.syncPending();
+  assert.equal(offlineRes.offline, true);
+  assert.equal(calls.length, 0);
+
+  // Online flush executes create -> update -> delete in order
+  online = true;
+  const syncRes = await engine.syncPending();
+  assert.equal(syncRes.ok, false); // because sync-edit-missing returned NOT_FOUND
+  assert.equal(syncRes.syncedCount, 3); // created + sync-edit-ok + sync-del-idempotent
+
+  const sentKinds = calls.map((c) => {
+    const b = JSON.parse(c.options.body);
+    return Array.isArray(b.transactions) ? 'create' : b.action;
+  });
+  assert.deepEqual(sentKinds, ['create', 'update', 'update', 'delete']);
+
+  // Only sync-edit-missing remains in queue as failed
+  const queue = store.getQueue();
+  assert.equal(queue.length, 1);
+  assert.equal(queue[0].id, 'sync-edit-missing');
+  assert.equal(queue[0].syncStatus, 'failed');
+
+  // sync-del-idempotent was removed cleanly, sync-edit-ok and created are synced
+  const decView = store.getMonthView('2026-12');
+  assert.deepEqual(
+    decView.transactions.map((t) => [t.id, t.amount, t.syncStatus]),
+    [
+      [created.id, 100, 'synced'],
+      ['sync-edit-missing', 350, 'failed'],
+      ['sync-edit-ok', 220, 'synced'],
+    ],
+  );
 });
 
 test('Slice C: resolveDateInput restores fallback date when iOS date picker reset clears input', () => {
@@ -764,4 +812,165 @@ test('Slice C: resolveDateInput restores fallback date when iOS date picker rese
   assert.equal(resolveDateInput(null, '2026-12-09'), '2026-12-09');
   assert.equal(resolveDateInput('invalid', '2026-12-09'), '2026-12-09');
   assert.equal(resolveDateInput('2026-12-01', '2026-12-09'), '2026-12-01');
+});
+
+test('Slice D: createLedgerStore supports offline-first edit/delete queue, coalescing, overlay precedence, and markSynced', () => {
+  let seq = 0;
+  const storage = createMemoryStorage({
+    // Legacy queued item without op field
+    sheetflow_queue: JSON.stringify([
+      {
+        id: 'legacy-1',
+        date: '2026-12-02',
+        type: '支出',
+        category: '餐飲',
+        amount: 90,
+        paymentMethod: '現金',
+        note: '舊格式',
+        syncStatus: 'pending',
+        lastError: '',
+        createdAt: '2026-12-02T01:00:00.000Z',
+      },
+    ]),
+  });
+  const store = createLedgerStore({
+    storage,
+    clock: () => '2026-12-10T01:00:00.000Z',
+    idGenerator: () => `new-${++seq}`,
+  });
+
+  assert.equal(store.getQueue()[0].op, 'create');
+
+  // create + update -> stays create
+  const editedLegacy = store.queueEditTransaction('legacy-1', {
+    date: '2026-12-02',
+    type: '支出',
+    category: '交通',
+    amount: 110,
+    paymentMethod: '儲值卡',
+    note: '改過',
+  });
+  assert.equal(editedLegacy.op, 'create');
+  assert.equal(editedLegacy.amount, 110);
+
+  // create + delete -> discarded immediately
+  const createDeleteResult = store.queueDeleteTransaction('legacy-1');
+  assert.equal(createDeleteResult.coalesced, 'discarded');
+  assert.equal(store.getQueue().length, 0);
+
+  // Seed two synced remote records
+  store.applyRemoteMonth('2026-12', [
+    {
+      id: 'sync-1',
+      date: '2026-12-05',
+      type: '支出',
+      category: '餐飲',
+      amount: 185,
+      paymentMethod: '儲值卡',
+      note: '原早餐',
+    },
+    {
+      id: 'sync-2',
+      date: '2026-12-06',
+      type: '支出',
+      category: '購物',
+      amount: 500,
+      paymentMethod: '信用卡',
+      note: '衣服',
+    },
+  ]);
+
+  // Edit sync-1 offline across month boundary (2026-12 -> 2026-11)
+  const qEdit1 = store.queueEditTransaction('sync-1', {
+    date: '2026-11-30',
+    type: '支出',
+    category: '交通',
+    amount: 250,
+    paymentMethod: '現金',
+    note: '跨月改',
+  });
+  assert.equal(qEdit1.op, 'update');
+  assert.equal(qEdit1.syncStatus, 'pending');
+
+  // Edit sync-1 a second time -> coalesces into single update
+  const qEdit2 = store.queueEditTransaction('sync-1', {
+    date: '2026-11-30',
+    type: '支出',
+    category: '交通',
+    amount: 300,
+    paymentMethod: '現金',
+    note: '二次編輯',
+  });
+  assert.equal(qEdit2.op, 'update');
+  assert.equal(qEdit2.amount, 300);
+  assert.equal(store.getQueue().length, 1);
+
+  // Overlay precedence: sync-1 disappears from 2026-12 and appears in 2026-11 as pending
+  const decView1 = store.getMonthView('2026-12');
+  assert.deepEqual(
+    decView1.transactions.map((tx) => tx.id),
+    ['sync-2'],
+  );
+  const novView1 = store.getMonthView('2026-11');
+  assert.equal(novView1.transactions[0].id, 'sync-1');
+  assert.equal(novView1.transactions[0].amount, 300);
+  assert.equal(novView1.transactions[0].syncStatus, 'pending');
+
+  // applyRemoteMonth must NOT drop pending update or delete queue entries
+  store.applyRemoteMonth('2026-12', [
+    {
+      id: 'sync-1',
+      date: '2026-12-05',
+      type: '支出',
+      category: '餐飲',
+      amount: 185,
+      paymentMethod: '儲值卡',
+      note: '遠端舊資料',
+    },
+    {
+      id: 'sync-2',
+      date: '2026-12-06',
+      type: '支出',
+      category: '購物',
+      amount: 500,
+      paymentMethod: '信用卡',
+      note: '衣服',
+    },
+  ]);
+  assert.equal(store.getQueue().length, 1);
+  assert.equal(store.getMonthView('2026-12').transactions.length, 1);
+
+  // Edit then delete sync-2 -> coalesces into single delete
+  store.queueEditTransaction('sync-2', {
+    date: '2026-12-06',
+    type: '支出',
+    category: '日用',
+    amount: 450,
+    paymentMethod: '現金',
+    note: '先編輯',
+  });
+  const delRes = store.queueDeleteTransaction('sync-2');
+  assert.equal(delRes.coalesced, 'delete');
+  assert.equal(store.getQueue().filter((i) => i.id === 'sync-2').length, 1);
+  assert.equal(store.getQueue().find((i) => i.id === 'sync-2').op, 'delete');
+
+  // Overlay hides deleted sync-2 from 2026-12 view, but keeps count in pendingDeletesCount
+  const decView2 = store.getMonthView('2026-12');
+  assert.equal(decView2.transactions.length, 0);
+  assert.equal(decView2.pendingDeletesCount, 1);
+  assert.equal(decView2.totalQueueCount, 2);
+
+  // Failed delete tracking & retryAllFailed
+  store.markFailed(['sync-2'], 'Token 錯誤');
+  assert.equal(store.getMonthView('2026-12').failedDeletes.length, 1);
+  store.retryAllFailed();
+  assert.equal(store.getMonthView('2026-12').failedDeletes.length, 0);
+
+  // markSynced commits update (across months) and delete into remote cache
+  store.markSynced(['sync-1', 'sync-2']);
+  assert.equal(store.getQueue().length, 0);
+  assert.equal(store.getMonthView('2026-12').transactions.length, 0);
+  const novSynced = store.getMonthView('2026-11');
+  assert.equal(novSynced.transactions[0].amount, 300);
+  assert.equal(novSynced.transactions[0].syncStatus, 'synced');
 });

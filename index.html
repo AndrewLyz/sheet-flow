@@ -114,7 +114,7 @@
           <h2>記帳明細</h2>
           <span id="records-count" class="panel-hint">0 筆</span>
         </div>
-        <p class="panel-subnote">已同步紀錄連線時可直接編輯或刪除；離線時僅可編修本機待同步項目。</p>
+        <p class="panel-subnote">所有紀錄於離線或連線皆可直接編輯或刪除，變更會即時顯示並於連線時自動同步至 Google Sheets。</p>
         <ul id="tx-list" class="tx-list"></ul>
       </section>
     </section>
@@ -174,12 +174,12 @@
         <ul class="guide-list">
           <li><strong>儲值卡原則</strong>：悠遊卡、一卡通等票證採「加值不記帳、實際消費才記帳」，避免重複計算支出。</li>
           <li><strong>隱私安全</strong>：GAS 網址與密鑰僅存於此裝置瀏覽器的 <code>localStorage</code>，不會上傳或寫入程式碼。</li>
-          <li><strong>修改已記帳明細</strong>：未同步項目離線即可編輯或移除；已同步紀錄於連線時可直接於「統計」頁編修或刪除，亦可在 Google Sheets 人工修改後同步。</li>
+          <li><strong>修改與刪除明細</strong>：不論離線或連線皆可於「統計」頁直接編輯或刪除，系統會採 Optimistic UI 即時反映，並於恢復連線時自動同步至 Google Sheets。</li>
         </ul>
         <button type="button" id="clear-config-btn" class="danger-outline-btn">清除本機連線設定（保留待同步佇列）</button>
       </section>
 
-      <p id="app-version" class="app-version">SheetFlow v0.01.0.0</p>
+      <p id="app-version" class="app-version">SheetFlow v0.02.0.1</p>
     </section>
 
     <!-- 編輯記帳彈窗 -->

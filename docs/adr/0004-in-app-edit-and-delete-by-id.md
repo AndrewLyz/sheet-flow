@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by ADR-0005
 ---
 
 # App 內依 ID 支援編輯與刪除（連線修改雲端、離線編修佇列）

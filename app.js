@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.01.0.0';
+export const APP_VERSION = '0.02.0.1';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
   '餐飲',
@@ -84,6 +84,12 @@ export const SYNC_STATUS = Object.freeze({
   synced: 'synced',
   pending: 'pending',
   failed: 'failed',
+});
+
+export const QUEUE_OP = Object.freeze({
+  create: 'create',
+  update: 'update',
+  delete: 'delete',
 });
 
 /**
@@ -269,9 +275,17 @@ export function createLedgerStore({
     writeJson(storage, STORAGE_KEYS.prefs, { ...prefs, lastPaymentMethod: method });
   }
 
+  function normalizeQueueItem(item) {
+    const op =
+      item?.op === QUEUE_OP.update || item?.op === QUEUE_OP.delete
+        ? item.op
+        : QUEUE_OP.create;
+    return { ...item, op };
+  }
+
   function readQueue() {
     const raw = readJson(storage, STORAGE_KEYS.queue, []);
-    return Array.isArray(raw) ? raw : [];
+    return Array.isArray(raw) ? raw.map(normalizeQueueItem) : [];
   }
 
   function writeQueue(queue) {
@@ -287,6 +301,55 @@ export function createLedgerStore({
     writeJson(storage, STORAGE_KEYS.remoteCache, cache);
   }
 
+  function findInRemoteCache(cache, targetId) {
+    for (const rows of Object.values(cache)) {
+      if (!Array.isArray(rows)) continue;
+      const hit = rows.find((row) => row.id === targetId);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  function removeFromRemoteCache(cache, targetId) {
+    let changed = false;
+    let preservedCreatedAt = '';
+    for (const [monthKey, rows] of Object.entries(cache)) {
+      if (!Array.isArray(rows)) continue;
+      const hit = rows.find((row) => row.id === targetId);
+      if (hit && !preservedCreatedAt) {
+        preservedCreatedAt = String(hit.createdAt || '');
+      }
+      const filtered = rows.filter((row) => row.id !== targetId);
+      if (filtered.length !== rows.length) {
+        cache[monthKey] = filtered;
+        changed = true;
+      }
+    }
+    return { changed, preservedCreatedAt };
+  }
+
+  function upsertInRemoteCache(cache, tx) {
+    const { preservedCreatedAt } = removeFromRemoteCache(cache, tx.id);
+    const targetMonth = String(tx.date || '').slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(targetMonth)) return null;
+    const bucket = Array.isArray(cache[targetMonth]) ? cache[targetMonth] : [];
+    const normalized = {
+      id: tx.id,
+      date: String(tx.date || ''),
+      type: tx.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense,
+      category: String(tx.category || '其他'),
+      amount: Math.round(Number(tx.amount) || 0),
+      paymentMethod: String(tx.paymentMethod || '現金'),
+      note: typeof tx.note === 'string' ? tx.note : '',
+      syncStatus: SYNC_STATUS.synced,
+      lastError: '',
+      createdAt: String(tx.createdAt || tx.syncedAt || preservedCreatedAt || clock()),
+    };
+    bucket.push(normalized);
+    cache[targetMonth] = bucket;
+    return normalized;
+  }
+
   function getQueue() {
     return readQueue().map((item) => ({ ...item }));
   }
@@ -295,6 +358,7 @@ export function createLedgerStore({
     const valid = validateTransactionFields(fields);
     const tx = {
       id: idGenerator(),
+      op: QUEUE_OP.create,
       ...valid,
       syncStatus: SYNC_STATUS.pending,
       lastError: '',
@@ -308,23 +372,98 @@ export function createLedgerStore({
     return { ...tx };
   }
 
-  function updateQueueItem(id, fields) {
+  function queueEditTransaction(id, fields) {
+    const targetId = String(id || '').trim();
+    if (!targetId) {
+      throw new Error('缺少記帳紀錄 ID');
+    }
     const valid = validateTransactionFields(fields);
     const queue = readQueue();
-    const index = queue.findIndex((item) => item.id === id);
-    if (index === -1) {
-      throw new Error('找不到該筆待同步紀錄');
+    const index = queue.findIndex((item) => item.id === targetId);
+
+    if (index !== -1) {
+      if (queue[index].op === QUEUE_OP.delete) {
+        throw new Error('該筆紀錄已排隊刪除');
+      }
+      const updated = {
+        ...queue[index],
+        ...valid,
+        syncStatus: SYNC_STATUS.pending,
+        lastError: '',
+      };
+      queue[index] = updated;
+      writeQueue(queue);
+      return { ...updated };
     }
 
-    const updated = {
-      ...queue[index],
+    const cache = readRemoteCache();
+    const cached = findInRemoteCache(cache, targetId);
+    if (!cached) {
+      throw new Error('找不到該筆記帳紀錄');
+    }
+
+    const queuedEdit = {
+      id: targetId,
+      op: QUEUE_OP.update,
       ...valid,
       syncStatus: SYNC_STATUS.pending,
       lastError: '',
+      createdAt: String(cached.createdAt || clock()),
     };
-    queue[index] = updated;
+    queue.push(queuedEdit);
     writeQueue(queue);
-    return { ...updated };
+    return { ...queuedEdit };
+  }
+
+  function updateQueueItem(id, fields) {
+    const queue = readQueue();
+    if (!queue.some((item) => item.id === id)) {
+      throw new Error('找不到該筆待同步紀錄');
+    }
+    return queueEditTransaction(id, fields);
+  }
+
+  function queueDeleteTransaction(id) {
+    const targetId = String(id || '').trim();
+    if (!targetId) {
+      throw new Error('缺少記帳紀錄 ID');
+    }
+    const queue = readQueue();
+    const index = queue.findIndex((item) => item.id === targetId);
+
+    if (index !== -1) {
+      const existing = queue[index];
+      if (existing.op === QUEUE_OP.create) {
+        queue.splice(index, 1);
+        writeQueue(queue);
+        return { coalesced: 'discarded', id: targetId };
+      }
+      queue[index] = {
+        ...existing,
+        op: QUEUE_OP.delete,
+        syncStatus: SYNC_STATUS.pending,
+        lastError: '',
+      };
+      writeQueue(queue);
+      return { coalesced: 'delete', id: targetId };
+    }
+
+    const cache = readRemoteCache();
+    const cached = findInRemoteCache(cache, targetId);
+    if (!cached) {
+      return { coalesced: 'noop', id: targetId };
+    }
+
+    queue.push({
+      ...cached,
+      id: targetId,
+      op: QUEUE_OP.delete,
+      syncStatus: SYNC_STATUS.pending,
+      lastError: '',
+      createdAt: String(cached.createdAt || clock()),
+    });
+    writeQueue(queue);
+    return { coalesced: 'delete', id: targetId };
   }
 
   function updateRemoteTransaction(updatedTx) {
@@ -334,45 +473,16 @@ export function createLedgerStore({
     }
     const valid = validateTransactionFields(updatedTx);
     const cache = readRemoteCache();
-
-    let preservedCreatedAt = String(updatedTx.createdAt || updatedTx.syncedAt || '');
-    for (const [monthKey, rows] of Object.entries(cache)) {
-      if (!Array.isArray(rows)) continue;
-      const hit = rows.find((row) => row.id === id);
-      if (hit && !preservedCreatedAt) {
-        preservedCreatedAt = String(hit.createdAt || '');
-      }
-      cache[monthKey] = rows.filter((row) => row.id !== id);
-    }
-
-    const targetMonth = valid.date.slice(0, 7);
-    const bucket = Array.isArray(cache[targetMonth]) ? cache[targetMonth] : [];
-    const normalized = {
-      id,
-      ...valid,
-      syncStatus: SYNC_STATUS.synced,
-      lastError: '',
-      createdAt: preservedCreatedAt || clock(),
-    };
-    bucket.push(normalized);
-    cache[targetMonth] = bucket;
+    const normalized = upsertInRemoteCache(cache, { ...updatedTx, id, ...valid });
     writeRemoteCache(cache);
-    return { ...normalized };
+    return normalized ? { ...normalized } : null;
   }
 
   function deleteRemoteTransaction(id) {
     const targetId = String(id || '').trim();
     if (!targetId) return;
     const cache = readRemoteCache();
-    let changed = false;
-    for (const [monthKey, rows] of Object.entries(cache)) {
-      if (!Array.isArray(rows)) continue;
-      const filtered = rows.filter((row) => row.id !== targetId);
-      if (filtered.length !== rows.length) {
-        cache[monthKey] = filtered;
-        changed = true;
-      }
-    }
+    const { changed } = removeFromRemoteCache(cache, targetId);
     if (changed) {
       writeRemoteCache(cache);
     }
@@ -391,16 +501,10 @@ export function createLedgerStore({
         remaining.push(item);
         continue;
       }
-      const month = String(item.date || '').slice(0, 7);
-      if (/^\d{4}-\d{2}$/.test(month)) {
-        const existing = Array.isArray(cache[month]) ? cache[month] : [];
-        const withoutDup = existing.filter((row) => row.id !== item.id);
-        withoutDup.push({
-          ...item,
-          syncStatus: 'synced',
-          lastError: '',
-        });
-        cache[month] = withoutDup;
+      if (item.op === QUEUE_OP.delete) {
+        removeFromRemoteCache(cache, item.id);
+      } else {
+        upsertInRemoteCache(cache, item);
       }
     }
 
@@ -413,7 +517,7 @@ export function createLedgerStore({
     if (idSet.size === 0) return;
     const queue = readQueue().map((item) =>
       idSet.has(item.id)
-        ? { ...item, syncStatus: 'failed', lastError: String(reason || '同步失敗') }
+        ? { ...item, syncStatus: SYNC_STATUS.failed, lastError: String(reason || '同步失敗') }
         : item,
     );
     writeQueue(queue);
@@ -421,7 +525,16 @@ export function createLedgerStore({
 
   function retryQueueItem(id) {
     const queue = readQueue().map((item) =>
-      item.id === id ? { ...item, syncStatus: 'pending', lastError: '' } : item,
+      item.id === id ? { ...item, syncStatus: SYNC_STATUS.pending, lastError: '' } : item,
+    );
+    writeQueue(queue);
+  }
+
+  function retryAllFailed() {
+    const queue = readQueue().map((item) =>
+      item.syncStatus === SYNC_STATUS.failed
+        ? { ...item, syncStatus: SYNC_STATUS.pending, lastError: '' }
+        : item,
     );
     writeQueue(queue);
   }
@@ -444,12 +557,12 @@ export function createLedgerStore({
       normalized.push({
         id,
         date: String(row.date || ''),
-        type: row.type === '收入' ? '收入' : '支出',
+        type: row.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense,
         category: String(row.category || '其他'),
         amount: Math.round(Number(row.amount) || 0),
         paymentMethod: String(row.paymentMethod || '現金'),
         note: typeof row.note === 'string' ? row.note : '',
-        syncStatus: 'synced',
+        syncStatus: SYNC_STATUS.synced,
         lastError: '',
         createdAt: String(row.syncedAt || row.createdAt || row.date || ''),
       });
@@ -460,7 +573,9 @@ export function createLedgerStore({
     writeRemoteCache(cache);
 
     if (remoteIds.size > 0) {
-      const remaining = readQueue().filter((item) => !remoteIds.has(item.id));
+      const remaining = readQueue().filter(
+        (item) => !(item.op === QUEUE_OP.create && remoteIds.has(item.id)),
+      );
       writeQueue(remaining);
     }
   }
@@ -469,20 +584,23 @@ export function createLedgerStore({
     const cache = readRemoteCache();
     const remoteRows = Array.isArray(cache[month]) ? cache[month] : [];
     const allQueue = readQueue();
+    const queueById = new Map(allQueue.map((item) => [item.id, item]));
 
-    const byId = new Map();
-    for (const item of allQueue) {
-      if (String(item.date || '').slice(0, 7) === month) {
-        byId.set(item.id, { ...item });
-      }
-    }
+    const visible = [];
     for (const row of remoteRows) {
+      if (queueById.has(row.id)) continue;
       if (String(row.date || '').slice(0, 7) === month) {
-        byId.set(row.id, { ...row, syncStatus: 'synced', lastError: '' });
+        visible.push({ ...row, syncStatus: SYNC_STATUS.synced, lastError: '' });
+      }
+    }
+    for (const item of allQueue) {
+      if (item.op === QUEUE_OP.delete) continue;
+      if (String(item.date || '').slice(0, 7) === month) {
+        visible.push({ ...item });
       }
     }
 
-    const transactions = Array.from(byId.values()).sort((a, b) => {
+    const transactions = visible.sort((a, b) => {
       const dateCmp = String(b.date || '').localeCompare(String(a.date || ''));
       if (dateCmp !== 0) return dateCmp;
       return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
@@ -493,7 +611,7 @@ export function createLedgerStore({
     const categoryTotals = new Map();
 
     for (const tx of transactions) {
-      if (tx.type === '收入') {
+      if (tx.type === TX_TYPE.income) {
         totalIncome += tx.amount;
       } else {
         totalExpense += tx.amount;
@@ -519,7 +637,11 @@ export function createLedgerStore({
       expenseBreakdown,
       transactions,
       totalQueueCount: allQueue.length,
-      pendingQueueCount: allQueue.filter((item) => item.syncStatus === 'pending').length,
+      pendingQueueCount: allQueue.filter((item) => item.syncStatus === SYNC_STATUS.pending).length,
+      pendingDeletesCount: allQueue.filter((item) => item.op === QUEUE_OP.delete).length,
+      failedDeletes: allQueue.filter(
+        (item) => item.op === QUEUE_OP.delete && item.syncStatus === SYNC_STATUS.failed,
+      ),
     };
   }
 
@@ -535,7 +657,10 @@ export function createLedgerStore({
     markSynced,
     markFailed,
     retryQueueItem,
+    retryAllFailed,
     discardQueueItem,
+    queueEditTransaction,
+    queueDeleteTransaction,
     updateQueueItem,
     updateRemoteTransaction,
     deleteRemoteTransaction,
@@ -638,6 +763,92 @@ export function createSyncEngine({
     return parseJsonResponse(res);
   }
 
+  async function flushCreateBatch(creates) {
+    if (creates.length === 0) return { ok: true, syncedCount: 0 };
+    const sentIds = creates.map((item) => item.id);
+    try {
+      const data = await postGasWithToken({ transactions: creates });
+      if (!data.ok) {
+        const reason = data.message || '同步遭伺服器拒絕';
+        if (NON_RETRYABLE_ERRORS.has(data.error)) {
+          store.markFailed(sentIds, reason);
+        }
+        return { ok: false, error: data.error || 'SYNC_REJECTED', message: reason, syncedCount: 0 };
+      }
+
+      const hasAckArrays =
+        Array.isArray(data.insertedIds) || Array.isArray(data.duplicateIds);
+      const syncedIds = hasAckArrays
+        ? [
+            ...(Array.isArray(data.insertedIds) ? data.insertedIds : []),
+            ...(Array.isArray(data.duplicateIds) ? data.duplicateIds : []),
+          ]
+        : sentIds;
+      store.markSynced(syncedIds);
+      return { ok: true, syncedCount: syncedIds.length };
+    } catch {
+      return {
+        ok: false,
+        offline: true,
+        message: '目前離線或網路逾時，將於連線恢復後自動補傳',
+        syncedCount: 0,
+      };
+    }
+  }
+
+  async function flushSingleMutation(item) {
+    const action = item.op;
+    const payload =
+      action === QUEUE_OP.update
+        ? {
+            action: 'update',
+            transaction: {
+              id: item.id,
+              date: item.date,
+              type: item.type,
+              category: item.category,
+              amount: item.amount,
+              paymentMethod: item.paymentMethod,
+              note: item.note,
+            },
+          }
+        : { action: 'delete', id: item.id };
+
+    try {
+      const data = await postGasWithToken(payload);
+      if (!data.ok) {
+        if (action === QUEUE_OP.delete && data.error === 'NOT_FOUND') {
+          store.markSynced([item.id]);
+          return { ok: true, syncedCount: 1 };
+        }
+        const reason = data.message || '同步遭伺服器拒絕';
+        const nonRetryable =
+          NON_RETRYABLE_ERRORS.has(data.error) ||
+          (action === QUEUE_OP.update && data.error === 'NOT_FOUND');
+        if (nonRetryable) {
+          store.markFailed([item.id], reason);
+        }
+        return { ok: false, error: data.error || 'SYNC_REJECTED', message: reason, syncedCount: 0 };
+      }
+
+      if (data.action !== action) {
+        const msg = '雲端 GAS 程式尚未更新，請先更新 Code.gs 並重新部署新版本';
+        store.markFailed([item.id], msg);
+        return { ok: false, error: 'OUTDATED_GAS', message: msg, syncedCount: 0 };
+      }
+
+      store.markSynced([item.id]);
+      return { ok: true, syncedCount: 1 };
+    } catch {
+      return {
+        ok: false,
+        offline: true,
+        message: '目前離線或網路逾時，將於連線恢復後自動補傳',
+        syncedCount: 0,
+      };
+    }
+  }
+
   function syncPending() {
     if (inflightSync) return inflightSync;
 
@@ -653,36 +864,42 @@ export function createSyncEngine({
         return { ok: false, unconfigured: true, skipped: true, message: '尚未設定連線資訊，已暫存待同步佇列' };
       }
 
-      const sentIds = pending.map((item) => item.id);
+      const creates = pending.filter((item) => item.op === QUEUE_OP.create);
+      const updates = pending.filter((item) => item.op === QUEUE_OP.update);
+      const deletes = pending.filter((item) => item.op === QUEUE_OP.delete);
 
-      try {
-        const data = await postGasWithToken({ transactions: pending });
+      let syncedCount = 0;
+      let firstFailure = null;
 
-        if (!data.ok) {
-          const reason = data.message || '同步遭伺服器拒絕';
-          if (NON_RETRYABLE_ERRORS.has(data.error)) {
-            store.markFailed(sentIds, reason);
-          }
-          return { ok: false, error: data.error || 'SYNC_REJECTED', message: reason };
+      const createRes = await flushCreateBatch(creates);
+      syncedCount += createRes.syncedCount || 0;
+      if (!createRes.ok) {
+        if (createRes.offline) {
+          return { ...createRes, syncedCount };
         }
+        firstFailure = createRes;
+      }
 
-        const hasAckArrays =
-          Array.isArray(data.insertedIds) || Array.isArray(data.duplicateIds);
-        const syncedIds = hasAckArrays
-          ? [
-              ...(Array.isArray(data.insertedIds) ? data.insertedIds : []),
-              ...(Array.isArray(data.duplicateIds) ? data.duplicateIds : []),
-            ]
-          : sentIds;
-        store.markSynced(syncedIds);
-        return { ok: true, syncedCount: syncedIds.length };
-      } catch {
+      for (const item of [...updates, ...deletes]) {
+        const stepRes = await flushSingleMutation(item);
+        syncedCount += stepRes.syncedCount || 0;
+        if (!stepRes.ok) {
+          if (stepRes.offline) {
+            return { ...stepRes, syncedCount };
+          }
+          if (!firstFailure) firstFailure = stepRes;
+        }
+      }
+
+      if (firstFailure) {
         return {
           ok: false,
-          offline: true,
-          message: '目前離線或網路逾時，將於連線恢復後自動補傳',
+          error: firstFailure.error,
+          message: firstFailure.message,
+          syncedCount,
         };
       }
+      return { ok: true, syncedCount };
     })();
 
     inflightSync.finally(() => {
@@ -736,94 +953,10 @@ export function createSyncEngine({
     }
   }
 
-  async function executeSyncedMutation({
-    action,
-    payload,
-    offlineMessage,
-    fallbackErrorCode,
-    fallbackMessage,
-    onSuccess,
-  }) {
-    if (!isOnline()) {
-      return { ok: false, offline: true, message: offlineMessage };
-    }
-    if (!store.hasValidConfig()) {
-      return { ok: false, unconfigured: true, message: '尚未設定連線資訊' };
-    }
-
-    try {
-      const data = await postGasWithToken({ action, ...payload });
-      if (!data.ok) {
-        return {
-          ok: false,
-          error: data.error || fallbackErrorCode,
-          message: data.message || fallbackMessage,
-        };
-      }
-      if (data.action !== action) {
-        return {
-          ok: false,
-          error: 'OUTDATED_GAS',
-          message: '雲端 GAS 程式尚未更新，請先更新 Code.gs 並重新部署新版本',
-        };
-      }
-      return onSuccess(data);
-    } catch {
-      return { ok: false, offline: true, message: '網路連線失敗或逾時，請稍後再試' };
-    }
-  }
-
-  async function updateTransaction(tx) {
-    const id = String(tx?.id || '').trim();
-    if (!id) {
-      return { ok: false, error: 'INVALID_ID', message: '缺少記帳紀錄 ID' };
-    }
-    let validFields;
-    try {
-      validFields = validateTransactionFields(tx);
-    } catch (err) {
-      return { ok: false, error: 'VALIDATION_ERROR', message: err.message };
-    }
-
-    const normalized = { id, ...validFields };
-    return executeSyncedMutation({
-      action: 'update',
-      payload: { transaction: normalized },
-      offlineMessage: '離線狀態無法編輯已同步紀錄，請連線後再試',
-      fallbackErrorCode: 'UPDATE_FAILED',
-      fallbackMessage: '更新雲端紀錄失敗',
-      onSuccess: () => ({
-        ok: true,
-        transaction: store.updateRemoteTransaction({ ...tx, ...normalized }),
-      }),
-    });
-  }
-
-  async function deleteTransaction(id) {
-    const targetId = String(id || '').trim();
-    if (!targetId) {
-      return { ok: false, error: 'INVALID_ID', message: '缺少記帳紀錄 ID' };
-    }
-
-    return executeSyncedMutation({
-      action: 'delete',
-      payload: { id: targetId },
-      offlineMessage: '離線狀態無法刪除已同步紀錄，請連線後再試',
-      fallbackErrorCode: 'DELETE_FAILED',
-      fallbackMessage: '刪除雲端紀錄失敗',
-      onSuccess: () => {
-        store.deleteRemoteTransaction(targetId);
-        return { ok: true, id: targetId };
-      },
-    });
-  }
-
   return {
     testConnection,
     syncPending,
     refreshMonth,
-    updateTransaction,
-    deleteTransaction,
   };
 }
 
@@ -862,7 +995,6 @@ function initBrowserApp() {
     isSyncing: false,
     editingTx: null,
     editType: '支出',
-    isSavingEdit: false,
   };
 
   const els = {
@@ -1029,12 +1161,53 @@ function initBrowserApp() {
     els.monthPicker.value = state.selectedMonth;
     const view = store.getMonthView(state.selectedMonth);
 
-    if (!store.hasValidConfig()) {
+    els.recordsStatusBanner.replaceChildren();
+    els.recordsStatusBanner.classList.remove('is-danger-banner');
+
+    if (view.failedDeletes.length > 0) {
       els.recordsStatusBanner.hidden = false;
-      els.recordsStatusBanner.textContent = '尚未設定 GAS 連線，目前僅顯示本機紀錄；完成設定後將自動補傳。';
+      els.recordsStatusBanner.classList.add('is-danger-banner');
+      const reason = view.failedDeletes[0].lastError || '請檢查連線或試算表狀態';
+      els.recordsStatusBanner.appendChild(
+        createEl('span', '', `有 ${view.failedDeletes.length} 筆刪除作業同步失敗：${reason}`),
+      );
+      const actions = createEl('div', 'banner-actions');
+      const retryDelBtn = createEl('button', 'mini-btn', '重試刪除');
+      retryDelBtn.type = 'button';
+      retryDelBtn.addEventListener('click', () => {
+        for (const item of view.failedDeletes) {
+          store.retryQueueItem(item.id);
+        }
+        updateStatusIndicators();
+        renderRecords();
+        void runBackgroundSync();
+      });
+      const cancelDelBtn = createEl('button', 'mini-btn is-danger', '取消刪除');
+      cancelDelBtn.type = 'button';
+      cancelDelBtn.addEventListener('click', () => {
+        for (const item of view.failedDeletes) {
+          store.discardQueueItem(item.id);
+        }
+        updateStatusIndicators();
+        renderRecords();
+        showToast('已取消刪除並恢復紀錄');
+      });
+      actions.appendChild(retryDelBtn);
+      actions.appendChild(cancelDelBtn);
+      els.recordsStatusBanner.appendChild(actions);
+    } else if (!store.hasValidConfig()) {
+      els.recordsStatusBanner.hidden = false;
+      els.recordsStatusBanner.textContent =
+        '尚未設定 GAS 連線，目前僅顯示本機紀錄；完成設定後將自動補傳。';
     } else if (!navigator.onLine) {
       els.recordsStatusBanner.hidden = false;
-      els.recordsStatusBanner.textContent = '目前處於離線狀態，顯示本機快取與待同步紀錄。';
+      els.recordsStatusBanner.textContent =
+        view.pendingDeletesCount > 0
+          ? `目前離線，另有 ${view.pendingDeletesCount} 筆刪除待同步，連線後將自動套用。`
+          : '目前處於離線狀態，新增／編輯／刪除皆會於恢復連線後自動同步。';
+    } else if (view.pendingDeletesCount > 0) {
+      els.recordsStatusBanner.hidden = false;
+      els.recordsStatusBanner.textContent = `有 ${view.pendingDeletesCount} 筆刪除作業待同步至 Google Sheets。`;
     } else {
       els.recordsStatusBanner.hidden = true;
     }
@@ -1134,21 +1307,33 @@ function initBrowserApp() {
             renderRecords();
             await runBackgroundSync();
           });
-          const discardBtn = createEl('button', 'mini-btn is-danger', '移除');
-          discardBtn.type = 'button';
-          discardBtn.addEventListener('click', () => {
-            if (!window.confirm('確定要移除這筆本機未同步的記帳紀錄嗎？')) return;
-            store.discardQueueItem(tx.id);
-            updateStatusIndicators();
-            renderRecords();
-            showToast('已移除本機未同步項目');
-          });
           btnWrap.appendChild(retryBtn);
-          btnWrap.appendChild(discardBtn);
+
+          if (tx.op === QUEUE_OP.update) {
+            const revertBtn = createEl('button', 'mini-btn', '還原');
+            revertBtn.type = 'button';
+            revertBtn.addEventListener('click', () => {
+              store.discardQueueItem(tx.id);
+              updateStatusIndicators();
+              renderRecords();
+              showToast('已還原為雲端紀錄');
+            });
+            btnWrap.appendChild(revertBtn);
+
+            const deleteBtn = createEl('button', 'mini-btn is-danger', '刪除');
+            deleteBtn.type = 'button';
+            deleteBtn.addEventListener('click', () => handleDeleteTransaction(tx));
+            btnWrap.appendChild(deleteBtn);
+          } else {
+            const discardBtn = createEl('button', 'mini-btn is-danger', '移除');
+            discardBtn.type = 'button';
+            discardBtn.addEventListener('click', () => handleDeleteTransaction(tx));
+            btnWrap.appendChild(discardBtn);
+          }
         } else {
           const deleteBtn = createEl('button', 'mini-btn is-danger', '刪除');
           deleteBtn.type = 'button';
-          deleteBtn.addEventListener('click', () => handleDeleteSynced(tx, deleteBtn));
+          deleteBtn.addEventListener('click', () => handleDeleteTransaction(tx));
           btnWrap.appendChild(deleteBtn);
         }
 
@@ -1180,18 +1365,6 @@ function initBrowserApp() {
     }
   }
 
-  function requireOnlineForSynced(actionLabel) {
-    if (!navigator.onLine) {
-      showToast(`離線狀態無法${actionLabel}已同步紀錄，請連線後再試`);
-      return false;
-    }
-    if (!store.hasValidConfig()) {
-      showToast('尚未設定連線資訊，請先至設定頁完成設定');
-      return false;
-    }
-    return true;
-  }
-
   function applyEditTypeToggle(type) {
     state.editType = type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
     for (const btn of els.editSegmentBtns) {
@@ -1207,10 +1380,6 @@ function initBrowserApp() {
   }
 
   function openEditModal(tx) {
-    if (tx.syncStatus === SYNC_STATUS.synced && !requireOnlineForSynced('編輯')) {
-      return;
-    }
-
     state.editingTx = tx;
     applyEditTypeToggle(tx.type);
 
@@ -1231,27 +1400,23 @@ function initBrowserApp() {
     els.editError.hidden = true;
   }
 
-  async function handleDeleteSynced(tx, btnEl) {
-    if (!requireOnlineForSynced('刪除')) {
-      return;
-    }
-    if (!window.confirm(`確定要從 Google Sheets 刪除「${tx.category} NT$ ${formatCurrency(tx.amount)}」嗎？`)) {
+  function handleDeleteTransaction(tx) {
+    const isLocalCreate = tx.syncStatus !== SYNC_STATUS.synced && tx.op === QUEUE_OP.create;
+    const promptMsg = isLocalCreate
+      ? `確定要移除尚未同步的「${tx.category} NT$ ${formatCurrency(tx.amount)}」嗎？`
+      : `確定要刪除「${tx.category} NT$ ${formatCurrency(tx.amount)}」嗎？`;
+    if (!window.confirm(promptMsg)) {
       return;
     }
 
-    btnEl.disabled = true;
-    btnEl.textContent = '刪除中…';
-    try {
-      const res = await syncEngine.deleteTransaction(tx.id);
-      if (res.ok) {
-        renderRecords();
-        showToast('已刪除雲端紀錄');
-      } else {
-        showToast(res.message || '刪除雲端紀錄失敗');
-      }
-    } finally {
-      btnEl.disabled = false;
-      btnEl.textContent = '刪除';
+    const res = store.queueDeleteTransaction(tx.id);
+    updateStatusIndicators();
+    renderRecords();
+    if (res.coalesced === 'discarded') {
+      showToast('已移除未同步紀錄');
+    } else {
+      showToast('已刪除紀錄');
+      void runBackgroundSync();
     }
   }
 
@@ -1478,9 +1643,9 @@ function initBrowserApp() {
     }
   });
 
-  els.editForm.addEventListener('submit', async (event) => {
+  els.editForm.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (!state.editingTx || state.isSavingEdit) return;
+    if (!state.editingTx) return;
 
     const amount = Number.parseInt(els.editAmount.value.replace(/[^0-9]/g, ''), 10);
     const patch = {
@@ -1493,55 +1658,18 @@ function initBrowserApp() {
     };
 
     try {
-      validateTransactionFields(patch);
+      store.queueEditTransaction(state.editingTx.id, patch);
     } catch (err) {
       els.editError.hidden = false;
-      els.editError.textContent = err.message;
+      els.editError.textContent = err.message || '儲存失敗';
       return;
     }
 
-    els.editError.hidden = true;
-    const target = state.editingTx;
-    const stillInQueue = store.getQueue().some((item) => item.id === target.id);
-
-    if (target.syncStatus !== SYNC_STATUS.synced && stillInQueue) {
-      try {
-        store.updateQueueItem(target.id, patch);
-      } catch (err) {
-        els.editError.hidden = false;
-        els.editError.textContent = err.message;
-        return;
-      }
-      closeEditModal();
-      updateStatusIndicators();
-      renderRecords();
-      showToast('已更新本機紀錄');
-      void runBackgroundSync();
-      return;
-    }
-
-    state.isSavingEdit = true;
-    els.editSaveBtn.disabled = true;
-    els.editSaveBtn.textContent = '儲存中…';
-    try {
-      const res = await syncEngine.updateTransaction({
-        ...target,
-        ...patch,
-        syncStatus: SYNC_STATUS.synced,
-      });
-      if (!res.ok) {
-        els.editError.hidden = false;
-        els.editError.textContent = res.message || '更新雲端紀錄失敗';
-        return;
-      }
-      closeEditModal();
-      renderRecords();
-      showToast('已更新雲端紀錄');
-    } finally {
-      state.isSavingEdit = false;
-      els.editSaveBtn.disabled = false;
-      els.editSaveBtn.textContent = '儲存變更';
-    }
+    closeEditModal();
+    updateStatusIndicators();
+    renderRecords();
+    showToast('已更新紀錄');
+    void runBackgroundSync();
   });
 
   window.addEventListener('online', () => {
