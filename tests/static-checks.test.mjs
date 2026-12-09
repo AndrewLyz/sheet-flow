@@ -83,6 +83,10 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(css.includes('minmax(0, 1fr)'));
   assert.ok(css.includes('touch-action: manipulation'));
   assert.ok(css.includes('[hidden]'));
+  assert.ok(css.includes('overscroll-behavior: none'));
+  assert.ok(css.includes('touch-action: none'));
+  assert.ok(css.includes('min-height: 0'));
+  assert.match(css, /html,\s*body\s*\{[^}]*position:\s*fixed/s);
 });
 
 test('Slice 6: sw.js implements versioned Cache-First with ./ relative precache paths', () => {
