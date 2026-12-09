@@ -10,6 +10,8 @@ import {
   validateGasUrl,
   resolveDateInput,
   createAmountKeypad,
+  createCalculatorKeypad,
+  groupTransactionsByDate,
   createLedgerStore,
   createSyncEngine,
 } from '../app.js';
@@ -973,4 +975,157 @@ test('Slice D: createLedgerStore supports offline-first edit/delete queue, coale
   const novSynced = store.getMonthView('2026-11');
   assert.equal(novSynced.transactions[0].amount, 300);
   assert.equal(novSynced.transactions[0].syncStatus, 'synced');
+});
+
+test('Slice F: createCalculatorKeypad supports +/- expressions, 00, floor at 0, backspace across operators, and setValue', () => {
+  const calc = createCalculatorKeypad();
+  assert.equal(calc.getValue(), 0);
+  assert.equal(calc.hasOperator(), false);
+
+  calc.pressDigit('8');
+  calc.pressDigit('5');
+  calc.pressOperator('+');
+  assert.equal(calc.hasOperator(), true);
+
+  calc.pressDigit('3');
+  calc.pressDigit('5');
+  assert.equal(calc.getValue(), 120);
+  assert.ok(calc.getExpression().includes('85 + 35'));
+
+  calc.evaluate();
+  assert.equal(calc.hasOperator(), false);
+  assert.equal(calc.getValue(), 120);
+  assert.equal(calc.formatDisplay(), '120');
+
+  calc.clear();
+  assert.equal(calc.getValue(), 0);
+
+  // '00' handling and max 8 digits
+  calc.pressDigit('00');
+  assert.equal(calc.getValue(), 0);
+  calc.pressDigit('5');
+  calc.pressDigit('00');
+  assert.equal(calc.getValue(), 500);
+
+  // Subtraction floor at 0
+  calc.pressOperator('-');
+  calc.pressDigit('8');
+  calc.pressDigit('00');
+  assert.equal(calc.getValue(), -300);
+  calc.evaluate();
+  assert.equal(calc.getValue(), 0);
+
+  // Backspace across operator boundary
+  calc.setValue(42);
+  assert.equal(calc.getValue(), 42);
+  calc.pressOperator('+');
+  calc.pressDigit('9');
+  calc.backspace(); // removes '9'
+  assert.equal(calc.hasOperator(), true);
+  calc.backspace(); // removes '+'
+  assert.equal(calc.hasOperator(), false);
+  assert.equal(calc.getValue(), 42);
+
+  // Max 8 digits cap
+  calc.clear();
+  for (let i = 0; i < 10; i += 1) calc.pressDigit('9');
+  assert.equal(calc.getValue(), 99999999);
+});
+
+test('Slice F: restoreQueueItem restores discarded create/update items and discardQueueItem restores deleted remote item', () => {
+  const store = createLedgerStore({
+    storage: createMemoryStorage(),
+    clock: () => '2026-12-10T01:30:00Z',
+  });
+
+  // 1. Delete local 'create' item -> coalescing discards it; restoreQueueItem brings it back
+  const created = store.addTransaction({
+    date: '2026-12-10',
+    type: '支出',
+    category: '餐飲',
+    amount: 120,
+    paymentMethod: '現金',
+    note: '早餐',
+  });
+  const createSnap = store.getQueue().find((i) => i.id === created.id);
+  const delCreate = store.queueDeleteTransaction(created.id);
+  assert.equal(delCreate.coalesced, 'discarded');
+  assert.equal(store.getQueue().length, 0);
+
+  store.restoreQueueItem(createSnap);
+  assert.equal(store.getQueue().length, 1);
+  assert.equal(store.getQueue()[0].id, created.id);
+  assert.equal(store.getQueue()[0].op, 'create');
+  assert.equal(store.getQueue()[0].amount, 120);
+
+  // 2. Delete pending 'update' over synced item -> restoreQueueItem restores pending 'update'
+  store.applyRemoteMonth('2026-12', [
+    {
+      id: 'rem-1',
+      date: '2026-12-09',
+      type: '支出',
+      category: '交通',
+      amount: 65,
+      paymentMethod: '儲值卡',
+      note: '捷運',
+    },
+    {
+      id: 'rem-2',
+      date: '2026-12-08',
+      type: '支出',
+      category: '購物',
+      amount: 500,
+      paymentMethod: '信用卡',
+      note: '耳機線',
+    },
+  ]);
+  store.queueEditTransaction('rem-1', {
+    date: '2026-12-09',
+    type: '支出',
+    category: '交通',
+    amount: 95,
+    paymentMethod: '儲值卡',
+    note: '改價',
+  });
+  const updateSnap = store.getQueue().find((i) => i.id === 'rem-1');
+  store.queueDeleteTransaction('rem-1');
+  assert.equal(store.getQueue().find((i) => i.id === 'rem-1').op, 'delete');
+
+  store.restoreQueueItem(updateSnap);
+  const restoredUpdate = store.getQueue().find((i) => i.id === 'rem-1');
+  assert.equal(restoredUpdate.op, 'update');
+  assert.equal(restoredUpdate.amount, 95);
+  assert.equal(store.getMonthView('2026-12').transactions.find((t) => t.id === 'rem-1').amount, 95);
+
+  // 3. Delete untouched synced item -> discardQueueItem restores it from remote cache
+  store.queueDeleteTransaction('rem-2');
+  assert.equal(store.getMonthView('2026-12').transactions.some((t) => t.id === 'rem-2'), false);
+  store.discardQueueItem('rem-2');
+  assert.equal(store.getMonthView('2026-12').transactions.some((t) => t.id === 'rem-2'), true);
+});
+
+test('Slice F: groupTransactionsByDate sorts descending, labels today/yesterday/weekday, and computes daily totals', () => {
+  const groups = groupTransactionsByDate(
+    [
+      { id: '1', date: '2026-12-08', type: '支出', amount: 420 },
+      { id: '2', date: '2026-12-10', type: '支出', amount: 185 },
+      { id: '3', date: '2026-12-10', type: '收入', amount: 1000 },
+      { id: '4', date: '2026-12-09', type: '支出', amount: 320 },
+    ],
+    '2026-12-10',
+  );
+
+  assert.equal(groups.length, 3);
+  assert.equal(groups[0].date, '2026-12-10');
+  assert.equal(groups[0].label, '今天 · 12月10日（週四）');
+  assert.equal(groups[0].dayExpense, 185);
+  assert.equal(groups[0].dayIncome, 1000);
+
+  assert.equal(groups[1].date, '2026-12-09');
+  assert.equal(groups[1].label, '昨天 · 12月9日（週三）');
+  assert.equal(groups[1].dayExpense, 320);
+
+  assert.equal(groups[2].date, '2026-12-08');
+  assert.equal(groups[2].label, '12月8日（週二）');
+  assert.equal(groups[2].dayExpense, 420);
 });
