@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.06.0.0';
+export const APP_VERSION = '0.06.0.1';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
   '飲食',
@@ -136,6 +136,31 @@ function getCategoryVisual(category) {
     color,
     svg: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>',
   };
+}
+
+/**
+ * 依拖曳或按鈕移動陣列項目位置（不變原陣列）。
+ */
+export function reorderListItem(list, fromIndex, toIndex) {
+  if (!Array.isArray(list)) return [];
+  const len = list.length;
+  const from = Math.trunc(Number(fromIndex));
+  const to = Math.trunc(Number(toIndex));
+  if (
+    !Number.isFinite(from) ||
+    !Number.isFinite(to) ||
+    from < 0 ||
+    from >= len ||
+    to < 0 ||
+    to >= len ||
+    from === to
+  ) {
+    return [...list];
+  }
+  const next = [...list];
+  const [moved] = next.splice(from, 1);
+  next.splice(to, 0, moved);
+  return next;
 }
 
 /**
@@ -718,6 +743,19 @@ export function createLedgerStore({
     if (!list.includes(name)) throw new Error('找不到要刪除的項目');
     if (list.length <= 1) throw new Error('至少須保留 1 個項目，無法刪除最後一項');
     catalogs[kind] = list.filter((item) => item !== name);
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    return saveCatalogsState(catalogs);
+  }
+
+  function reorderCatalogItem(kind, fromIndex, toIndex) {
+    if (!CATALOG_KEYS.has(kind)) throw new Error('不支援的排序類型');
+    const catalogs = getCatalogs();
+    const reordered = reorderListItem(catalogs[kind], fromIndex, toIndex);
+    if (reordered.every((item, idx) => item === catalogs[kind][idx])) {
+      return catalogs;
+    }
+    catalogs[kind] = reordered;
     catalogs.updatedAt = clock();
     catalogs.dirty = true;
     return saveCatalogsState(catalogs);
@@ -1332,6 +1370,7 @@ export function createLedgerStore({
     addCatalogItem,
     renameCatalogItem,
     deleteCatalogItem,
+    reorderCatalogItem,
     applyRemoteCatalogs,
     markCatalogsClean,
     addMerchantHistory,
@@ -3067,8 +3106,23 @@ function initBrowserApp() {
       return;
     }
 
-    for (const name of items) {
+    const applyCatalogReorder = (fromIndex, toIndex) => {
+      if (fromIndex === toIndex || isMerchantsTab) return;
+      try {
+        store.reorderCatalogItem(state.catalogTab, fromIndex, toIndex);
+        renderCatalogManager();
+        renderAll();
+        if (!els.editModal.hidden) renderEditorSheet();
+        void runBackgroundSync();
+      } catch (err) {
+        showToast(err.message || '無法調整排序');
+      }
+    };
+
+    for (let i = 0; i < items.length; i += 1) {
+      const name = items[i];
       const row = createEl('div', 'catalog-item-row');
+      if (!isMerchantsTab) row.dataset.catalogIdx = String(i);
       if (state.editingCatalogName === name) {
         const renameForm = createEl('form', 'catalog-item-left');
         const input = createEl('input', 'catalog-rename-input');
@@ -3125,11 +3179,93 @@ function initBrowserApp() {
         row.appendChild(renameForm);
       } else {
         const left = createEl('div', 'catalog-item-left');
+        if (!isMerchantsTab) {
+          const handle = createEl('button', 'catalog-drag-handle');
+          handle.type = 'button';
+          handle.setAttribute('aria-label', `拖曳排序 ${name}`);
+          handle.innerHTML =
+            '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="2" y="3.5" width="12" height="1.6" rx="0.8"/><rect x="2" y="7.2" width="12" height="1.6" rx="0.8"/><rect x="2" y="10.9" width="12" height="1.6" rx="0.8"/></svg>';
+          handle.addEventListener('pointerdown', (e) => {
+            if (e.button !== 0 && e.pointerType === 'mouse') return;
+            e.preventDefault();
+            e.stopPropagation();
+            const fromIdx = i;
+            let targetIdx = i;
+            row.classList.add('is-dragging-item');
+
+            const clearDropMarkers = () => {
+              for (const r of els.catalogItemsList.querySelectorAll('.catalog-item-row')) {
+                r.classList.remove('is-drop-before', 'is-drop-after');
+              }
+            };
+
+            const onMove = (ev) => {
+              const allRows = Array.from(
+                els.catalogItemsList.querySelectorAll('.catalog-item-row[data-catalog-idx]'),
+              );
+              if (allRows.length === 0) return;
+              let hoverIdx = fromIdx;
+              for (let k = 0; k < allRows.length; k += 1) {
+                const rect = allRows[k].getBoundingClientRect();
+                if (ev.clientY <= rect.top + rect.height / 2) {
+                  hoverIdx = k;
+                  break;
+                }
+                hoverIdx = k;
+              }
+              clearDropMarkers();
+              targetIdx = hoverIdx;
+              if (hoverIdx !== fromIdx && allRows[hoverIdx]) {
+                allRows[hoverIdx].classList.add(
+                  hoverIdx < fromIdx ? 'is-drop-before' : 'is-drop-after',
+                );
+              }
+            };
+
+            const onEnd = () => {
+              window.removeEventListener('pointermove', onMove);
+              window.removeEventListener('pointerup', onEnd);
+              window.removeEventListener('pointercancel', onCancel);
+              row.classList.remove('is-dragging-item');
+              clearDropMarkers();
+              if (targetIdx !== fromIdx) {
+                applyCatalogReorder(fromIdx, targetIdx);
+              }
+            };
+
+            const onCancel = () => {
+              window.removeEventListener('pointermove', onMove);
+              window.removeEventListener('pointerup', onEnd);
+              window.removeEventListener('pointercancel', onCancel);
+              row.classList.remove('is-dragging-item');
+              clearDropMarkers();
+            };
+
+            window.addEventListener('pointermove', onMove);
+            window.addEventListener('pointerup', onEnd);
+            window.addEventListener('pointercancel', onCancel);
+          });
+          left.appendChild(handle);
+        }
         if (!isMerchantsTab && state.catalogTab !== 'paymentMethods') {
           left.appendChild(createCategoryBadgeEl(name, 22, 6));
         }
         left.appendChild(createEl('span', 'catalog-item-name', name));
         const actions = createEl('div', 'catalog-item-actions');
+        if (!isMerchantsTab) {
+          const upBtn = createEl('button', 'catalog-move-btn', '↑');
+          upBtn.type = 'button';
+          upBtn.disabled = i === 0;
+          upBtn.setAttribute('aria-label', `上移 ${name}`);
+          upBtn.addEventListener('click', () => applyCatalogReorder(i, i - 1));
+
+          const downBtn = createEl('button', 'catalog-move-btn', '↓');
+          downBtn.type = 'button';
+          downBtn.disabled = i === items.length - 1;
+          downBtn.setAttribute('aria-label', `下移 ${name}`);
+          downBtn.addEventListener('click', () => applyCatalogReorder(i, i + 1));
+          actions.append(upBtn, downBtn);
+        }
         const editBtn = createEl('button', 'catalog-mini-btn', '改名');
         editBtn.type = 'button';
         editBtn.addEventListener('click', () => {
@@ -3209,7 +3345,7 @@ function initBrowserApp() {
 
     els.settingsPagerViewport.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
-      if (e.target.closest('button, input, a')) return;
+      if (e.target.closest('button, input, a, .catalog-drag-handle')) return;
       startX = e.clientX;
       startY = e.clientY;
       lastX = e.clientX;

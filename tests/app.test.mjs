@@ -16,6 +16,7 @@ import {
   computeSwipeRevealState,
   computeSettingsTabPage,
   computeMonthSlideDirection,
+  reorderListItem,
   filterTransactions,
   createLedgerStore,
   createSyncEngine,
@@ -1724,4 +1725,76 @@ test('Slice K: merchant history CRUD, hidden tombstones, cascading rename across
   const syncedMerchants = store.getMerchantSuggestions(20);
   assert.ok(syncedMerchants.includes('家樂福'));
   assert.equal(syncedMerchants.includes('總公司'), false);
+});
+
+test('Slice L: reorderListItem and store.reorderCatalogItem reorder catalogs, persist, and preserve custom order in syncSettings', async () => {
+  assert.deepEqual(reorderListItem(['A', 'B', 'C'], 2, 0), ['C', 'A', 'B']);
+  assert.deepEqual(reorderListItem(['A', 'B', 'C'], 0, 1), ['B', 'A', 'C']);
+  assert.deepEqual(reorderListItem(['A', 'B', 'C'], 1, 1), ['A', 'B', 'C']);
+  assert.deepEqual(reorderListItem(['A', 'B', 'C'], -1, 2), ['A', 'B', 'C']);
+  assert.deepEqual(reorderListItem(['A', 'B', 'C'], 0, 9), ['A', 'B', 'C']);
+
+  let seq = 0;
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({
+    storage,
+    clock: () => `2026-12-11T02:35:0${++seq}.000Z`,
+  });
+
+  // Reorder expenseCategories (move index 5 '固定與其他' to index 0)
+  const afterExp = store.reorderCatalogItem('expenseCategories', 5, 0);
+  assert.equal(afterExp.expenseCategories[0], '固定與其他');
+  assert.equal(afterExp.expenseCategories[1], '飲食');
+  assert.equal(afterExp.dirty, true);
+
+  // Reorder incomeCategories & paymentMethods
+  store.reorderCatalogItem('incomeCategories', 4, 0);
+  store.reorderCatalogItem('paymentMethods', 2, 0);
+
+  // Persist across fresh store reload
+  const reloadedStore = createLedgerStore({ storage });
+  assert.equal(reloadedStore.getCatalogs().expenseCategories[0], '固定與其他');
+  assert.equal(reloadedStore.getCatalogs().incomeCategories[0], '其他');
+  assert.deepEqual(reloadedStore.getCatalogs().paymentMethods, ['數位扣款', '現金', '信用卡']);
+
+  // Unsupported kind throws
+  assert.throws(() => reloadedStore.reorderCatalogItem('merchants', 0, 1));
+
+  // SyncEngine sends exact custom order to saveSettings
+  reloadedStore.saveConfig({
+    gasUrl: 'https://script.google.com/macros/s/demo/exec',
+    token: 'tok-999',
+  });
+  let sentCatalogs = null;
+  const engine = createSyncEngine({
+    store: reloadedStore,
+    isOnline: () => true,
+    fetchImpl: async (_url, options = {}) => {
+      const body = JSON.parse(options.body);
+      if (body.action === 'saveSettings') sentCatalogs = body.catalogs;
+      return {
+        ok: true,
+        async json() {
+          return { ok: true, action: 'saveSettings', updatedAt: '2026-12-11T02:35:30Z' };
+        },
+      };
+    },
+  });
+  const syncRes = await engine.syncPending();
+  assert.equal(syncRes.ok, true);
+  assert.equal(sentCatalogs.expenseCategories[0], '固定與其他');
+  assert.deepEqual(sentCatalogs.paymentMethods, ['數位扣款', '現金', '信用卡']);
+
+  // Remote catalog ingestion preserves custom order
+  reloadedStore.applyRemoteCatalogs(
+    {
+      expenseCategories: ['交通', '飲食'],
+      incomeCategories: ['投資', '薪資'],
+      paymentMethods: ['信用卡', '現金'],
+      updatedAt: '2099-01-01T00:00:00.000Z',
+    },
+    { force: true },
+  );
+  assert.deepEqual(reloadedStore.getCatalogs().expenseCategories, ['交通', '飲食']);
+  assert.deepEqual(reloadedStore.getCatalogs().paymentMethods, ['信用卡', '現金']);
 });
