@@ -231,7 +231,7 @@
           <div id="settings-tab-seg" class="segmented settings-tab-seg" data-index="0" role="tablist" aria-label="設定分頁">
             <div class="segmented-thumb"></div>
             <button type="button" class="segmented-btn settings-tab-btn is-active" data-settings-tab="connection" role="tab" aria-selected="true">雲端連線</button>
-            <button type="button" class="segmented-btn settings-tab-btn" data-settings-tab="catalogs" role="tab" aria-selected="false">分類與支付</button>
+            <button type="button" class="segmented-btn settings-tab-btn" data-settings-tab="catalogs" role="tab" aria-selected="false">分類與店家</button>
             <button type="button" class="segmented-btn settings-tab-btn" data-settings-tab="about" role="tab" aria-selected="false">說明與版本</button>
           </div>
         </div>
@@ -292,14 +292,15 @@
             </div>
 
             <div class="settings-pane" data-settings-pane="catalogs">
-              <section id="catalog-manager" class="inset-group catalog-manager" aria-label="分類與支付方式管理">
+              <section id="catalog-manager" class="inset-group catalog-manager" aria-label="分類、支付與常用店家管理">
                 <div class="settings-row">
-                  <span class="settings-label">分類與支付方式管理（同步保存至試算表）</span>
+                  <span class="settings-label">分類、支付與常用店家管理（改名同步更新歷史紀錄）</span>
                   <div id="catalog-seg" class="segmented catalog-seg" data-index="0" role="tablist" aria-label="選擇管理項目">
                     <div class="segmented-thumb"></div>
-                    <button type="button" class="segmented-btn catalog-seg-btn is-active" data-catalog-kind="expenseCategories" role="tab" aria-selected="true">支出分類</button>
-                    <button type="button" class="segmented-btn catalog-seg-btn" data-catalog-kind="incomeCategories" role="tab" aria-selected="false">收入分類</button>
-                    <button type="button" class="segmented-btn catalog-seg-btn" data-catalog-kind="paymentMethods" role="tab" aria-selected="false">支付方式</button>
+                    <button type="button" class="segmented-btn catalog-seg-btn is-active" data-catalog-kind="expenseCategories" role="tab" aria-selected="true">支出</button>
+                    <button type="button" class="segmented-btn catalog-seg-btn" data-catalog-kind="incomeCategories" role="tab" aria-selected="false">收入</button>
+                    <button type="button" class="segmented-btn catalog-seg-btn" data-catalog-kind="paymentMethods" role="tab" aria-selected="false">支付</button>
+                    <button type="button" class="segmented-btn catalog-seg-btn" data-catalog-kind="merchants" role="tab" aria-selected="false">店家</button>
                   </div>
                   <form id="catalog-add-form" class="token-row" novalidate>
                     <input id="catalog-add-input" type="text" maxlength="20" class="text-input" placeholder="輸入新項目名稱…" autocomplete="off">
@@ -323,7 +324,7 @@
               </section>
 
               <div class="version-footer">
-                <p id="app-version" class="app-version">SheetFlow v0.05.0.4</p>
+                <p id="app-version" class="app-version">SheetFlow v0.06.0.0</p>
                 <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
               </div>
             </div>

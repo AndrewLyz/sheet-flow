@@ -84,6 +84,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="catalog-manager"'));
   assert.ok(html.includes('id="settings-tab-seg"'));
   assert.ok(html.includes('id="settings-pager-track"'));
+  assert.ok(html.includes('data-catalog-kind="merchants"'));
 
   assert.equal(/\b(?:href|src)\s*=\s*["']\/(?!\/)/i.test(html), false, 'Root-relative path forbidden in index.html');
   assert.equal(/https?:\/\/cdn\./i.test(html), false, 'External CDN forbidden');
@@ -148,6 +149,10 @@ test('Slice 6: gas/Code.gs implements setupSheet, LockService, token auth, ping,
   }
   assert.ok(gs.includes('Settings'));
   assert.ok(gs.includes('saveSettings'));
+  assert.ok(gs.includes('bulkRename'));
+  assert.ok(gs.includes('handleBulkRename_'));
+  assert.ok(gs.includes('hiddenMerchants'));
+  assert.ok(gs.includes('merchants'));
   assert.ok(gs.includes('ping'));
   assert.ok(gs.includes('list'));
   assert.ok(gs.includes('sanitizeCell_'));

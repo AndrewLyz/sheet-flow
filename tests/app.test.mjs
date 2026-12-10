@@ -1472,3 +1472,183 @@ test('Slice H: 6-field schema, legacy history compatibility, custom catalogs CRU
   assert.equal(pendingSetRes.ok, false);
   assert.equal(pendingSetRes.error, 'OUTDATED_GAS');
 });
+
+test('Slice K: merchant history CRUD, hidden tombstones, cascading rename across all 4 kinds, and bulkRename sync', async () => {
+  let seq = 0;
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({
+    storage,
+    clock: () => `2026-12-11T02:00:${String(++seq).padStart(2, '0')}.000Z`,
+    idGenerator: () => `k-${seq}`,
+  });
+
+  // 1. Seed cached remote + queued transactions across types & categories
+  store.applyRemoteMonth('2026-12', [
+    {
+      id: 'rem-exp',
+      date: '2026-12-05',
+      type: '支出',
+      merchant: '星巴克',
+      category: '飲食',
+      amount: 165,
+      paymentMethod: '信用卡',
+      note: '咖啡',
+    },
+    {
+      id: 'rem-inc',
+      date: '2026-12-06',
+      type: '收入',
+      merchant: '總公司',
+      category: '薪資',
+      amount: 50000,
+      paymentMethod: '數位扣款',
+      note: '月薪',
+    },
+  ]);
+  store.addTransaction({
+    date: '2026-12-11',
+    type: '支出',
+    merchant: '星巴克',
+    category: '飲食',
+    amount: 120,
+    paymentMethod: '現金',
+  });
+  store.setLastPaymentMethod('信用卡');
+
+  // 2. Add, rename (cascades + merges), and delete (hides even if present in remote cache)
+  store.addMerchantHistory('迷客夏');
+  assert.ok(store.getMerchantSuggestions(20).includes('迷客夏'));
+
+  store.deleteMerchantHistory('迷客夏');
+  assert.equal(store.getMerchantSuggestions(20).includes('迷客夏'), false);
+
+  // Deleting '星巴克' hides it even though rem-exp & queue reference it; new tx later un-hides it
+  store.deleteMerchantHistory('星巴克');
+  assert.equal(store.getMerchantSuggestions(20).includes('星巴克'), false);
+  assert.ok(store.getCatalogs().hiddenMerchants.includes('星巴克'));
+
+  store.addTransaction({
+    date: '2026-12-11',
+    type: '支出',
+    merchant: '星巴克',
+    category: '飲食',
+    amount: 95,
+    paymentMethod: '信用卡',
+  });
+  assert.ok(store.getMerchantSuggestions(20).includes('星巴克'));
+  assert.equal(store.getCatalogs().hiddenMerchants.includes('星巴克'), false);
+
+  // 3. Cascading rename for all 4 kinds updates local remoteCache, queue, prefs, and pendingRenames
+  store.renameMerchantHistory('星巴克', 'Starbucks');
+  assert.equal(store.getMerchantSuggestions(20).includes('Starbucks'), true);
+  assert.equal(store.getMerchantSuggestions(20).includes('星巴克'), false);
+  const viewAfterMerchant = store.getMonthView('2026-12');
+  assert.equal(viewAfterMerchant.transactions.find((t) => t.id === 'rem-exp').merchant, 'Starbucks');
+
+  store.renameCatalogItem('expenseCategories', '飲食', '外食');
+  store.renameCatalogItem('incomeCategories', '薪資', '正職薪資');
+  store.renameCatalogItem('paymentMethods', '信用卡', 'VISA卡');
+  assert.equal(store.getLastPaymentMethod(), 'VISA卡');
+
+  const viewAfterCats = store.getMonthView('2026-12');
+  const remExpAfter = viewAfterCats.transactions.find((t) => t.id === 'rem-exp');
+  const remIncAfter = viewAfterCats.transactions.find((t) => t.id === 'rem-inc');
+  assert.equal(remExpAfter.category, '外食');
+  assert.equal(remExpAfter.paymentMethod, 'VISA卡');
+  assert.equal(remIncAfter.category, '正職薪資');
+
+  // Pending renames should have 4 items in order
+  const pendingRenames = store.getPendingRenames();
+  assert.equal(pendingRenames.length, 4);
+  assert.deepEqual(
+    pendingRenames.map((r) => [r.kind, r.oldName, r.newName]),
+    [
+      ['merchants', '星巴克', 'Starbucks'],
+      ['expenseCategories', '飲食', '外食'],
+      ['incomeCategories', '薪資', '正職薪資'],
+      ['paymentMethods', '信用卡', 'VISA卡'],
+    ],
+  );
+
+  // 4. SyncEngine flushes bulkRename + saveSettings (with merchants/hiddenMerchants) and respects OUTDATED_GAS
+  store.saveConfig({
+    gasUrl: 'https://script.google.com/macros/s/demo/exec',
+    token: 'tok-999',
+  });
+  const calls = [];
+  const engine = createSyncEngine({
+    store,
+    isOnline: () => true,
+    fetchImpl: async (_url, options = {}) => {
+      const body = JSON.parse(options.body);
+      calls.push(body);
+      if (Array.isArray(body.transactions)) {
+        return {
+          ok: true,
+          async json() {
+            return { ok: true, insertedIds: body.transactions.map((t) => t.id), duplicateIds: [] };
+          },
+        };
+      }
+      if (body.action === 'bulkRename') {
+        return {
+          ok: true,
+          async json() {
+            return { ok: true, action: 'bulkRename', updatedCount: 2, syncTime: '2026-12-11 02:10:00' };
+          },
+        };
+      }
+      return {
+        ok: true,
+        async json() {
+          return { ok: true, action: body.action || 'saveSettings', updatedAt: '2026-12-11T02:10:00Z' };
+        },
+      };
+    },
+  });
+
+  const syncRes = await engine.syncPending();
+  assert.equal(syncRes.ok, true);
+  assert.equal(store.getPendingRenames().length, 0);
+  const renameCalls = calls.filter((c) => c.action === 'bulkRename');
+  assert.equal(renameCalls.length, 4);
+  const settingsCall = calls.find((c) => c.action === 'saveSettings');
+  assert.ok(Array.isArray(settingsCall.catalogs.merchants));
+  assert.ok(Array.isArray(settingsCall.catalogs.hiddenMerchants));
+  assert.ok(settingsCall.catalogs.merchants.includes('Starbucks'));
+  assert.ok(settingsCall.catalogs.hiddenMerchants.includes('迷客夏'));
+
+  // 5. Outdated GAS lacking action:'bulkRename' preserves rename queue
+  store.renameMerchantHistory('Starbucks', '星巴克Reserve');
+  assert.equal(store.getPendingRenames().length, 1);
+  const outdatedEngine = createSyncEngine({
+    store,
+    isOnline: () => true,
+    fetchImpl: async () => ({
+      ok: true,
+      async json() {
+        return { ok: true, insertedIds: [], duplicateIds: [] };
+      },
+    }),
+  });
+  const outdatedRenameRes = await outdatedEngine.syncPending();
+  assert.equal(outdatedRenameRes.ok, false);
+  assert.equal(outdatedRenameRes.error, 'OUTDATED_GAS');
+  assert.equal(store.getPendingRenames().length, 1);
+
+  // 6. Remote Settings ingestion syncs merchants and hiddenMerchants
+  store.applyRemoteCatalogs(
+    {
+      expenseCategories: ['外食'],
+      incomeCategories: ['正職薪資'],
+      paymentMethods: ['VISA卡'],
+      merchants: ['家樂福'],
+      hiddenMerchants: ['總公司'],
+      updatedAt: '2099-01-01T00:00:00.000Z',
+    },
+    { force: true },
+  );
+  const syncedMerchants = store.getMerchantSuggestions(20);
+  assert.ok(syncedMerchants.includes('家樂福'));
+  assert.equal(syncedMerchants.includes('總公司'), false);
+});

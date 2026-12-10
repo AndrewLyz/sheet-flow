@@ -1686,11 +1686,11 @@ button:active:not(:disabled) {
 
 /* Catalog Manager (Settings Sheet) */
 .catalog-seg {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .catalog-seg .segmented-thumb {
-  width: calc(33.333% - 2px);
+  width: calc(25% - 2px);
 }
 
 .catalog-seg[data-index="1"] .segmented-thumb {
@@ -1699,6 +1699,17 @@ button:active:not(:disabled) {
 
 .catalog-seg[data-index="2"] .segmented-thumb {
   transform: translateX(200%);
+}
+
+.catalog-seg[data-index="3"] .segmented-thumb {
+  transform: translateX(300%);
+}
+
+.catalog-empty-hint {
+  padding: 18px 14px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--text-tertiary);
 }
 
 .catalog-items-list {

@@ -100,7 +100,8 @@ function doGet(e) {
  * - 預設新增：單筆 { token, transaction } 或批次 { token, transactions: [...] }（Lock + ID 去重）
  * - action: 'update' -> { action: 'update', token, transaction }（依 ID 更新第 2~9 欄）
  * - action: 'delete' -> { action: 'delete', token, id }（依 ID 刪除整列）
- * - action: 'saveSettings' -> { action: 'saveSettings', token, catalogs }（儲存自訂分類與支付方式）
+ * - action: 'saveSettings' -> { action: 'saveSettings', token, catalogs }（儲存自訂分類、支付與店家）
+ * - action: 'bulkRename' -> { action: 'bulkRename', token, kind, oldName, newName }（批次更新歷史明細名稱）
  */
 function doPost(e) {
   const lock = LockService.getScriptLock();
@@ -145,6 +146,10 @@ function doPost(e) {
 
     if (action === 'saveSettings') {
       return jsonResponse_(handleSaveSettings_(payload, syncTime));
+    }
+
+    if (action === 'bulkRename') {
+      return jsonResponse_(handleBulkRename_(sheet, payload, syncTime));
     }
 
     const items = Array.isArray(payload.transactions)
@@ -252,6 +257,101 @@ function buildTransactionRowCells_(tx, amount, syncTime) {
   ];
 }
 
+function normalizeCellValue_(cell) {
+  return String(cell || '')
+    .replace(/^'(?=[=+\-@])/, '')
+    .trim();
+}
+
+function handleBulkRename_(sheet, payload, syncTime) {
+  const kind = String((payload && payload.kind) || '').trim();
+  const oldName = String((payload && payload.oldName) || '').trim();
+  const newName = String((payload && payload.newName) || '').trim();
+
+  const targetColMap = {
+    expenseCategories: 4,
+    incomeCategories: 4,
+    paymentMethods: 6,
+    merchants: 9,
+  };
+  const targetCol = targetColMap[kind];
+  if (!targetCol || !oldName || !newName) {
+    return {
+      ok: false,
+      error: 'INVALID_RENAME',
+      message: '缺少有效的更名項目類型或名稱',
+    };
+  }
+  if (oldName === newName) {
+    return {
+      ok: true,
+      action: 'bulkRename',
+      kind: kind,
+      oldName: oldName,
+      newName: newName,
+      updatedCount: 0,
+      syncTime: syncTime,
+    };
+  }
+
+  const lastRow = sheet.getLastRow();
+  if (lastRow <= 1) {
+    return {
+      ok: true,
+      action: 'bulkRename',
+      kind: kind,
+      oldName: oldName,
+      newName: newName,
+      updatedCount: 0,
+      syncTime: syncTime,
+    };
+  }
+
+  const numRows = lastRow - 1;
+  const rows = sheet.getRange(2, 1, numRows, HEADERS.length).getValues();
+  const colIdx = targetCol - 1;
+  const colOut = [];
+  const syncOut = [];
+  let updatedCount = 0;
+  const safeNewName = sanitizeCell_(newName);
+
+  for (var i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const txType = normalizeCellValue_(row[2]);
+    const currentVal = normalizeCellValue_(row[colIdx]);
+    const typeMatches =
+      kind === 'expenseCategories'
+        ? txType !== '收入'
+        : kind === 'incomeCategories'
+        ? txType === '收入'
+        : true;
+
+    if (typeMatches && currentVal === oldName) {
+      colOut.push([safeNewName]);
+      syncOut.push([syncTime]);
+      updatedCount++;
+    } else {
+      colOut.push([row[colIdx]]);
+      syncOut.push([row[7]]);
+    }
+  }
+
+  if (updatedCount > 0) {
+    sheet.getRange(2, targetCol, numRows, 1).setValues(colOut);
+    sheet.getRange(2, 8, numRows, 1).setValues(syncOut);
+  }
+
+  return {
+    ok: true,
+    action: 'bulkRename',
+    kind: kind,
+    oldName: oldName,
+    newName: newName,
+    updatedCount: updatedCount,
+    syncTime: syncTime,
+  };
+}
+
 function handleDelete_(sheet, payload) {
   const id = String((payload && payload.id) || '').trim();
   if (!id) {
@@ -345,6 +445,19 @@ function sanitizeCatalogList_(list) {
   return result.length > 0 ? result : null;
 }
 
+function sanitizeMerchantList_(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = {};
+  const result = [];
+  for (var i = 0; i < list.length; i++) {
+    const item = String(list[i] || '').trim().slice(0, 60);
+    if (!item || seen[item]) continue;
+    seen[item] = true;
+    result.push(item);
+  }
+  return result;
+}
+
 function readSettingsCatalogs_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = ss.getSheetByName(SETTINGS_SHEET_NAME);
@@ -360,6 +473,8 @@ function readSettingsCatalogs_() {
         expenseCategories: sanitizeCatalogList_(parsed.expenseCategories),
         incomeCategories: sanitizeCatalogList_(parsed.incomeCategories),
         paymentMethods: sanitizeCatalogList_(parsed.paymentMethods),
+        merchants: sanitizeMerchantList_(parsed.merchants),
+        hiddenMerchants: sanitizeMerchantList_(parsed.hiddenMerchants),
         updatedAt: String(parsed.updatedAt || rows[i][2] || ''),
       };
     } catch (_) {
@@ -374,6 +489,8 @@ function handleSaveSettings_(payload, syncTime) {
   const expenseCategories = sanitizeCatalogList_(incoming.expenseCategories);
   const incomeCategories = sanitizeCatalogList_(incoming.incomeCategories);
   const paymentMethods = sanitizeCatalogList_(incoming.paymentMethods);
+  const merchants = sanitizeMerchantList_(incoming.merchants);
+  const hiddenMerchants = sanitizeMerchantList_(incoming.hiddenMerchants);
   if (!expenseCategories || !incomeCategories || !paymentMethods) {
     return {
       ok: false,
@@ -388,6 +505,8 @@ function handleSaveSettings_(payload, syncTime) {
     expenseCategories: expenseCategories,
     incomeCategories: incomeCategories,
     paymentMethods: paymentMethods,
+    merchants: merchants,
+    hiddenMerchants: hiddenMerchants,
     updatedAt: updatedAt,
   });
 

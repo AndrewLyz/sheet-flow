@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.05.0.4';
+export const APP_VERSION = '0.06.0.0';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
   '飲食',
@@ -452,7 +452,21 @@ const STORAGE_KEYS = Object.freeze({
   prefs: 'sheetflow_prefs',
   catalogs: 'sheetflow_catalogs',
   merchants: 'sheetflow_merchants',
+  renames: 'sheetflow_renames',
 });
+
+function sanitizeOptionalList(list, maxLen = 60) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const res = [];
+  for (const raw of list) {
+    const clean = typeof raw === 'string' ? raw.trim().slice(0, maxLen) : '';
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    res.push(clean);
+  }
+  return res;
+}
 
 function sanitizeCatalogList(list, fallback) {
   if (!Array.isArray(list)) return [...fallback];
@@ -536,6 +550,8 @@ export function createLedgerStore({
         expenseCategories: [...EXPENSE_CATEGORIES],
         incomeCategories: [...INCOME_CATEGORIES],
         paymentMethods: [...PAYMENT_METHODS],
+        merchants: [],
+        hiddenMerchants: [],
         updatedAt: '',
         dirty: false,
       };
@@ -544,20 +560,116 @@ export function createLedgerStore({
       expenseCategories: sanitizeCatalogList(raw.expenseCategories, EXPENSE_CATEGORIES),
       incomeCategories: sanitizeCatalogList(raw.incomeCategories, INCOME_CATEGORIES),
       paymentMethods: sanitizeCatalogList(raw.paymentMethods, PAYMENT_METHODS),
+      merchants: sanitizeOptionalList(raw.merchants, 60),
+      hiddenMerchants: sanitizeOptionalList(raw.hiddenMerchants, 60),
       updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
       dirty: Boolean(raw.dirty),
     };
   }
 
   function saveCatalogsState(next) {
-    writeJson(storage, STORAGE_KEYS.catalogs, next);
-    return {
+    const normalized = {
       expenseCategories: [...next.expenseCategories],
       incomeCategories: [...next.incomeCategories],
       paymentMethods: [...next.paymentMethods],
-      updatedAt: next.updatedAt,
+      merchants: sanitizeOptionalList(next.merchants, 60),
+      hiddenMerchants: sanitizeOptionalList(next.hiddenMerchants, 60),
+      updatedAt: typeof next.updatedAt === 'string' ? next.updatedAt : '',
       dirty: Boolean(next.dirty),
     };
+    writeJson(storage, STORAGE_KEYS.catalogs, normalized);
+    return {
+      ...normalized,
+      expenseCategories: [...normalized.expenseCategories],
+      incomeCategories: [...normalized.incomeCategories],
+      paymentMethods: [...normalized.paymentMethods],
+      merchants: [...normalized.merchants],
+      hiddenMerchants: [...normalized.hiddenMerchants],
+    };
+  }
+
+  function getPendingRenames() {
+    const raw = readJson(storage, STORAGE_KEYS.renames, []);
+    if (!Array.isArray(raw)) return [];
+    return raw.filter(
+      (r) =>
+        isPlainObject(r) &&
+        typeof r.id === 'string' &&
+        typeof r.kind === 'string' &&
+        typeof r.oldName === 'string' &&
+        typeof r.newName === 'string',
+    );
+  }
+
+  function writePendingRenames(list) {
+    writeJson(storage, STORAGE_KEYS.renames, list);
+  }
+
+  function enqueuePendingRename(kind, oldName, newName) {
+    const list = getPendingRenames();
+    list.push({
+      id: idGenerator(),
+      kind,
+      oldName,
+      newName,
+      createdAt: clock(),
+    });
+    writePendingRenames(list);
+  }
+
+  function removePendingRename(id) {
+    const next = getPendingRenames().filter((item) => item.id !== id);
+    writePendingRenames(next);
+  }
+
+  function applyLocalCascadeRename(kind, oldName, newName) {
+    if (!oldName || !newName || oldName === newName) return;
+    const rewriteTx = (tx) => {
+      if (!isPlainObject(tx)) return tx;
+      if (kind === 'expenseCategories') {
+        if (tx.type !== TX_TYPE.income && tx.category === oldName) {
+          return { ...tx, category: newName };
+        }
+      } else if (kind === 'incomeCategories') {
+        if (tx.type === TX_TYPE.income && tx.category === oldName) {
+          return { ...tx, category: newName };
+        }
+      } else if (kind === 'paymentMethods') {
+        if (tx.paymentMethod === oldName) {
+          return { ...tx, paymentMethod: newName };
+        }
+      } else if (kind === 'merchants') {
+        if (tx.merchant === oldName) {
+          return { ...tx, merchant: newName };
+        }
+      }
+      return tx;
+    };
+
+    const cache = readRemoteCache();
+    let cacheChanged = false;
+    const nextCache = {};
+    for (const [month, rows] of Object.entries(cache)) {
+      if (!Array.isArray(rows)) {
+        nextCache[month] = rows;
+        continue;
+      }
+      nextCache[month] = rows.map((row) => {
+        const updated = rewriteTx(row);
+        if (updated !== row) cacheChanged = true;
+        return updated;
+      });
+    }
+    if (cacheChanged) writeRemoteCache(nextCache);
+
+    const queue = readQueue();
+    let queueChanged = false;
+    const nextQueue = queue.map((item) => {
+      const updated = rewriteTx(item);
+      if (updated !== item) queueChanged = true;
+      return updated;
+    });
+    if (queueChanged) writeQueue(nextQueue);
   }
 
   const CATALOG_KEYS = new Set(['expenseCategories', 'incomeCategories', 'paymentMethods']);
@@ -589,10 +701,13 @@ export function createLedgerStore({
     catalogs[kind] = nextList;
     catalogs.updatedAt = clock();
     catalogs.dirty = true;
+    const saved = saveCatalogsState(catalogs);
     if (kind === 'paymentMethods' && getPrefs().lastPaymentMethod === oldName) {
       setLastPaymentMethod(nextName);
     }
-    return saveCatalogsState(catalogs);
+    applyLocalCascadeRename(kind, oldName, nextName);
+    enqueuePendingRename(kind, oldName, nextName);
+    return saved;
   }
 
   function deleteCatalogItem(kind, name) {
@@ -624,6 +739,12 @@ export function createLedgerStore({
       paymentMethods: Array.isArray(remote.paymentMethods) && remote.paymentMethods.length > 0
         ? sanitizeCatalogList(remote.paymentMethods, PAYMENT_METHODS)
         : local.paymentMethods,
+      merchants: Array.isArray(remote.merchants)
+        ? sanitizeOptionalList(remote.merchants, 60)
+        : local.merchants,
+      hiddenMerchants: Array.isArray(remote.hiddenMerchants)
+        ? sanitizeOptionalList(remote.hiddenMerchants, 60)
+        : local.hiddenMerchants,
       updatedAt: remoteUpdatedAt || local.updatedAt,
       dirty: false,
     };
@@ -652,19 +773,114 @@ export function createLedgerStore({
     const prev = isPlainObject(map[clean]) ? map[clean] : { count: 0, lastUsedAt: '' };
     map[clean] = { count: (Number(prev.count) || 0) + 1, lastUsedAt: clock() };
     writeJson(storage, STORAGE_KEYS.merchants, map);
+
+    const catalogs = getCatalogs();
+    if (catalogs.hiddenMerchants.includes(clean)) {
+      catalogs.hiddenMerchants = catalogs.hiddenMerchants.filter((m) => m !== clean);
+      if (!catalogs.merchants.includes(clean)) {
+        catalogs.merchants = [clean, ...catalogs.merchants];
+      }
+      catalogs.updatedAt = clock();
+      catalogs.dirty = true;
+      saveCatalogsState(catalogs);
+    }
+  }
+
+  function addMerchantHistory(rawName) {
+    const name = typeof rawName === 'string' ? rawName.trim().slice(0, 60) : '';
+    if (!name) throw new Error('店家名稱不可為空白');
+    const existing = getMerchantSuggestions(200);
+    if (existing.includes(name)) throw new Error(`「${name}」已存在`);
+
+    const raw = readJson(storage, STORAGE_KEYS.merchants, {});
+    const map = isPlainObject(raw) ? { ...raw } : {};
+    const prev = isPlainObject(map[name]) ? map[name] : { count: 0, lastUsedAt: '' };
+    map[name] = { count: Math.max(1, Number(prev.count) || 0), lastUsedAt: clock() };
+    writeJson(storage, STORAGE_KEYS.merchants, map);
+
+    const catalogs = getCatalogs();
+    catalogs.hiddenMerchants = catalogs.hiddenMerchants.filter((m) => m !== name);
+    catalogs.merchants = [name, ...catalogs.merchants.filter((m) => m !== name)];
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    return saveCatalogsState(catalogs);
+  }
+
+  function renameMerchantHistory(oldName, rawNewName) {
+    const cleanOld = typeof oldName === 'string' ? oldName.trim().slice(0, 60) : '';
+    const nextName = typeof rawNewName === 'string' ? rawNewName.trim().slice(0, 60) : '';
+    if (!cleanOld) throw new Error('找不到要編輯的店家');
+    if (!nextName) throw new Error('店家名稱不可為空白');
+    if (cleanOld === nextName) return getCatalogs();
+
+    const raw = readJson(storage, STORAGE_KEYS.merchants, {});
+    const map = isPlainObject(raw) ? { ...raw } : {};
+    const oldInfo = isPlainObject(map[cleanOld]) ? map[cleanOld] : { count: 1, lastUsedAt: '' };
+    const targetInfo = isPlainObject(map[nextName]) ? map[nextName] : { count: 0, lastUsedAt: '' };
+    delete map[cleanOld];
+    map[nextName] = {
+      count: (Number(oldInfo.count) || 1) + (Number(targetInfo.count) || 0),
+      lastUsedAt: clock(),
+    };
+    writeJson(storage, STORAGE_KEYS.merchants, map);
+
+    const catalogs = getCatalogs();
+    catalogs.merchants = catalogs.merchants
+      .map((m) => (m === cleanOld ? nextName : m))
+      .filter((m, idx, arr) => arr.indexOf(m) === idx);
+    if (!catalogs.merchants.includes(nextName)) {
+      catalogs.merchants.unshift(nextName);
+    }
+    catalogs.hiddenMerchants = [
+      cleanOld,
+      ...catalogs.hiddenMerchants.filter((m) => m !== cleanOld && m !== nextName),
+    ];
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    const saved = saveCatalogsState(catalogs);
+
+    applyLocalCascadeRename('merchants', cleanOld, nextName);
+    enqueuePendingRename('merchants', cleanOld, nextName);
+    return saved;
+  }
+
+  function deleteMerchantHistory(name) {
+    const clean = typeof name === 'string' ? name.trim().slice(0, 60) : '';
+    if (!clean) throw new Error('找不到要刪除的店家');
+
+    const raw = readJson(storage, STORAGE_KEYS.merchants, {});
+    if (isPlainObject(raw) && clean in raw) {
+      const map = { ...raw };
+      delete map[clean];
+      writeJson(storage, STORAGE_KEYS.merchants, map);
+    }
+
+    const catalogs = getCatalogs();
+    catalogs.merchants = catalogs.merchants.filter((m) => m !== clean);
+    if (!catalogs.hiddenMerchants.includes(clean)) {
+      catalogs.hiddenMerchants = [...catalogs.hiddenMerchants, clean];
+    }
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    return saveCatalogsState(catalogs);
   }
 
   function getMerchantSuggestions(limit = 12) {
+    const catalogs = getCatalogs();
+    const hidden = new Set(catalogs.hiddenMerchants);
     const stats = new Map();
     const bump = (name, weight, ts) => {
       const clean = typeof name === 'string' ? name.trim() : '';
-      if (!clean) return;
+      if (!clean || hidden.has(clean)) return;
       const cur = stats.get(clean) || { count: 0, lastAt: '' };
       cur.count += weight;
       if (ts && ts > cur.lastAt) cur.lastAt = String(ts);
       stats.set(clean, cur);
     };
 
+    for (const name of catalogs.merchants) {
+      bump(name, 1, '');
+    }
     const saved = readJson(storage, STORAGE_KEYS.merchants, {});
     if (isPlainObject(saved)) {
       for (const [name, info] of Object.entries(saved)) {
@@ -1113,7 +1329,12 @@ export function createLedgerStore({
     deleteCatalogItem,
     applyRemoteCatalogs,
     markCatalogsClean,
+    addMerchantHistory,
+    renameMerchantHistory,
+    deleteMerchantHistory,
     getMerchantSuggestions,
+    getPendingRenames,
+    removePendingRename,
     getQueue,
     addTransaction,
     markSynced,
@@ -1326,6 +1547,8 @@ export function createSyncEngine({
           expenseCategories: catalogs.expenseCategories,
           incomeCategories: catalogs.incomeCategories,
           paymentMethods: catalogs.paymentMethods,
+          merchants: catalogs.merchants,
+          hiddenMerchants: catalogs.hiddenMerchants,
           updatedAt: sentUpdatedAt || new Date().toISOString(),
         },
       });
@@ -1346,13 +1569,51 @@ export function createSyncEngine({
     }
   }
 
+  async function syncPendingRenames() {
+    const renames = store.getPendingRenames();
+    if (renames.length === 0) return { ok: true, skipped: true };
+    for (const item of renames) {
+      try {
+        const data = await postGasWithToken({
+          action: 'bulkRename',
+          kind: item.kind,
+          oldName: item.oldName,
+          newName: item.newName,
+        });
+        if (!data.ok) {
+          return {
+            ok: false,
+            error: data.error || 'RENAME_SYNC_FAILED',
+            message: data.message || '歷史明細更名同步失敗',
+          };
+        }
+        if (data.action !== 'bulkRename') {
+          return {
+            ok: false,
+            error: 'OUTDATED_GAS',
+            message: '雲端 GAS 程式尚未更新，請先更新 Code.gs 並重新部署新版本',
+          };
+        }
+        store.removePendingRename(item.id);
+      } catch {
+        return {
+          ok: false,
+          offline: true,
+          message: '目前離線或網路逾時，將於連線恢復後同步更名',
+        };
+      }
+    }
+    return { ok: true };
+  }
+
   function syncPending() {
     if (inflightSync) return inflightSync;
 
     inflightSync = (async () => {
       const pending = store.getQueue().filter((item) => item.syncStatus === SYNC_STATUS.pending);
+      const pendingRenames = store.getPendingRenames();
       const catalogsDirty = store.getCatalogs().dirty;
-      if (pending.length === 0 && !catalogsDirty) {
+      if (pending.length === 0 && pendingRenames.length === 0 && !catalogsDirty) {
         return { ok: true, syncedCount: 0, skipped: true };
       }
       if (!isOnline()) {
@@ -1389,7 +1650,17 @@ export function createSyncEngine({
         }
       }
 
-      if (catalogsDirty) {
+      if (pendingRenames.length > 0) {
+        const renameRes = await syncPendingRenames();
+        if (!renameRes.ok && !renameRes.skipped) {
+          if (renameRes.offline) {
+            return { ...renameRes, syncedCount };
+          }
+          if (!firstFailure) firstFailure = renameRes;
+        }
+      }
+
+      if (store.getCatalogs().dirty || catalogsDirty) {
         const settingsRes = await syncSettings();
         if (!settingsRes.ok && !settingsRes.skipped) {
           if (settingsRes.offline) {
@@ -1989,9 +2260,11 @@ function initBrowserApp() {
 
   function updateStatusIndicators() {
     const queue = store.getQueue();
-    const pendingCount = queue.filter((i) => i.syncStatus === SYNC_STATUS.pending).length;
+    const pendingRenamesCount = store.getPendingRenames().length;
+    const pendingCount =
+      queue.filter((i) => i.syncStatus === SYNC_STATUS.pending).length + pendingRenamesCount;
     const failedCount = queue.filter((i) => i.syncStatus === SYNC_STATUS.failed).length;
-    const unsyncedCount = queue.length;
+    const unsyncedCount = queue.length + pendingRenamesCount;
 
     els.navQueueBadge.hidden = unsyncedCount === 0;
     els.navQueueBadge.textContent = String(unsyncedCount);
@@ -2733,7 +3006,7 @@ function initBrowserApp() {
   function renderCatalogManager() {
     if (!els.catalogSeg || !els.catalogItemsList) return;
     const catalogs = store.getCatalogs();
-    const tabOrder = ['expenseCategories', 'incomeCategories', 'paymentMethods'];
+    const tabOrder = ['expenseCategories', 'incomeCategories', 'paymentMethods', 'merchants'];
     const idx = Math.max(0, tabOrder.indexOf(state.catalogTab));
     els.catalogSeg.dataset.index = String(idx);
     for (const btn of els.catalogSegBtns) {
@@ -2742,13 +3015,26 @@ function initBrowserApp() {
       btn.setAttribute('aria-selected', String(active));
     }
 
+    const isMerchantsTab = state.catalogTab === 'merchants';
     if (els.catalogAddInput) {
-      els.catalogAddInput.placeholder =
-        state.catalogTab === 'paymentMethods' ? '新增支付方式名稱…' : '新增分類名稱…';
+      els.catalogAddInput.placeholder = isMerchantsTab
+        ? '新增常用店家名稱…'
+        : state.catalogTab === 'paymentMethods'
+        ? '新增支付方式名稱…'
+        : '新增分類名稱…';
     }
 
-    const items = catalogs[state.catalogTab] || [];
+    const items = isMerchantsTab
+      ? store.getMerchantSuggestions(100)
+      : catalogs[state.catalogTab] || [];
     els.catalogItemsList.replaceChildren();
+    if (items.length === 0) {
+      els.catalogItemsList.appendChild(
+        createEl('div', 'catalog-empty-hint', '目前尚無常用店家歷史紀錄'),
+      );
+      return;
+    }
+
     for (const name of items) {
       const row = createEl('div', 'catalog-item-row');
       if (state.editingCatalogName === name) {
@@ -2756,7 +3042,7 @@ function initBrowserApp() {
         const input = createEl('input', 'catalog-rename-input');
         input.type = 'text';
         input.value = name;
-        input.maxLength = 20;
+        input.maxLength = isMerchantsTab ? 60 : 20;
         input.setAttribute('aria-label', `重新命名 ${name}`);
         const saveBtn = createEl('button', 'catalog-mini-btn', '儲存');
         saveBtn.type = 'submit';
@@ -2769,13 +3055,27 @@ function initBrowserApp() {
         renameForm.addEventListener('submit', (e) => {
           e.preventDefault();
           try {
-            store.renameCatalogItem(state.catalogTab, name, input.value);
+            const nextVal = input.value;
+            const trimmedNext = nextVal.trim().slice(0, isMerchantsTab ? 60 : 30);
+            if (isMerchantsTab) {
+              store.renameMerchantHistory(name, nextVal);
+            } else {
+              store.renameCatalogItem(state.catalogTab, name, nextVal);
+            }
+            if (state.catalogTab === 'expenseCategories' || state.catalogTab === 'incomeCategories') {
+              if (state.filterCategory === name) state.filterCategory = trimmedNext;
+              if (state.ledgerFilterCategory === name) state.ledgerFilterCategory = trimmedNext;
+              if (state.sheetCategory === name) state.sheetCategory = trimmedNext;
+            } else if (state.catalogTab === 'paymentMethods') {
+              if (state.ledgerFilterPayment === name) state.ledgerFilterPayment = trimmedNext;
+              if (state.sheetPayment === name) state.sheetPayment = trimmedNext;
+            }
             state.editingCatalogName = null;
             renderCatalogManager();
             renderAll();
             if (!els.editModal.hidden) renderEditorSheet();
-            showToast('已更新項目名稱');
-            void syncEngine.syncSettings();
+            showToast('已更新名稱並套用至歷史明細');
+            void runBackgroundSync();
           } catch (err) {
             showToast(err.message || '無法修改名稱');
           }
@@ -2784,7 +3084,7 @@ function initBrowserApp() {
         row.appendChild(renameForm);
       } else {
         const left = createEl('div', 'catalog-item-left');
-        if (state.catalogTab !== 'paymentMethods') {
+        if (!isMerchantsTab && state.catalogTab !== 'paymentMethods') {
           left.appendChild(createCategoryBadgeEl(name, 22, 6));
         }
         left.appendChild(createEl('span', 'catalog-item-name', name));
@@ -2797,16 +3097,20 @@ function initBrowserApp() {
         });
         const delBtn = createEl('button', 'catalog-mini-btn is-danger', '刪除');
         delBtn.type = 'button';
-        delBtn.disabled = items.length <= 1;
-        if (items.length <= 1) delBtn.title = '至少需保留 1 個項目';
+        delBtn.disabled = !isMerchantsTab && items.length <= 1;
+        if (delBtn.disabled) delBtn.title = '至少需保留 1 個項目';
         delBtn.addEventListener('click', () => {
           try {
-            store.deleteCatalogItem(state.catalogTab, name);
+            if (isMerchantsTab) {
+              store.deleteMerchantHistory(name);
+            } else {
+              store.deleteCatalogItem(state.catalogTab, name);
+            }
             renderCatalogManager();
             renderAll();
             if (!els.editModal.hidden) renderEditorSheet();
             showToast(`已刪除「${name}」`);
-            void syncEngine.syncSettings();
+            void runBackgroundSync();
           } catch (err) {
             showToast(err.message || '無法刪除項目');
           }
@@ -3381,13 +3685,17 @@ function initBrowserApp() {
       e.preventDefault();
       try {
         const name = els.catalogAddInput ? els.catalogAddInput.value : '';
-        store.addCatalogItem(state.catalogTab, name);
+        if (state.catalogTab === 'merchants') {
+          store.addMerchantHistory(name);
+        } else {
+          store.addCatalogItem(state.catalogTab, name);
+        }
         if (els.catalogAddInput) els.catalogAddInput.value = '';
         renderCatalogManager();
         renderAll();
         if (!els.editModal.hidden) renderEditorSheet();
         showToast(`已新增「${name.trim()}」`);
-        void syncEngine.syncSettings();
+        void runBackgroundSync();
       } catch (err) {
         showToast(err.message || '無法新增項目');
       }

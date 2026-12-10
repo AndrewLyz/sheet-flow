@@ -47,13 +47,13 @@
   - **支付方式預設（3 項）**：`現金`、`信用卡`、`數位扣款`
 - **明細篩選與項目管理**：
   - 「明細」頁提供 **支出分類** 與 **支付方式** 雙排篩選膠囊（自動涵蓋當月出現的舊版／已刪除歷史名稱）。
-  - 「設定」Sheet 內建「分類與支付管理」區塊，可隨時新增、修改與刪除支出分類、收入分類與支付方式，持久化保存並同步至 Google Sheets `Settings` 工作表（至少保留 1 項，異動不回改既有歷史紀錄）。
+  - 「設定」Sheet 內建「分類、支付與常用店家管理」分頁，支援「支出／收入／支付／店家」新增、更名與刪除，持久化保存並同步至 Google Sheets `Settings` 工作表（分類／支付至少保留 1 項；店家可全部刪除）。更名時會同步串聯改寫本機與雲端 `Transactions` 歷史明細（離線先排入更名佇列），刪除則保留既有歷史明細（店家刪除會加入 `hiddenMerchants` 避免舊明細重現於快選）。
 - **歷史資料向下相容**：缺少 `店家／對象` 欄位、含舊版名稱或已刪除／更名項目之歷史紀錄皆可正常讀取、顯示、統計與編輯。
 
 ### 3. 明細手勢、圓環分析與離線優先 Optimistic UI
 - **輕點編輯 ＋ 左滑刪除 ＋ 4 秒復原 Toast**：
   - 輕點任一明細直接開啟編輯 Bottom Sheet（若為未同步修改列，提供「還原」可恢復為雲端快取版）。
-  - 往左滑動明細露出紅色「刪除」區塊（滑到底或點擊刪除），立即於畫面移除並浮出 4 秒 **`已刪除 · 復原`** Toast；刪除操作同步寫入離線佇列並延遲 4 秒才送出背景同步，期間點擊「復原」可無損恢復該筆紀錄，超過 4 秒或連環刪除／離頁時自動同步至雲端。
+  - 往左滑動明細露出紅色「刪除」按鈕並點擊後刪除（不可直接左滑到底刪除），立即於畫面移除並浮出 4 秒 **`已刪除 · 復原`** Toast；刪除操作同步寫入離線佇列並延遲 4 秒才送出背景同步，期間點擊「復原」可無損恢復該筆紀錄，超過 4 秒或連環刪除／離頁時自動同步至雲端。
 - **互動式純 SVG 圓環圖（分析視圖）**：不引入外部套件，以純內嵌 SVG 繪製支出佔比圓環圖與分類長條列表；點擊圓環區塊或分類列可即時篩選下方明細，再點一次或點「顯示全部」取消篩選。
 - **佇列合併與同步順序（Last-Write-Wins）**：
   - 同筆 `id` 連續異動自動合併精簡（`create+update → create`、`create+delete → 移除`、`update+update → update`、`update+delete → delete`）。
@@ -73,7 +73,7 @@
 - **Token 驗證**：優先比對 `PropertiesService.getScriptProperties().getProperty('API_TOKEN')`，若未設定則退回腳本頂部常數 `API_TOKEN`；若仍為預設佔位字串或比對失敗，直接回傳錯誤 JSON。
 - **CORS 避開、併發鎖定與防重複寫入**：
   - 前端 `fetch` POST 使用 `Content-Type: text/plain;charset=utf-8` 傳送 `JSON.stringify(payload)` 並設 `redirect: 'follow'`。
-  - `doPost` 使用 `LockService.getScriptLock()`；預設新增比對 `ID` 確保冪等不重複寫入，並支援 `action: "update"`、`action: "delete"` 與 `action: "saveSettings"`。
+  - `doPost` 使用 `LockService.getScriptLock()`；預設新增比對 `ID` 確保冪等不重複寫入，並支援 `action: "update"`、`action: "delete"`、`action: "saveSettings"`（含 `merchants` 與 `hiddenMerchants`）與 `action: "bulkRename"`（批次更新 `Transactions` 歷史欄位）。
   - 文字欄位自動防護試算表公式注入（開頭為 `=`、`+`、`-`、`@` 時補前導單引號）。
 - **查詢與測試端點**：`doGet` 支援 `action=ping`、`action=list&month=YYYY-MM`（同時回傳 `transactions` 與 `catalogs`）與 `action=settings`。
 
