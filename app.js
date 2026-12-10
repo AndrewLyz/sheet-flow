@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.05.0.0';
+export const APP_VERSION = '0.05.0.2';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
   '飲食',
@@ -1526,6 +1526,30 @@ export function computeSwipeTargetPage({ currentPage = 0, deltaX = 0, viewportWi
 }
 
 /**
+ * 依水平拖曳距離、視窗寬度與手勢速度判定設定分頁目標（鉗制於 0 到 pageCount - 1）。
+ */
+export function computeSettingsTabPage({
+  currentPage = 0,
+  deltaX = 0,
+  viewportWidth = 390,
+  velocityX = 0,
+  pageCount = 3,
+}) {
+  const maxPage = Math.max(0, Number(pageCount) - 1);
+  const current = Math.max(0, Math.min(maxPage, Math.round(Number(currentPage) || 0)));
+  const width = Math.max(1, Number(viewportWidth) || 390);
+  const ratio = deltaX / width;
+
+  if (deltaX < 0 && (ratio <= -0.22 || velocityX <= -0.35)) {
+    return Math.min(maxPage, current + 1);
+  }
+  if (deltaX > 0 && (ratio >= 0.22 || velocityX >= 0.35)) {
+    return Math.max(0, current - 1);
+  }
+  return current;
+}
+
+/**
  * 比較前後帳務月份字串，回傳方向（1 = 往未來月、-1 = 往過去月、0 = 未變）。
  */
 export function computeMonthSlideDirection(prevMonth, nextMonth) {
@@ -1801,6 +1825,7 @@ function initBrowserApp() {
     ledgerFilterPayment: '',
     catalogTab: 'expenseCategories',
     editingCatalogName: null,
+    settingsTabIndex: 0,
     isSyncing: false,
     editingTx: null,
     sheetType: TX_TYPE.expense,
@@ -1879,6 +1904,10 @@ function initBrowserApp() {
     settingsSheetPanel: document.getElementById('settings-sheet-panel'),
     settingsSheetGrab: document.getElementById('settings-sheet-grab'),
     settingsDoneBtn: document.getElementById('settings-done-btn'),
+    settingsTabSeg: document.getElementById('settings-tab-seg'),
+    settingsTabBtns: Array.from(document.querySelectorAll('.settings-tab-btn')),
+    settingsPagerViewport: document.getElementById('settings-pager-viewport'),
+    settingsPagerTrack: document.getElementById('settings-pager-track'),
     onboardingBanner: document.getElementById('onboarding-banner'),
     settingsForm: document.getElementById('settings-form'),
     gasUrlInput: document.getElementById('gas-url-input'),
@@ -2753,6 +2782,107 @@ function initBrowserApp() {
     }
   }
 
+  function setSettingsPagerProgress(progress, dragging = false) {
+    if (!els.settingsPagerTrack) return;
+    const clamped = Math.max(-0.15, Math.min(2.15, progress));
+    els.settingsPagerTrack.classList.toggle('is-dragging', dragging);
+    els.settingsPagerTrack.style.transform = `translate3d(${((-100 / 3) * clamped).toFixed(4)}%, 0, 0)`;
+  }
+
+  function setSettingsTab(index, { animate = true } = {}) {
+    const target = Math.max(0, Math.min(2, Math.round(Number(index) || 0)));
+    state.settingsTabIndex = target;
+    if (els.settingsTabSeg) {
+      els.settingsTabSeg.dataset.index = String(target);
+    }
+    const tabKeys = ['connection', 'catalogs', 'about'];
+    const activeKey = tabKeys[target];
+    for (const btn of els.settingsTabBtns) {
+      const active = btn.dataset.settingsTab === activeKey;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', String(active));
+    }
+    if (els.settingsPagerTrack) {
+      els.settingsPagerTrack.dataset.page = String(target);
+      if (!animate) {
+        els.settingsPagerTrack.classList.add('is-dragging');
+      }
+    }
+    setSettingsPagerProgress(target, false);
+    if (!animate && els.settingsPagerTrack) {
+      void els.settingsPagerTrack.offsetWidth;
+      els.settingsPagerTrack.classList.remove('is-dragging');
+    }
+  }
+
+  function bindSettingsPagerSwipe() {
+    if (!els.settingsPagerViewport) return;
+    let startX = 0;
+    let startY = 0;
+    let lastX = 0;
+    let lastTime = 0;
+    let vx = 0;
+    let active = false;
+    let lockedHorizontal = false;
+    let aborted = false;
+
+    els.settingsPagerViewport.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      if (e.target.closest('button, input, a')) return;
+      startX = e.clientX;
+      startY = e.clientY;
+      lastX = e.clientX;
+      lastTime = performance.now();
+      vx = 0;
+      active = true;
+      lockedHorizontal = false;
+      aborted = false;
+    });
+
+    els.settingsPagerViewport.addEventListener('pointermove', (e) => {
+      if (!active || aborted) return;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+
+      if (!lockedHorizontal) {
+        if (Math.abs(dy) > 9 && Math.abs(dy) > Math.abs(dx) * 1.05) {
+          aborted = true;
+          active = false;
+          return;
+        }
+        if (Math.abs(dx) < 9) return;
+        lockedHorizontal = true;
+      }
+
+      const now = performance.now();
+      const dt = Math.max(1, now - lastTime);
+      vx = (e.clientX - lastX) / dt;
+      lastX = e.clientX;
+      lastTime = now;
+
+      const width = Math.max(200, els.settingsPagerViewport.clientWidth || 390);
+      setSettingsPagerProgress(state.settingsTabIndex - dx / width, true);
+    });
+
+    const finish = () => {
+      if (!active) return;
+      active = false;
+      if (!lockedHorizontal) return;
+      lockedHorizontal = false;
+      const width = Math.max(200, els.settingsPagerViewport.clientWidth || 390);
+      const target = computeSettingsTabPage({
+        currentPage: state.settingsTabIndex,
+        deltaX: lastX - startX,
+        viewportWidth: width,
+        velocityX: vx,
+      });
+      setSettingsTab(target);
+    };
+
+    els.settingsPagerViewport.addEventListener('pointerup', finish);
+    els.settingsPagerViewport.addEventListener('pointercancel', finish);
+  }
+
   function renderSettingsSheet() {
     const cfg = store.getConfig();
     els.gasUrlInput.value = cfg.gasUrl;
@@ -2764,6 +2894,7 @@ function initBrowserApp() {
   function openSettingsSheet() {
     state.editingCatalogName = null;
     renderSettingsSheet();
+    setSettingsTab(store.hasValidConfig() ? 1 : 0, { animate: false });
     els.connectionResult.hidden = true;
     els.settingsSheetPanel.style.transform = '';
     els.settingsModal.hidden = false;
@@ -3192,6 +3323,14 @@ function initBrowserApp() {
     showToast('已清除本機連線設定');
   });
 
+  for (const btn of els.settingsTabBtns) {
+    btn.addEventListener('click', () => {
+      const tabOrder = ['connection', 'catalogs', 'about'];
+      const idx = tabOrder.indexOf(btn.dataset.settingsTab);
+      if (idx >= 0) setSettingsTab(idx);
+    });
+  }
+
   for (const btn of els.catalogSegBtns) {
     btn.addEventListener('click', () => {
       state.catalogTab = btn.dataset.catalogKind || 'expenseCategories';
@@ -3228,6 +3367,7 @@ function initBrowserApp() {
   bindGlassTabDrag();
   bindPagerSwipe();
   bindMonthPillSwipe();
+  bindSettingsPagerSwipe();
 
   const swUpdater = initServiceWorker();
 

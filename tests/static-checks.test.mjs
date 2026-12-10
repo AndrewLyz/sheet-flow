@@ -82,6 +82,8 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="merchant-chips"'));
   assert.ok(html.includes('id="ledger-filter-bar"'));
   assert.ok(html.includes('id="catalog-manager"'));
+  assert.ok(html.includes('id="settings-tab-seg"'));
+  assert.ok(html.includes('id="settings-pager-track"'));
 
   assert.equal(/\b(?:href|src)\s*=\s*["']\/(?!\/)/i.test(html), false, 'Root-relative path forbidden in index.html');
   assert.equal(/https?:\/\/cdn\./i.test(html), false, 'External CDN forbidden');
@@ -94,6 +96,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(css.includes('overscroll-behavior: none'));
   assert.ok(css.includes('touch-action: none'));
   assert.ok(css.includes('min-height: 0'));
+  assert.match(css, /\.inset-group\s*\{[^}]*flex-shrink:\s*0/s);
   assert.match(css, /html,\s*body\s*\{[^}]*position:\s*fixed/s);
   assert.ok(css.includes('prefers-reduced-motion'));
 });

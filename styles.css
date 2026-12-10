@@ -1041,6 +1041,7 @@ button:active:not(:disabled) {
 }
 
 .sheet-panel-settings {
+  height: min(640px, 86dvh);
   max-height: 88dvh;
 }
 
@@ -1489,8 +1490,69 @@ button:active:not(:disabled) {
   cursor: not-allowed;
 }
 
+.settings-tabs-bar {
+  flex-shrink: 0;
+  padding: 10px 16px 8px;
+  background: var(--bg-grouped);
+  border-bottom: 0.5px solid var(--separator);
+}
+
+.settings-tab-seg {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.settings-tab-seg .segmented-thumb {
+  width: calc(33.333% - 2px);
+}
+
+.settings-tab-seg[data-index="1"] .segmented-thumb {
+  transform: translateX(100%);
+}
+
+.settings-tab-seg[data-index="2"] .segmented-thumb {
+  transform: translateX(200%);
+}
+
+.settings-pager-viewport {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+  position: relative;
+}
+
+.settings-pager-track {
+  display: flex;
+  width: 300%;
+  height: 100%;
+  transition: transform 340ms var(--spring);
+  will-change: transform;
+}
+
+.settings-pager-track.is-dragging {
+  transition: none;
+}
+
+.settings-pane {
+  flex: 0 0 33.333333%;
+  width: 33.333333%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  touch-action: pan-y;
+  padding: 14px 16px calc(24px + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
 /* Settings Bottom Sheet */
 .onboarding-banner {
+  flex-shrink: 0;
   background: var(--blue-tint);
   color: var(--blue);
   padding: 12px 14px;
@@ -1505,12 +1567,14 @@ button:active:not(:disabled) {
 }
 
 .settings-form {
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
 
 .inset-group {
+  flex-shrink: 0;
   background: var(--bg-surface);
   border-radius: 16px;
   overflow: hidden;
@@ -1626,11 +1690,13 @@ button:active:not(:disabled) {
 }
 
 .catalog-items-list {
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
 }
 
 .catalog-item-row {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1730,6 +1796,7 @@ button:active:not(:disabled) {
 }
 
 .version-footer {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;

@@ -227,86 +227,106 @@
           </div>
         </div>
 
-        <div class="sheet-body sheet-body-settings">
-          <div id="onboarding-banner" class="onboarding-banner" hidden>
-            <strong>尚未設定 Google Apps Script 連線</strong>
-            <p>請貼上你的 GAS Web App 網址與自訂通關密鑰。關閉設定後仍可點擊右下角「＋」先離線暫存記帳。</p>
+        <div class="settings-tabs-bar">
+          <div id="settings-tab-seg" class="segmented settings-tab-seg" data-index="0" role="tablist" aria-label="設定分頁">
+            <div class="segmented-thumb"></div>
+            <button type="button" class="segmented-btn settings-tab-btn is-active" data-settings-tab="connection" role="tab" aria-selected="true">雲端連線</button>
+            <button type="button" class="segmented-btn settings-tab-btn" data-settings-tab="catalogs" role="tab" aria-selected="false">分類與支付</button>
+            <button type="button" class="segmented-btn settings-tab-btn" data-settings-tab="about" role="tab" aria-selected="false">說明與版本</button>
           </div>
+        </div>
 
-          <form id="settings-form" class="settings-form" novalidate>
-            <div class="inset-group">
-              <div class="settings-row">
-                <label class="settings-label" for="gas-url-input">GAS Web App URL</label>
-                <input
-                  id="gas-url-input"
-                  type="url"
-                  inputmode="url"
-                  class="text-input"
-                  placeholder="https://script.google.com/macros/s/.../exec"
-                  autocomplete="off"
-                  spellcheck="false"
-                  required
-                >
+        <div id="settings-pager-viewport" class="settings-pager-viewport">
+          <div id="settings-pager-track" class="settings-pager-track" data-page="0">
+            <div class="settings-pane" data-settings-pane="connection">
+              <div id="onboarding-banner" class="onboarding-banner" hidden>
+                <strong>尚未設定 Google Apps Script 連線</strong>
+                <p>請貼上你的 GAS Web App 網址與自訂通關密鑰。關閉設定後仍可點擊右下角「＋」先離線暫存記帳。</p>
               </div>
-              <div class="settings-row">
-                <label class="settings-label" for="gas-token-input">自訂通關密鑰（Token）</label>
-                <div class="token-row">
-                  <input
-                    id="gas-token-input"
-                    type="password"
-                    class="text-input"
-                    placeholder="請輸入與 Code.gs 一致的密鑰"
-                    autocomplete="off"
-                    spellcheck="false"
-                    required
-                  >
-                  <button type="button" id="toggle-token-btn" class="ios-secondary-chip">顯示</button>
+
+              <form id="settings-form" class="settings-form" novalidate>
+                <div class="inset-group">
+                  <div class="settings-row">
+                    <label class="settings-label" for="gas-url-input">GAS Web App URL</label>
+                    <input
+                      id="gas-url-input"
+                      type="url"
+                      inputmode="url"
+                      class="text-input"
+                      placeholder="https://script.google.com/macros/s/.../exec"
+                      autocomplete="off"
+                      spellcheck="false"
+                      required
+                    >
+                  </div>
+                  <div class="settings-row">
+                    <label class="settings-label" for="gas-token-input">自訂通關密鑰（Token）</label>
+                    <div class="token-row">
+                      <input
+                        id="gas-token-input"
+                        type="password"
+                        class="text-input"
+                        placeholder="請輸入與 Code.gs 一致的密鑰"
+                        autocomplete="off"
+                        spellcheck="false"
+                        required
+                      >
+                      <button type="button" id="toggle-token-btn" class="ios-secondary-chip">顯示</button>
+                    </div>
+                  </div>
                 </div>
-              </div>
-            </div>
 
-            <div class="settings-btn-row">
-              <button type="button" id="test-connection-btn" class="ios-secondary-btn">測試連線</button>
-              <button type="submit" id="save-settings-btn" class="ios-primary-btn">儲存設定</button>
-            </div>
+                <div class="settings-btn-row">
+                  <button type="button" id="test-connection-btn" class="ios-secondary-btn">測試連線</button>
+                  <button type="submit" id="save-settings-btn" class="ios-primary-btn">儲存設定</button>
+                </div>
 
-            <div id="connection-result" class="connection-result" role="status" aria-live="polite" hidden></div>
-          </form>
-
-          <section id="catalog-manager" class="inset-group catalog-manager" aria-label="分類與支付方式管理">
-            <div class="settings-row">
-              <span class="settings-label">分類與支付方式管理（同步保存至試算表）</span>
-              <div id="catalog-seg" class="segmented catalog-seg" data-index="0" role="tablist" aria-label="選擇管理項目">
-                <div class="segmented-thumb"></div>
-                <button type="button" class="segmented-btn catalog-seg-btn is-active" data-catalog-kind="expenseCategories" role="tab" aria-selected="true">支出分類</button>
-                <button type="button" class="segmented-btn catalog-seg-btn" data-catalog-kind="incomeCategories" role="tab" aria-selected="false">收入分類</button>
-                <button type="button" class="segmented-btn catalog-seg-btn" data-catalog-kind="paymentMethods" role="tab" aria-selected="false">支付方式</button>
-              </div>
-              <form id="catalog-add-form" class="token-row" novalidate>
-                <input id="catalog-add-input" type="text" maxlength="20" class="text-input" placeholder="輸入新項目名稱…" autocomplete="off">
-                <button type="submit" id="catalog-add-btn" class="ios-secondary-chip">新增</button>
+                <div id="connection-result" class="connection-result" role="status" aria-live="polite" hidden></div>
               </form>
-            </div>
-            <div id="catalog-items-list" class="catalog-items-list"></div>
-          </section>
 
-          <section class="inset-group">
-            <div class="settings-row">
-              <span class="settings-label">記帳原則與本機資料</span>
-              <ul class="guide-list">
-                <li><strong>儲值卡原則</strong>：悠遊卡、一卡通等票證採「加值不記帳、實際消費才記帳」，避免重複計算支出。</li>
-                <li><strong>手勢與同步</strong>：左右拖曳底部「明細／分析」玻璃膠囊或畫面空白處可滑動切頁；輕點明細編輯、往左滑動快速刪除（4 秒內可復原）、點擊右上角同步狀態膠囊立即同步。</li>
-                <li><strong>隱私安全</strong>：GAS 網址與密鑰僅存於此裝置瀏覽器的 <code>localStorage</code>，不會寫入程式碼。</li>
-              </ul>
+              <section class="inset-group">
+                <div class="settings-row">
+                  <button type="button" id="clear-config-btn" class="danger-row-btn">清除本機連線設定（保留待同步佇列）</button>
+                </div>
+              </section>
             </div>
-            <div class="settings-row">
-              <button type="button" id="clear-config-btn" class="danger-row-btn">清除本機連線設定（保留待同步佇列）</button>
-            </div>
-          </section>
 
-          <div class="version-footer">
-            <p id="app-version" class="app-version">SheetFlow v0.05.0.0</p>
-            <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
+            <div class="settings-pane" data-settings-pane="catalogs">
+              <section id="catalog-manager" class="inset-group catalog-manager" aria-label="分類與支付方式管理">
+                <div class="settings-row">
+                  <span class="settings-label">分類與支付方式管理（同步保存至試算表）</span>
+                  <div id="catalog-seg" class="segmented catalog-seg" data-index="0" role="tablist" aria-label="選擇管理項目">
+                    <div class="segmented-thumb"></div>
+                    <button type="button" class="segmented-btn catalog-seg-btn is-active" data-catalog-kind="expenseCategories" role="tab" aria-selected="true">支出分類</button>
+                    <button type="button" class="segmented-btn catalog-seg-btn" data-catalog-kind="incomeCategories" role="tab" aria-selected="false">收入分類</button>
+                    <button type="button" class="segmented-btn catalog-seg-btn" data-catalog-kind="paymentMethods" role="tab" aria-selected="false">支付方式</button>
+                  </div>
+                  <form id="catalog-add-form" class="token-row" novalidate>
+                    <input id="catalog-add-input" type="text" maxlength="20" class="text-input" placeholder="輸入新項目名稱…" autocomplete="off">
+                    <button type="submit" id="catalog-add-btn" class="ios-secondary-chip">新增</button>
+                  </form>
+                </div>
+                <div id="catalog-items-list" class="catalog-items-list"></div>
+              </section>
+            </div>
+
+            <div class="settings-pane" data-settings-pane="about">
+              <section class="inset-group">
+                <div class="settings-row">
+                  <span class="settings-label">記帳原則與本機資料</span>
+                  <ul class="guide-list">
+                    <li><strong>儲值卡原則</strong>：悠遊卡、一卡通等票證採「加值不記帳、實際消費才記帳」，避免重複計算支出。</li>
+                    <li><strong>手勢與同步</strong>：左右拖曳底部「明細／分析」玻璃膠囊或畫面空白處可滑動切頁；輕點明細編輯、往左滑動快速刪除（4 秒內可復原）、點擊右上角同步狀態膠囊立即同步。</li>
+                    <li><strong>隱私安全</strong>：GAS 網址與密鑰僅存於此裝置瀏覽器的 <code>localStorage</code>，不會寫入程式碼。</li>
+                  </ul>
+                </div>
+              </section>
+
+              <div class="version-footer">
+                <p id="app-version" class="app-version">SheetFlow v0.05.0.2</p>
+                <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
+              </div>
+            </div>
           </div>
         </div>
       </section>

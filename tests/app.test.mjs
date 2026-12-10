@@ -13,6 +13,7 @@ import {
   createCalculatorKeypad,
   groupTransactionsByDate,
   computeSwipeTargetPage,
+  computeSettingsTabPage,
   computeMonthSlideDirection,
   filterTransactions,
   createLedgerStore,
@@ -1193,6 +1194,17 @@ test('Slice G: computeMonthSlideDirection determines forward/backward/neutral sl
   assert.equal(computeMonthSlideDirection('2026-11', '2026-12'), 1);
   assert.equal(computeMonthSlideDirection('2026-12', '2026-11'), -1);
   assert.equal(computeMonthSlideDirection('2026-12', '2026-12'), 0);
+});
+
+test('Slice I: computeSettingsTabPage resolves thresholds, flick velocity, and [0, 2] boundary clamping', () => {
+  assert.equal(computeSettingsTabPage({ currentPage: 0, deltaX: -100, viewportWidth: 390, velocityX: 0 }), 1);
+  assert.equal(computeSettingsTabPage({ currentPage: 1, deltaX: -100, viewportWidth: 390, velocityX: 0 }), 2);
+  assert.equal(computeSettingsTabPage({ currentPage: 2, deltaX: 100, viewportWidth: 390, velocityX: 0 }), 1);
+  assert.equal(computeSettingsTabPage({ currentPage: 1, deltaX: 40, viewportWidth: 390, velocityX: 0 }), 1);
+  assert.equal(computeSettingsTabPage({ currentPage: 1, deltaX: -30, viewportWidth: 390, velocityX: -0.45 }), 2);
+  assert.equal(computeSettingsTabPage({ currentPage: 2, deltaX: 30, viewportWidth: 390, velocityX: 0.45 }), 1);
+  assert.equal(computeSettingsTabPage({ currentPage: 0, deltaX: 150, viewportWidth: 390, velocityX: 0.8 }), 0);
+  assert.equal(computeSettingsTabPage({ currentPage: 2, deltaX: -150, viewportWidth: 390, velocityX: -0.8 }), 2);
 });
 
 test('Slice H: 6-field schema, legacy history compatibility, custom catalogs CRUD, merchant suggestions, filtering, and Settings sync', async () => {
