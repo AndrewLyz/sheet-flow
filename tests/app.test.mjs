@@ -12,6 +12,8 @@ import {
   createAmountKeypad,
   createCalculatorKeypad,
   groupTransactionsByDate,
+  computeSwipeTargetPage,
+  computeMonthSlideDirection,
   createLedgerStore,
   createSyncEngine,
 } from '../app.js';
@@ -1128,4 +1130,26 @@ test('Slice F: groupTransactionsByDate sorts descending, labels today/yesterday/
   assert.equal(groups[2].date, '2026-12-08');
   assert.equal(groups[2].label, '12月8日（週二）');
   assert.equal(groups[2].dayExpense, 420);
+});
+
+test('Slice G: computeSwipeTargetPage resolves threshold, flick velocity, and [0, 1] boundary clamping', () => {
+  // Distance > 22% switches pages
+  assert.equal(computeSwipeTargetPage({ currentPage: 0, deltaX: -100, viewportWidth: 390, velocityX: 0 }), 1);
+  assert.equal(computeSwipeTargetPage({ currentPage: 0, deltaX: -40, viewportWidth: 390, velocityX: 0 }), 0);
+  assert.equal(computeSwipeTargetPage({ currentPage: 1, deltaX: 100, viewportWidth: 390, velocityX: 0 }), 0);
+  assert.equal(computeSwipeTargetPage({ currentPage: 1, deltaX: 40, viewportWidth: 390, velocityX: 0 }), 1);
+
+  // Fast flick switches even on shorter drag
+  assert.equal(computeSwipeTargetPage({ currentPage: 0, deltaX: -30, viewportWidth: 390, velocityX: -0.45 }), 1);
+  assert.equal(computeSwipeTargetPage({ currentPage: 1, deltaX: 30, viewportWidth: 390, velocityX: 0.45 }), 0);
+
+  // Clamping at boundaries
+  assert.equal(computeSwipeTargetPage({ currentPage: 0, deltaX: 180, viewportWidth: 390, velocityX: 0.9 }), 0);
+  assert.equal(computeSwipeTargetPage({ currentPage: 1, deltaX: -180, viewportWidth: 390, velocityX: -0.9 }), 1);
+});
+
+test('Slice G: computeMonthSlideDirection determines forward/backward/neutral slide direction', () => {
+  assert.equal(computeMonthSlideDirection('2026-11', '2026-12'), 1);
+  assert.equal(computeMonthSlideDirection('2026-12', '2026-11'), -1);
+  assert.equal(computeMonthSlideDirection('2026-12', '2026-12'), 0);
 });

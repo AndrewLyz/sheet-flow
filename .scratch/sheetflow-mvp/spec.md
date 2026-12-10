@@ -23,12 +23,14 @@
 
 ## 核心功能需求
 
-### 1. 主介面與懸浮雙膠囊導覽（Variant A · 純淨 Apple 原生）
-- **Sticky 毛玻璃頂部列**：含月份切換膠囊（`‹ YYYY年 M月 ›`）、同步狀態膠囊（點擊立即觸發同步）、右上角設定齒輪按鈕（開啟設定 Bottom Sheet），以及 Large Title 標題列。
-- **底部懸浮雙膠囊 Dock**：
-  - 左側毛玻璃雙分頁膠囊：`明細` / `分析`（含待同步總數徽章）。
+### 1. 主介面與懸浮雙膠囊導覽（Variant A · iOS Liquid Glass 動態玻璃）
+- **固定毛玻璃頂部列**：含月份切換膠囊（`‹ YYYY年 M月 ›`，支援點擊與左右滑切月＋方向動畫）、同步狀態膠囊（點擊立即觸發同步）、右上角設定齒輪按鈕（開啟設定 Bottom Sheet），以及 Large Title 標題列。
+- **底部懸浮雙膠囊 Dock（Liquid Glass）**：
+  - 左側動態玻璃雙分頁膠囊：`明細` / `分析` 內含可拖曳滑動的 **Liquid Glass 透鏡滑塊（`#glass-tab-lens`）** 與待同步總數徽章，點擊或左右拖曳膠囊皆可帶動上方視圖滑動切換。
   - 右側獨立圓形 Apple 藍 `＋` 懸浮按鈕：隨時一指叫出「記一筆」Bottom Sheet。
-- **日期分組卡片與下拉同步**：
+- **雙頁橫向滑動軌道（`#pager-viewport` / `#pager-track`）**：`明細` 與 `分析` 並排渲染，非明細列空白區與圖表區支援全頁跟手橫滑切換，明細列左滑刪除不與換頁手勢衝突。
+- **iOS Sheet 景深與動態微互動**：開啟「記一筆」或「設定」Sheet 時背景 `#app-stage` 退後微縮呈現圓角景深；月份切換具方向性滑動與金額跳動過渡；`分析` 圓環圖具進場展開動畫（尊重 `prefers-reduced-motion`）。
+- **日期分組卡片**：
   - **Ledger Month（帳務月份）** 明細依日期降冪分組（`今天 · M月D日（週X）`、`昨天 · ...`），各組右上顯示當日支出／收入小計。
   - 點擊頂部同步狀態膠囊可依序補傳佇列並拉取所選月份雲端明細（不在列表下拉手勢自動觸發同步）。
 
@@ -60,8 +62,8 @@
 
 - **`manifest.json`**：`name: "SheetFlow"`、`short_name: "SheetFlow"`、`display: "standalone"`、`start_url: "./"`、`scope: "./"`。
 - **實體 PNG 圖示與 iOS Meta**：產生實心背景的 `icons/icon-192.png` 與 `icons/icon-512.png`，並於 `index.html` `<head>` 正確加入 `apple-touch-icon`、`apple-mobile-web-app-capable`、`apple-mobile-web-app-status-bar-style` 與 `viewport-fit=cover`。
-- **Service Worker（`sw.js`）**：具備版本號快取清理機制，對同源靜態資源採 Cache-First 策略，導覽離線時回退 `./index.html`，跨網域 GAS 請求與非 `GET` 請求直接放行不快取。
-- **視覺與安全區域**：純淨 Apple 原生質感，跟隨系統 `prefers-color-scheme` 自動切換純白／純黑極簡淺深色模式，妥善使用 `env(safe-area-inset-top)` 與 `env(safe-area-inset-bottom)` 避開動態島與底部導覽橫條。
+- **Service Worker（`sw.js`）**：具備版本號快取清理與 `cache: 'reload'` 預快取繞過機制（避免受 GitHub Pages `max-age=600` HTTP 快取污染），登記採 `updateViaCache: 'none'` 並於設定底部提供「檢查更新」按鈕；對同源靜態資源採 Cache-First 策略，導覽離線時回退 `./index.html`，跨網域 GAS 請求、`/sw.js` 本身與非 `GET` 請求直接放行不快取。
+- **視覺與安全區域**：純淨 Apple 原生 Liquid Glass 質感，跟隨系統 `prefers-color-scheme` 自動切換純白／純黑極簡淺深色模式，鎖定外層視窗防止 iOS 橡皮筋捲動帶動頂部列，妥善使用 `env(safe-area-inset-top)` 與 `env(safe-area-inset-bottom)` 避開動態島與底部導覽橫條，並尊重 `prefers-reduced-motion`。
 
 ## 後端 Google Apps Script 規格（`gas/Code.gs`）
 

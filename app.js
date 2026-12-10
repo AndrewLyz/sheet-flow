@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.03.0.3';
+export const APP_VERSION = '0.04.0.0';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
   '餐飲',
@@ -1204,7 +1204,48 @@ function formatLargeMonthTitle(monthKey) {
   return `${m}月帳本`;
 }
 
-function attachSheetDrag(grabEl, panelEl, onDismiss) {
+/**
+ * 依水平拖曳距離、視窗寬度與手勢速度判定橫向分頁目標（鉗制於 0 與 1）。
+ */
+export function computeSwipeTargetPage({ currentPage = 0, deltaX = 0, viewportWidth = 390, velocityX = 0 }) {
+  const current = currentPage >= 1 ? 1 : 0;
+  const width = Math.max(1, Number(viewportWidth) || 390);
+  const ratio = deltaX / width;
+
+  if (current === 0) {
+    return deltaX < 0 && (ratio <= -0.22 || velocityX <= -0.35) ? 1 : 0;
+  }
+  return deltaX > 0 && (ratio >= 0.22 || velocityX >= 0.35) ? 0 : 1;
+}
+
+/**
+ * 比較前後帳務月份字串，回傳方向（1 = 往未來月、-1 = 往過去月、0 = 未變）。
+ */
+export function computeMonthSlideDirection(prevMonth, nextMonth) {
+  const prev = String(prevMonth || '');
+  const next = String(nextMonth || '');
+  if (next > prev) return 1;
+  if (next < prev) return -1;
+  return 0;
+}
+
+function prefersReducedMotion() {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
+
+function triggerTransientClass(el, className, durationMs = 340) {
+  if (!el || prefersReducedMotion()) return;
+  el.classList.remove(className);
+  void el.offsetWidth;
+  el.classList.add(className);
+  window.setTimeout(() => el.classList.remove(className), durationMs);
+}
+
+function attachSheetDrag(grabEl, panelEl, onDismiss, onProgress = null) {
   if (!grabEl || !panelEl) return;
   let startY = 0;
   let dy = 0;
@@ -1229,6 +1270,10 @@ function attachSheetDrag(grabEl, panelEl, onDismiss) {
     if (!active) return;
     dy = Math.max(0, e.clientY - startY);
     panelEl.style.transform = `translateY(${dy}px)`;
+    if (onProgress) {
+      const ratio = Math.min(1, dy / 260);
+      onProgress(ratio);
+    }
   });
 
   const finish = () => {
@@ -1236,9 +1281,11 @@ function attachSheetDrag(grabEl, panelEl, onDismiss) {
     active = false;
     panelEl.style.transition = '';
     if (dy > 85) {
+      if (onProgress) onProgress(null);
       onDismiss();
     } else {
       panelEl.style.transform = '';
+      if (onProgress) onProgress(null);
     }
   };
 
@@ -1250,6 +1297,7 @@ function bindSwipeRow(fgEl, onDelete) {
   let startX = 0;
   let startY = 0;
   let currentX = 0;
+  let wasOpen = false;
   let dragging = false;
   let lockedVertical = false;
   let moved = false;
@@ -1258,7 +1306,8 @@ function bindSwipeRow(fgEl, onDelete) {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     startX = e.clientX;
     startY = e.clientY;
-    currentX = 0;
+    wasOpen = fgEl.style.transform.includes('-92');
+    currentX = wasOpen ? -92 : 0;
     dragging = true;
     lockedVertical = false;
     moved = false;
@@ -1273,10 +1322,16 @@ function bindSwipeRow(fgEl, onDelete) {
       dragging = false;
       return;
     }
+    if (!wasOpen && dx > 6 && !moved) {
+      lockedVertical = true;
+      dragging = false;
+      return;
+    }
     if (Math.abs(dx) > 6) {
       moved = true;
       fgEl.classList.add('is-dragging');
-      currentX = Math.max(-165, Math.min(0, dx));
+      const base = wasOpen ? -92 : 0;
+      currentX = Math.max(-165, Math.min(0, base + dx));
       fgEl.style.transform = `translateX(${currentX}px)`;
     }
   });
@@ -1432,6 +1487,7 @@ function initBrowserApp() {
 
   const state = {
     activeTab: 'ledger', // 'ledger' | 'analytics'
+    currentPage: 0,
     selectedMonth: formatLocalDate(new Date()).slice(0, 7),
     filterCategory: null,
     isSyncing: false,
@@ -1443,9 +1499,13 @@ function initBrowserApp() {
     sheetDateOtherOpen: false,
     toastTimer: null,
     pendingDeleteFlush: null,
+    suppressTabClick: false,
+    lastDisplayedAmounts: { expense: null, income: null, balance: null },
   };
 
   const els = {
+    appStage: document.getElementById('app-stage'),
+    monthPill: document.getElementById('month-pill'),
     prevMonthBtn: document.getElementById('prev-month-btn'),
     monthLabel: document.getElementById('month-label'),
     monthPicker: document.getElementById('month-picker'),
@@ -1455,10 +1515,13 @@ function initBrowserApp() {
     openSettingsBtn: document.getElementById('open-settings-btn'),
     headerTitle: document.getElementById('header-title'),
     recordsCount: document.getElementById('records-count'),
-    scrollArea: document.getElementById('scroll-area'),
+    pagerViewport: document.getElementById('pager-viewport'),
+    pagerTrack: document.getElementById('pager-track'),
     recordsStatusBanner: document.getElementById('records-status-banner'),
+    ledgerSummaryStrip: document.getElementById('ledger-summary-strip'),
     viewLedger: document.getElementById('view-ledger'),
     viewAnalytics: document.getElementById('view-analytics'),
+    analyticsCard: document.getElementById('analytics-card'),
     summaryExpense: document.getElementById('summary-expense'),
     summaryIncome: document.getElementById('summary-income'),
     summaryBalance: document.getElementById('summary-balance'),
@@ -1473,6 +1536,8 @@ function initBrowserApp() {
     toast: document.getElementById('toast'),
     toastText: document.getElementById('toast-text'),
     toastUndoBtn: document.getElementById('toast-undo-btn'),
+    glassTabs: document.getElementById('glass-tabs'),
+    glassTabLens: document.getElementById('glass-tab-lens'),
     tabBtns: Array.from(document.querySelectorAll('.glass-tab-btn')),
     navQueueBadge: document.getElementById('nav-queue-badge'),
     openCreateBtn: document.getElementById('open-create-btn'),
@@ -1648,7 +1713,7 @@ function initBrowserApp() {
     }
   }
 
-  function renderTxGroupList(container, transactions, emptyMessage) {
+  function renderTxGroupList(container, transactions, emptyMessage, animateStagger = false) {
     container.replaceChildren();
     const groups = groupTransactionsByDate(transactions, formatLocalDate(new Date()));
     if (groups.length === 0) {
@@ -1658,8 +1723,11 @@ function initBrowserApp() {
       return;
     }
 
-    for (const group of groups) {
-      const section = createEl('section', 'day-group');
+    groups.forEach((group, groupIndex) => {
+      const section = createEl('section', `day-group${animateStagger ? ' is-entering' : ''}`);
+      if (animateStagger) {
+        section.style.setProperty('--stagger', String(Math.min(groupIndex, 5)));
+      }
       const header = createEl('div', 'day-header');
       header.appendChild(createEl('span', '', group.label));
       const rightParts = [];
@@ -1721,7 +1789,7 @@ function initBrowserApp() {
       }
       section.appendChild(card);
       container.appendChild(section);
-    }
+    });
   }
 
   function toggleCategoryFilter(category) {
@@ -1806,7 +1874,37 @@ function initBrowserApp() {
     renderTxGroupList(els.analyticsTxGroups, filteredTxs, '此分類目前沒有明細');
   }
 
-  function renderAll() {
+  function animateCurrencyRoll(el, key, targetValue, signed = false) {
+    const prev = state.lastDisplayedAmounts[key];
+    state.lastDisplayedAmounts[key] = targetValue;
+    const formatFn = signed ? formatSignedCurrency : (n) => `NT$ ${formatCurrency(n)}`;
+    if (
+      prev === null ||
+      prev === targetValue ||
+      prefersReducedMotion() ||
+      typeof window.requestAnimationFrame !== 'function'
+    ) {
+      el.textContent = formatFn(targetValue);
+      return;
+    }
+    const startVal = prev;
+    const startTime = performance.now();
+    const duration = 260;
+    function step(now) {
+      const t = Math.min(1, (now - startTime) / duration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const val = Math.round(startVal + (targetValue - startVal) * eased);
+      el.textContent = formatFn(val);
+      if (t < 1) {
+        window.requestAnimationFrame(step);
+      } else {
+        el.textContent = formatFn(targetValue);
+      }
+    }
+    window.requestAnimationFrame(step);
+  }
+
+  function renderAll({ animateDirection = 0, animateCurrency = false, revealDonut = false } = {}) {
     const view = store.getMonthView(state.selectedMonth);
     els.monthLabel.textContent = formatMonthPillLabel(state.selectedMonth);
     els.monthPicker.value = state.selectedMonth;
@@ -1814,31 +1912,91 @@ function initBrowserApp() {
     els.recordsCount.textContent =
       state.activeTab === 'analytics' ? '支出分布' : `共 ${view.transactions.length} 筆`;
 
-    els.summaryExpense.textContent = `NT$ ${formatCurrency(view.totalExpense)}`;
-    els.summaryIncome.textContent = `NT$ ${formatCurrency(view.totalIncome)}`;
-    els.summaryBalance.textContent = formatSignedCurrency(view.balance);
+    if (animateCurrency) {
+      animateCurrencyRoll(els.summaryExpense, 'expense', view.totalExpense, false);
+      animateCurrencyRoll(els.summaryIncome, 'income', view.totalIncome, false);
+      animateCurrencyRoll(els.summaryBalance, 'balance', view.balance, true);
+    } else {
+      state.lastDisplayedAmounts = {
+        expense: view.totalExpense,
+        income: view.totalIncome,
+        balance: view.balance,
+      };
+      els.summaryExpense.textContent = `NT$ ${formatCurrency(view.totalExpense)}`;
+      els.summaryIncome.textContent = `NT$ ${formatCurrency(view.totalIncome)}`;
+      els.summaryBalance.textContent = formatSignedCurrency(view.balance);
+    }
     els.summaryBalance.classList.toggle('is-negative', view.balance < 0);
 
     renderStatusBanner(view);
     updateStatusIndicators();
 
-    if (state.activeTab === 'analytics') {
-      renderAnalyticsView(view);
-    } else {
-      renderTxGroupList(els.txGroups, view.transactions, '此月份尚無明細，點右下角「＋」開始記一筆');
+    // 雙頁並排保持最新狀態，支援即時跟手橫向滑動預覽下一頁
+    renderTxGroupList(
+      els.txGroups,
+      view.transactions,
+      '此月份尚無明細，點右下角「＋」開始記一筆',
+      animateDirection !== 0,
+    );
+    renderAnalyticsView(view);
+
+    if (animateDirection !== 0) {
+      const dirCls = animateDirection > 0 ? 'slide-from-right' : 'slide-from-left';
+      triggerTransientClass(els.ledgerSummaryStrip, dirCls, 300);
+      triggerTransientClass(els.txGroups, dirCls, 300);
+      triggerTransientClass(els.analyticsCard, dirCls, 300);
+    }
+    if (revealDonut) {
+      triggerTransientClass(els.donutSvg, 'is-revealing', 520);
+    }
+  }
+
+  function setPagerProgress(progress, dragging = false) {
+    const clampedLens = Math.max(0, Math.min(1, progress));
+    const clampedTrack = Math.max(-0.18, Math.min(1.18, progress));
+    if (els.pagerTrack) {
+      els.pagerTrack.classList.toggle('is-dragging', dragging);
+      els.pagerTrack.style.transform = `translate3d(${(-50 * clampedTrack).toFixed(3)}%, 0, 0)`;
+    }
+    if (els.glassTabLens) {
+      els.glassTabLens.classList.toggle('is-dragging', dragging);
+      els.glassTabLens.style.transform = dragging
+        ? `translate3d(${(100 * clampedLens).toFixed(3)}%, 0, 0) scale(1.06, 1.09)`
+        : `translate3d(${(100 * clampedLens).toFixed(3)}%, 0, 0)`;
+    }
+  }
+
+  function goToPage(pageIndex, { animate = true } = {}) {
+    const target = pageIndex >= 1 ? 1 : 0;
+    const prevPage = state.currentPage;
+    state.currentPage = target;
+    state.activeTab = target === 1 ? 'analytics' : 'ledger';
+    if (els.pagerTrack) {
+      els.pagerTrack.dataset.page = String(target);
+      if (!animate) {
+        els.pagerTrack.classList.add('is-dragging');
+      }
+    }
+    setPagerProgress(target, false);
+    if (!animate && els.pagerTrack) {
+      void els.pagerTrack.offsetWidth;
+      els.pagerTrack.classList.remove('is-dragging');
+    }
+    for (const btn of els.tabBtns) {
+      const active = btn.dataset.tab === state.activeTab;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', String(active));
+    }
+    const view = store.getMonthView(state.selectedMonth);
+    els.recordsCount.textContent =
+      state.activeTab === 'analytics' ? '支出分布' : `共 ${view.transactions.length} 筆`;
+    if (target === 1 && prevPage !== 1) {
+      triggerTransientClass(els.donutSvg, 'is-revealing', 520);
     }
   }
 
   function switchTab(tab) {
-    state.activeTab = tab;
-    els.viewLedger.hidden = tab !== 'ledger';
-    els.viewAnalytics.hidden = tab !== 'analytics';
-    for (const btn of els.tabBtns) {
-      const active = btn.dataset.tab === tab;
-      btn.classList.toggle('is-active', active);
-      btn.setAttribute('aria-selected', String(active));
-    }
-    renderAll();
+    goToPage(tab === 'analytics' ? 1 : 0);
   }
 
   function handleDeleteWithUndo(tx) {
@@ -1939,8 +2097,13 @@ function initBrowserApp() {
     els.editDate.value = state.sheetDate;
     els.editDate.hidden = !state.sheetDateOtherOpen && !isOther;
 
+    const prevCalcText = els.calcValue.textContent;
+    const nextCalcText = calc.formatDisplay();
     els.calcExpr.textContent = calc.getExpression();
-    els.calcValue.textContent = calc.formatDisplay();
+    els.calcValue.textContent = nextCalcText;
+    if (prevCalcText !== nextCalcText) {
+      triggerTransientClass(els.calcValue, 'is-pop', 160);
+    }
 
     if (calc.hasOperator()) {
       els.calcSubmitBtn.textContent = '=';
@@ -1949,6 +2112,33 @@ function initBrowserApp() {
       els.calcSubmitBtn.textContent = '✓';
       els.calcSubmitBtn.disabled = calc.getValue() <= 0;
     }
+  }
+
+  function setStageDepth(open) {
+    if (!els.appStage) return;
+    els.appStage.style.transform = '';
+    els.appStage.style.borderRadius = '';
+    els.appStage.style.filter = '';
+    els.appStage.classList.toggle('is-sheet-open', open);
+  }
+
+  function interpolateStageDepth(dismissRatio) {
+    if (!els.appStage || prefersReducedMotion()) return;
+    if (dismissRatio === null) {
+      els.appStage.style.transition = '';
+      els.appStage.style.transform = '';
+      els.appStage.style.borderRadius = '';
+      els.appStage.style.filter = '';
+      return;
+    }
+    els.appStage.style.transition = 'none';
+    const scale = 0.945 + 0.055 * dismissRatio;
+    const ty = 8 * (1 - dismissRatio);
+    const radius = 26 * (1 - dismissRatio);
+    const bright = 0.86 + 0.14 * dismissRatio;
+    els.appStage.style.transform = `scale(${scale.toFixed(4)}) translateY(${ty.toFixed(2)}px)`;
+    els.appStage.style.borderRadius = `${radius.toFixed(1)}px`;
+    els.appStage.style.filter = `brightness(${bright.toFixed(3)})`;
   }
 
   function openCreateSheet() {
@@ -1963,6 +2153,7 @@ function initBrowserApp() {
     els.editError.hidden = true;
     els.editSheetPanel.style.transform = '';
     els.editModal.hidden = false;
+    setStageDepth(true);
     renderEditorSheet();
   }
 
@@ -1981,6 +2172,7 @@ function initBrowserApp() {
     els.editError.hidden = true;
     els.editSheetPanel.style.transform = '';
     els.editModal.hidden = false;
+    setStageDepth(true);
     renderEditorSheet();
   }
 
@@ -1988,6 +2180,7 @@ function initBrowserApp() {
     state.editingTx = null;
     els.editModal.hidden = true;
     els.editError.hidden = true;
+    if (els.settingsModal.hidden) setStageDepth(false);
   }
 
   /* ===== Settings Sheet ===== */
@@ -2003,10 +2196,193 @@ function initBrowserApp() {
     els.connectionResult.hidden = true;
     els.settingsSheetPanel.style.transform = '';
     els.settingsModal.hidden = false;
+    setStageDepth(true);
   }
 
   function closeSettingsSheet() {
     els.settingsModal.hidden = true;
+    if (els.editModal.hidden) setStageDepth(false);
+  }
+
+  /* ===== Dual-Track Pager, Draggable Lens & Month Swipe ===== */
+  function bindGlassTabDrag() {
+    if (!els.glassTabs) return;
+    let startX = 0;
+    let startPage = 0;
+    let lastX = 0;
+    let lastTime = 0;
+    let vx = 0;
+    let dragging = false;
+
+    els.glassTabs.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      startX = e.clientX;
+      lastX = e.clientX;
+      lastTime = performance.now();
+      startPage = state.currentPage;
+      vx = 0;
+      dragging = false;
+    });
+
+    els.glassTabs.addEventListener('pointermove', (e) => {
+      const dx = e.clientX - startX;
+      if (!dragging && Math.abs(dx) < 7) return;
+      if (!dragging) {
+        dragging = true;
+        state.suppressTabClick = true;
+        if (typeof els.glassTabs.setPointerCapture === 'function') {
+          try {
+            els.glassTabs.setPointerCapture(e.pointerId);
+          } catch {
+            // 安全忽略
+          }
+        }
+      }
+      const now = performance.now();
+      const dt = Math.max(1, now - lastTime);
+      vx = (e.clientX - lastX) / dt;
+      lastX = e.clientX;
+      lastTime = now;
+
+      const halfW = Math.max(48, els.glassTabs.clientWidth / 2);
+      const progress = Math.max(0, Math.min(1, startPage + dx / halfW));
+      setPagerProgress(progress, true);
+    });
+
+    const finish = () => {
+      if (!dragging) return;
+      dragging = false;
+      const halfW = Math.max(48, els.glassTabs.clientWidth / 2);
+      const progress = Math.max(0, Math.min(1, startPage + (lastX - startX) / halfW));
+      let target = progress >= 0.5 ? 1 : 0;
+      if (vx >= 0.3) target = 1;
+      else if (vx <= -0.3) target = 0;
+      goToPage(target);
+      window.setTimeout(() => {
+        state.suppressTabClick = false;
+      }, 90);
+    };
+
+    els.glassTabs.addEventListener('pointerup', finish);
+    els.glassTabs.addEventListener('pointercancel', finish);
+  }
+
+  function bindPagerSwipe() {
+    if (!els.pagerViewport) return;
+    let startX = 0;
+    let startY = 0;
+    let lastX = 0;
+    let lastTime = 0;
+    let vx = 0;
+    let active = false;
+    let lockedHorizontal = false;
+    let aborted = false;
+    let rowFg = null;
+
+    els.pagerViewport.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      if (e.target.closest('button, input, a, .donut-seg')) return;
+      startX = e.clientX;
+      startY = e.clientY;
+      lastX = e.clientX;
+      lastTime = performance.now();
+      vx = 0;
+      active = true;
+      lockedHorizontal = false;
+      aborted = false;
+      rowFg = e.target.closest('.tx-row-fg');
+    });
+
+    els.pagerViewport.addEventListener('pointermove', (e) => {
+      if (!active || aborted) return;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+
+      if (!lockedHorizontal) {
+        if (Math.abs(dy) > 9 && Math.abs(dy) > Math.abs(dx) * 1.05) {
+          aborted = true;
+          active = false;
+          return;
+        }
+        if (Math.abs(dx) < 9) return;
+        if (rowFg) {
+          const rowOpen = rowFg.style.transform.includes('-92');
+          if (state.currentPage === 0 || dx < 0 || rowOpen) {
+            aborted = true;
+            active = false;
+            return;
+          }
+        }
+        lockedHorizontal = true;
+        if (typeof els.pagerViewport.setPointerCapture === 'function') {
+          try {
+            els.pagerViewport.setPointerCapture(e.pointerId);
+          } catch {
+            // 安全忽略
+          }
+        }
+      }
+
+      const now = performance.now();
+      const dt = Math.max(1, now - lastTime);
+      vx = (e.clientX - lastX) / dt;
+      lastX = e.clientX;
+      lastTime = now;
+
+      const width = Math.max(200, els.pagerViewport.clientWidth || 390);
+      let progress = state.currentPage - dx / width;
+      if (progress < 0) progress *= 0.25;
+      else if (progress > 1) progress = 1 + (progress - 1) * 0.25;
+      setPagerProgress(progress, true);
+    });
+
+    const finish = () => {
+      if (!active) return;
+      active = false;
+      if (!lockedHorizontal) return;
+      lockedHorizontal = false;
+      const width = Math.max(200, els.pagerViewport.clientWidth || 390);
+      const target = computeSwipeTargetPage({
+        currentPage: state.currentPage,
+        deltaX: lastX - startX,
+        viewportWidth: width,
+        velocityX: vx,
+      });
+      goToPage(target);
+    };
+
+    els.pagerViewport.addEventListener('pointerup', finish);
+    els.pagerViewport.addEventListener('pointercancel', finish);
+  }
+
+  function changeMonth(nextMonth) {
+    const dir = computeMonthSlideDirection(state.selectedMonth, nextMonth);
+    if (dir === 0) return;
+    state.selectedMonth = nextMonth;
+    state.filterCategory = null;
+    renderAll({ animateDirection: dir, animateCurrency: true });
+  }
+
+  function bindMonthPillSwipe() {
+    if (!els.monthPill) return;
+    let startX = 0;
+    let tracking = false;
+    els.monthPill.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) return;
+      startX = e.clientX;
+      tracking = true;
+    });
+    const finish = (e) => {
+      if (!tracking) return;
+      tracking = false;
+      const dx = (e.clientX || startX) - startX;
+      if (dx <= -36) changeMonth(shiftYearMonth(state.selectedMonth, 1));
+      else if (dx >= 36) changeMonth(shiftYearMonth(state.selectedMonth, -1));
+    };
+    els.monthPill.addEventListener('pointerup', finish);
+    els.monthPill.addEventListener('pointercancel', () => {
+      tracking = false;
+    });
   }
 
   /* ===== Sync ===== */
@@ -2033,7 +2409,10 @@ function initBrowserApp() {
 
   /* ===== Event Wiring ===== */
   for (const btn of els.tabBtns) {
-    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    btn.addEventListener('click', () => {
+      if (state.suppressTabClick) return;
+      switchTab(btn.dataset.tab);
+    });
   }
   els.openCreateBtn.addEventListener('click', openCreateSheet);
   els.openSettingsBtn.addEventListener('click', openSettingsSheet);
@@ -2042,21 +2421,15 @@ function initBrowserApp() {
     if (e.target === els.settingsModal) closeSettingsSheet();
   });
 
-  els.prevMonthBtn.addEventListener('click', () => {
-    state.selectedMonth = shiftYearMonth(state.selectedMonth, -1);
-    state.filterCategory = null;
-    renderAll();
-  });
-  els.nextMonthBtn.addEventListener('click', () => {
-    state.selectedMonth = shiftYearMonth(state.selectedMonth, 1);
-    state.filterCategory = null;
-    renderAll();
-  });
+  els.prevMonthBtn.addEventListener('click', () =>
+    changeMonth(shiftYearMonth(state.selectedMonth, -1)),
+  );
+  els.nextMonthBtn.addEventListener('click', () =>
+    changeMonth(shiftYearMonth(state.selectedMonth, 1)),
+  );
   const syncMonthPicker = () => {
     if (/^\d{4}-\d{2}$/.test(els.monthPicker.value)) {
-      state.selectedMonth = els.monthPicker.value;
-      state.filterCategory = null;
-      renderAll();
+      changeMonth(els.monthPicker.value);
     } else {
       els.monthPicker.value = state.selectedMonth;
     }
@@ -2242,8 +2615,16 @@ function initBrowserApp() {
     showToast('已清除本機連線設定');
   });
 
-  attachSheetDrag(els.editSheetGrab, els.editSheetPanel, closeEditSheet);
-  attachSheetDrag(els.settingsSheetGrab, els.settingsSheetPanel, closeSettingsSheet);
+  attachSheetDrag(els.editSheetGrab, els.editSheetPanel, closeEditSheet, interpolateStageDepth);
+  attachSheetDrag(
+    els.settingsSheetGrab,
+    els.settingsSheetPanel,
+    closeSettingsSheet,
+    interpolateStageDepth,
+  );
+  bindGlassTabDrag();
+  bindPagerSwipe();
+  bindMonthPillSwipe();
 
   const swUpdater = initServiceWorker();
 
@@ -2284,6 +2665,7 @@ function initBrowserApp() {
 
   els.appVersion.textContent = `SheetFlow v${APP_VERSION}`;
   renderAll();
+  goToPage(0, { animate: false });
 
   if (!store.hasValidConfig()) {
     openSettingsSheet();

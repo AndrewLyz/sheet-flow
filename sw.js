@@ -1,4 +1,4 @@
-const APP_VERSION = '0.03.0.3';
+const APP_VERSION = '0.04.0.0';
 const CACHE_NAME = `sheetflow-v${APP_VERSION}`;
 
 const PRECACHE_ASSETS = [

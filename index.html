@@ -17,86 +17,111 @@
 </head>
 <body>
   <div id="app" class="app-shell">
-    <!-- Sticky 毛玻璃頂部列（Variant A Large Title） -->
-    <header class="top-header">
-      <div class="header-row">
-        <div class="month-pill">
-          <button type="button" id="prev-month-btn" class="month-nav-btn" aria-label="上個月">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
-          </button>
-          <label class="month-label-wrap" aria-label="選擇帳務月份">
-            <span id="month-label" class="month-label tabular">2026年 12月</span>
-            <input id="month-picker" type="month" class="month-picker-overlay" aria-label="切換帳務月份">
-          </label>
-          <button type="button" id="next-month-btn" class="month-nav-btn" aria-label="下個月">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
-          </button>
-        </div>
-
-        <div class="header-actions">
-          <button type="button" id="sync-now-btn" class="sync-pill" aria-live="polite">
-            <span class="sync-dot" aria-hidden="true"></span>
-            <span id="sync-pill-text">已同步</span>
-          </button>
-          <button type="button" id="open-settings-btn" class="icon-circle-btn" aria-label="連線與設定">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-          </button>
-        </div>
-      </div>
-
-      <div class="large-title-row">
-        <h1 id="header-title" class="large-title">12月帳本</h1>
-        <span id="records-count" class="header-count tabular">0 筆</span>
-      </div>
-    </header>
-
-    <!-- 主捲動區（明細/分析雙視圖） -->
-    <main id="scroll-area" class="scroll-area">
-      <div id="records-status-banner" class="info-banner" hidden></div>
-
-      <!-- 視圖 1：明細與本月收支橫條 -->
-      <section id="view-ledger" class="view-pane" aria-label="帳務明細">
-        <div class="compact-strip" aria-label="本月收支摘要">
-          <div class="strip-cell">
-            <span class="metric-label">本月支出</span>
-            <strong id="summary-expense" class="metric-val tabular">NT$ 0</strong>
+    <!-- 主視窗舞台（開啟 Sheet 時具 iOS 景深縮放過渡） -->
+    <div id="app-stage" class="app-stage">
+      <!-- 固定 Liquid Glass 頂部列（Variant A Large Title） -->
+      <header class="top-header">
+        <div class="header-row">
+          <div id="month-pill" class="month-pill glass-pill">
+            <button type="button" id="prev-month-btn" class="month-nav-btn" aria-label="上個月">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
+            </button>
+            <label class="month-label-wrap" aria-label="選擇帳務月份">
+              <span id="month-label" class="month-label tabular">2026年 12月</span>
+              <input id="month-picker" type="month" class="month-picker-overlay" aria-label="切換帳務月份">
+            </label>
+            <button type="button" id="next-month-btn" class="month-nav-btn" aria-label="下個月">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+            </button>
           </div>
-          <div class="strip-cell">
-            <span class="metric-label">本月收入</span>
-            <strong id="summary-income" class="metric-val tabular is-income">NT$ 0</strong>
-          </div>
-          <div class="strip-cell">
-            <span class="metric-label">本月結餘</span>
-            <strong id="summary-balance" class="metric-val tabular">NT$ 0</strong>
+
+          <div class="header-actions">
+            <button type="button" id="sync-now-btn" class="sync-pill glass-pill" aria-live="polite">
+              <span class="sync-dot" aria-hidden="true"></span>
+              <span id="sync-pill-text">已同步</span>
+            </button>
+            <button type="button" id="open-settings-btn" class="icon-circle-btn glass-pill" aria-label="連線與設定">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            </button>
           </div>
         </div>
 
-        <div id="tx-groups" class="tx-groups"></div>
-      </section>
+        <div class="large-title-row">
+          <h1 id="header-title" class="large-title">12月帳本</h1>
+          <span id="records-count" class="header-count tabular">0 筆</span>
+        </div>
+      </header>
 
-      <!-- 視圖 2：圓環圖分析與分類篩選 -->
-      <section id="view-analytics" class="view-pane" aria-label="支出分析" hidden>
-        <div class="analytics-card">
-          <div class="analytics-head">
-            <h2>支出分類佔比</h2>
-            <span id="breakdown-hint" class="analytics-hint">點擊分類篩選明細</span>
-          </div>
+      <!-- 水平滑動雙頁軌道（明細 ↔ 分析） -->
+      <div id="pager-viewport" class="pager-viewport">
+        <div id="pager-track" class="pager-track" data-page="0">
+          <!-- 頁面 0：明細與本月收支橫條 -->
+          <section id="view-ledger" class="pager-page scroll-area" aria-label="帳務明細">
+            <div id="records-status-banner" class="info-banner" hidden></div>
 
-          <div class="donut-wrap">
-            <svg id="donut-svg" class="donut-svg" viewBox="0 0 188 188" role="img" aria-label="本月支出分類圓環圖"></svg>
-            <div class="donut-center">
-              <span id="donut-center-label" class="donut-center-label">本月總支出</span>
-              <strong id="donut-center-value" class="donut-center-value tabular">NT$ 0</strong>
+            <div id="ledger-summary-strip" class="compact-strip" aria-label="本月收支摘要">
+              <div class="strip-cell">
+                <span class="metric-label">本月支出</span>
+                <strong id="summary-expense" class="metric-val tabular">NT$ 0</strong>
+              </div>
+              <div class="strip-cell">
+                <span class="metric-label">本月收入</span>
+                <strong id="summary-income" class="metric-val tabular is-income">NT$ 0</strong>
+              </div>
+              <div class="strip-cell">
+                <span class="metric-label">本月結餘</span>
+                <strong id="summary-balance" class="metric-val tabular">NT$ 0</strong>
+              </div>
             </div>
-          </div>
 
-          <div id="breakdown-list" class="breakdown-list"></div>
+            <div id="tx-groups" class="tx-groups"></div>
+          </section>
+
+          <!-- 頁面 1：圓環圖分析與分類篩選 -->
+          <section id="view-analytics" class="pager-page scroll-area" aria-label="支出分析">
+            <div id="analytics-card" class="analytics-card">
+              <div class="analytics-head">
+                <h2>支出分類佔比</h2>
+                <span id="breakdown-hint" class="analytics-hint">點擊分類篩選明細</span>
+              </div>
+
+              <div class="donut-wrap">
+                <svg id="donut-svg" class="donut-svg" viewBox="0 0 188 188" role="img" aria-label="本月支出分類圓環圖"></svg>
+                <div class="donut-center">
+                  <span id="donut-center-label" class="donut-center-label">本月總支出</span>
+                  <strong id="donut-center-value" class="donut-center-value tabular">NT$ 0</strong>
+                </div>
+              </div>
+
+              <div id="breakdown-list" class="breakdown-list"></div>
+            </div>
+
+            <div id="analytics-filter-banner" class="filter-banner" hidden></div>
+            <div id="analytics-tx-groups" class="tx-groups"></div>
+          </section>
+        </div>
+      </div>
+
+      <!-- Variant A 底部 Liquid Glass 懸浮雙膠囊 Dock -->
+      <nav class="bottom-dock" aria-label="主要導覽">
+        <div id="glass-tabs" class="glass-tabs dock-interactive" role="tablist" aria-label="檢視切換">
+          <div id="glass-tab-lens" class="glass-tab-lens" aria-hidden="true"></div>
+          <button type="button" class="glass-tab-btn is-active" data-tab="ledger" role="tab" aria-selected="true">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="3.5" cy="6" r="1" fill="currentColor"/><circle cx="3.5" cy="12" r="1" fill="currentColor"/><circle cx="3.5" cy="18" r="1" fill="currentColor"/></svg>
+            <span>明細</span>
+            <span id="nav-queue-badge" class="tab-badge" hidden>0</span>
+          </button>
+          <button type="button" class="glass-tab-btn" data-tab="analytics" role="tab" aria-selected="false">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>
+            <span>分析</span>
+          </button>
         </div>
 
-        <div id="analytics-filter-banner" class="filter-banner" hidden></div>
-        <div id="analytics-tx-groups" class="tx-groups"></div>
-      </section>
-    </main>
+        <button type="button" id="open-create-btn" class="fab-circle dock-interactive" aria-label="記一筆">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        </button>
+      </nav>
+    </div>
 
     <!-- 浮動 Toast（含 4 秒復原按鈕） -->
     <div id="toast-layer" class="toast-layer" aria-live="polite">
@@ -105,25 +130,6 @@
         <button type="button" id="toast-undo-btn" class="undo-btn" hidden>復原</button>
       </div>
     </div>
-
-    <!-- Variant A 底部懸浮雙膠囊 Dock -->
-    <nav class="bottom-dock" aria-label="主要導覽">
-      <div class="glass-tabs dock-interactive" role="tablist" aria-label="檢視切換">
-        <button type="button" class="glass-tab-btn is-active" data-tab="ledger" role="tab" aria-selected="true">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="3.5" cy="6" r="1" fill="currentColor"/><circle cx="3.5" cy="12" r="1" fill="currentColor"/><circle cx="3.5" cy="18" r="1" fill="currentColor"/></svg>
-          <span>明細</span>
-          <span id="nav-queue-badge" class="tab-badge" hidden>0</span>
-        </button>
-        <button type="button" class="glass-tab-btn" data-tab="analytics" role="tab" aria-selected="false">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>
-          <span>分析</span>
-        </button>
-      </div>
-
-      <button type="button" id="open-create-btn" class="fab-circle dock-interactive" aria-label="記一筆">
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-      </button>
-    </nav>
 
     <!-- 零捲動可拖曳新增／編輯 Bottom Sheet -->
     <div id="edit-modal" class="sheet-backdrop" role="dialog" aria-modal="true" aria-labelledby="edit-modal-title" hidden>
@@ -258,7 +264,7 @@
               <span class="settings-label">記帳原則與本機資料</span>
               <ul class="guide-list">
                 <li><strong>儲值卡原則</strong>：悠遊卡、一卡通等票證採「加值不記帳、實際消費才記帳」，避免重複計算支出。</li>
-                <li><strong>手勢與同步</strong>：輕點明細可直接編輯、往左滑動快速刪除（4 秒內可復原）、點擊右上角同步狀態膠囊可立即同步。</li>
+                <li><strong>手勢與同步</strong>：左右拖曳底部「明細／分析」玻璃膠囊或畫面空白處可滑動切頁；輕點明細編輯、往左滑動快速刪除（4 秒內可復原）、點擊右上角同步狀態膠囊立即同步。</li>
                 <li><strong>隱私安全</strong>：GAS 網址與密鑰僅存於此裝置瀏覽器的 <code>localStorage</code>，不會寫入程式碼。</li>
               </ul>
             </div>
@@ -268,7 +274,7 @@
           </section>
 
           <div class="version-footer">
-            <p id="app-version" class="app-version">SheetFlow v0.03.0.3</p>
+            <p id="app-version" class="app-version">SheetFlow v0.04.0.0</p>
             <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
           </div>
         </div>

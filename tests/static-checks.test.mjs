@@ -75,6 +75,8 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="app-version"'));
   assert.equal(/<select\b/i.test(html), false, 'Native <select> forbidden; use iOS pills/grids');
   assert.equal(html.includes('ptr-indicator'), false, 'Pull-to-refresh must be disabled');
+  assert.ok(html.includes('id="pager-track"'));
+  assert.ok(html.includes('id="glass-tab-lens"'));
 
   assert.equal(/\b(?:href|src)\s*=\s*["']\/(?!\/)/i.test(html), false, 'Root-relative path forbidden in index.html');
   assert.equal(/https?:\/\/cdn\./i.test(html), false, 'External CDN forbidden');
@@ -88,6 +90,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(css.includes('touch-action: none'));
   assert.ok(css.includes('min-height: 0'));
   assert.match(css, /html,\s*body\s*\{[^}]*position:\s*fixed/s);
+  assert.ok(css.includes('prefers-reduced-motion'));
 });
 
 test('Slice 6: sw.js implements versioned Cache-First with ./ relative precache paths', () => {
