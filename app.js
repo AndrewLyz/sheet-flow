@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.05.0.3';
+export const APP_VERSION = '0.05.0.4';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
   '飲食',
@@ -1639,6 +1639,16 @@ export function computeSwipeRevealState({ deltaX = 0, wasOpen = false, actionWid
   };
 }
 
+function closeAllOpenSwipeRows(exceptWrap = null) {
+  if (typeof document === 'undefined') return;
+  for (const wrap of document.querySelectorAll('.tx-swipe-wrap.is-open')) {
+    if (exceptWrap && wrap === exceptWrap) continue;
+    wrap.classList.remove('is-open', 'is-swiping');
+    const fg = wrap.querySelector('.tx-row-fg');
+    if (fg) fg.style.transform = 'translateX(0)';
+  }
+}
+
 function bindSwipeRow(wrapEl, fgEl) {
   const ACTION_WIDTH = 92;
   let startX = 0;
@@ -1679,12 +1689,7 @@ function bindSwipeRow(wrapEl, fgEl) {
         moved = true;
         wrapEl.classList.add('is-swiping');
         fgEl.classList.add('is-dragging');
-        for (const otherWrap of document.querySelectorAll('.tx-swipe-wrap.is-open')) {
-          if (otherWrap === wrapEl) continue;
-          otherWrap.classList.remove('is-open');
-          const otherFg = otherWrap.querySelector('.tx-row-fg');
-          if (otherFg) otherFg.style.transform = 'translateX(0)';
-        }
+        closeAllOpenSwipeRows(wrapEl);
       }
       currentX = computeSwipeRevealState({ deltaX: dx, wasOpen, actionWidth: ACTION_WIDTH }).offset;
       fgEl.style.transform = `translateX(${currentX}px)`;
@@ -2457,6 +2462,7 @@ function initBrowserApp() {
   }
 
   function goToPage(pageIndex, { animate = true } = {}) {
+    closeAllOpenSwipeRows();
     const target = pageIndex >= 1 ? 1 : 0;
     const prevPage = state.currentPage;
     state.currentPage = target;
@@ -2680,6 +2686,7 @@ function initBrowserApp() {
   }
 
   function openCreateSheet() {
+    closeAllOpenSwipeRows();
     const catalogs = store.getCatalogs();
     const lastPay = store.getLastPaymentMethod();
     state.editingTx = null;
@@ -2921,6 +2928,7 @@ function initBrowserApp() {
   }
 
   function openSettingsSheet() {
+    closeAllOpenSwipeRows();
     state.editingCatalogName = null;
     renderSettingsSheet();
     setSettingsTab(store.hasValidConfig() ? 1 : 0, { animate: false });
@@ -3397,6 +3405,24 @@ function initBrowserApp() {
   bindPagerSwipe();
   bindMonthPillSwipe();
   bindSettingsPagerSwipe();
+
+  document.addEventListener(
+    'pointerdown',
+    (e) => {
+      if (!document.querySelector('.tx-swipe-wrap.is-open')) return;
+      if (e.target.closest('.tx-delete-underlay') || e.target.closest('.tx-swipe-wrap.is-open')) {
+        return;
+      }
+      closeAllOpenSwipeRows();
+    },
+    true,
+  );
+  if (els.viewLedger) {
+    els.viewLedger.addEventListener('scroll', () => closeAllOpenSwipeRows(), { passive: true });
+  }
+  if (els.viewAnalytics) {
+    els.viewAnalytics.addEventListener('scroll', () => closeAllOpenSwipeRows(), { passive: true });
+  }
 
   const swUpdater = initServiceWorker();
 
