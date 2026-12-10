@@ -18,6 +18,7 @@ import {
   computeMonthSlideDirection,
   reorderListItem,
   computeDragTargetIndex,
+  MASKED_AMOUNT,
   toggleAmountPrivacy,
   filterTransactions,
   createLedgerStore,
@@ -1817,6 +1818,7 @@ test('Slice L: reorderListItem and store.reorderCatalogItem reorder catalogs, pe
 });
 
 test('Slice M: toggleAmountPrivacy toggles expense, income, and all visibility and persists in store prefs', () => {
+  assert.equal(MASKED_AMOUNT, '****');
   // Expense eye only toggles hideExpense
   assert.deepEqual(toggleAmountPrivacy({ hideExpense: false, hideIncome: false }, 'expense'), {
     hideExpense: true,
