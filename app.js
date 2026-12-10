@@ -1496,7 +1496,6 @@ function initBrowserApp() {
     sheetCategory: EXPENSE_CATEGORIES[0],
     sheetPayment: store.getLastPaymentMethod(),
     sheetDate: formatLocalDate(new Date()),
-    sheetDateOtherOpen: false,
     toastTimer: null,
     pendingDeleteFlush: null,
     suppressTabClick: false,
@@ -1555,8 +1554,6 @@ function initBrowserApp() {
     calcValue: document.getElementById('calc-value'),
     sheetCatGrid: document.getElementById('sheet-cat-grid'),
     sheetPaymentPills: document.getElementById('sheet-payment-pills'),
-    quickDateBtns: Array.from(document.querySelectorAll('[data-quick-date]')),
-    otherDatePill: document.getElementById('other-date-pill'),
     editDate: document.getElementById('edit-date'),
     editNote: document.getElementById('edit-note'),
     editError: document.getElementById('edit-error'),
@@ -2075,27 +2072,7 @@ function initBrowserApp() {
       els.sheetPaymentPills.appendChild(btn);
     }
 
-    const todayIso = formatLocalDate(new Date());
-    const yesterdayIso = shiftIsoDays(todayIso, -1);
-    const isToday = state.sheetDate === todayIso && !state.sheetDateOtherOpen;
-    const isYesterday = state.sheetDate === yesterdayIso && !state.sheetDateOtherOpen;
-    const isOther = !isToday && !isYesterday;
-
-    for (const btn of els.quickDateBtns) {
-      const mode = btn.dataset.quickDate;
-      btn.classList.toggle(
-        'is-active',
-        (mode === 'today' && isToday) ||
-          (mode === 'yesterday' && isYesterday) ||
-          (mode === 'other' && isOther),
-      );
-    }
-    els.otherDatePill.textContent =
-      state.sheetDate !== todayIso && state.sheetDate !== yesterdayIso
-        ? state.sheetDate
-        : '其他日期';
     els.editDate.value = state.sheetDate;
-    els.editDate.hidden = !state.sheetDateOtherOpen && !isOther;
 
     const prevCalcText = els.calcValue.textContent;
     const nextCalcText = calc.formatDisplay();
@@ -2147,7 +2124,6 @@ function initBrowserApp() {
     state.sheetCategory = EXPENSE_CATEGORIES[0];
     state.sheetPayment = store.getLastPaymentMethod();
     state.sheetDate = formatLocalDate(new Date());
-    state.sheetDateOtherOpen = false;
     calc.clear();
     els.editNote.value = '';
     els.editError.hidden = true;
@@ -2163,10 +2139,6 @@ function initBrowserApp() {
     state.sheetCategory = tx.category;
     state.sheetPayment = tx.paymentMethod;
     state.sheetDate = tx.date || formatLocalDate(new Date());
-    const todayIso = formatLocalDate(new Date());
-    const yesterdayIso = shiftIsoDays(todayIso, -1);
-    state.sheetDateOtherOpen =
-      state.sheetDate !== todayIso && state.sheetDate !== yesterdayIso;
     calc.setValue(tx.amount);
     els.editNote.value = tx.note || '';
     els.editError.hidden = true;
@@ -2441,25 +2413,6 @@ function initBrowserApp() {
   for (const btn of els.editSegmentBtns) {
     btn.addEventListener('click', () => {
       state.sheetType = btn.dataset.editType === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
-      renderEditorSheet();
-    });
-  }
-
-  for (const btn of els.quickDateBtns) {
-    btn.addEventListener('click', () => {
-      const mode = btn.dataset.quickDate;
-      const todayIso = formatLocalDate(new Date());
-      if (mode === 'today') {
-        state.sheetDate = todayIso;
-        state.sheetDateOtherOpen = false;
-      } else if (mode === 'yesterday') {
-        state.sheetDate = shiftIsoDays(todayIso, -1);
-        state.sheetDateOtherOpen = false;
-      } else {
-        state.sheetDateOtherOpen = true;
-        els.editDate.hidden = false;
-        els.editDate.focus();
-      }
       renderEditorSheet();
     });
   }

@@ -77,6 +77,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.equal(html.includes('ptr-indicator'), false, 'Pull-to-refresh must be disabled');
   assert.ok(html.includes('id="pager-track"'));
   assert.ok(html.includes('id="glass-tab-lens"'));
+  assert.equal(html.includes('data-quick-date'), false, 'Quick-date pills removed; default date is today');
 
   assert.equal(/\b(?:href|src)\s*=\s*["']\/(?!\/)/i.test(html), false, 'Root-relative path forbidden in index.html');
   assert.equal(/https?:\/\/cdn\./i.test(html), false, 'External CDN forbidden');

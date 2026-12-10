@@ -1267,28 +1267,24 @@ button:active:not(:disabled) {
   box-shadow: 0 2px 8px rgba(0, 122, 255, 0.25);
 }
 
-/* Meta Bar (Quick Date Pills + 16px Note Input) */
+/* Meta Bar (Default Today Date + 16px Note Input) */
 .meta-bar {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  display: grid;
+  grid-template-columns: minmax(140px, 46%) minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
   background: var(--bg-surface);
   padding: 7px 10px;
   border-radius: 14px;
   box-shadow: var(--shadow-card);
 }
 
-.date-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
 .date-native-input {
-  height: 28px;
+  width: 100%;
+  min-width: 0;
+  height: 36px;
   padding: 0 8px;
-  border-radius: 999px;
+  border-radius: 10px;
   border: 0.5px solid var(--separator);
   background: var(--bg-grouped);
   font-size: 16px;
@@ -1297,7 +1293,8 @@ button:active:not(:disabled) {
 
 .note-input {
   width: 100%;
-  height: 34px;
+  min-width: 0;
+  height: 36px;
   padding: 0 10px;
   border-radius: 10px;
   border: 0.5px solid var(--separator);

@@ -165,12 +165,7 @@
           <div id="sheet-payment-pills" class="pill-row" role="radiogroup" aria-label="選擇付款方式"></div>
 
           <div class="meta-bar">
-            <div class="date-row">
-              <button type="button" class="ios-pill is-active" data-quick-date="today">今天</button>
-              <button type="button" class="ios-pill" data-quick-date="yesterday">昨天</button>
-              <button type="button" id="other-date-pill" class="ios-pill" data-quick-date="other">其他日期</button>
-              <input id="edit-date" type="date" class="date-native-input" hidden aria-label="選擇日期">
-            </div>
+            <input id="edit-date" type="date" class="date-native-input" required aria-label="交易日期">
             <input id="edit-note" type="text" class="note-input" maxlength="60" placeholder="備註（選填）" autocomplete="off">
           </div>
 
