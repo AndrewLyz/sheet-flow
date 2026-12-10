@@ -447,7 +447,48 @@ button:active:not(:disabled) {
   border-radius: 16px;
   box-shadow: var(--shadow-card);
   overflow: hidden;
-  margin-bottom: 16px;
+  margin-bottom: 10px;
+}
+
+/* Ledger Filter Chips */
+.ledger-filter-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.filter-chip-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 1px 0;
+}
+
+.filter-chip-row::-webkit-scrollbar {
+  display: none;
+}
+
+.filter-chip {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  border: 0.5px solid var(--separator);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.filter-chip.is-active {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #FFFFFF;
+  font-weight: 600;
 }
 
 .strip-cell {
@@ -1129,7 +1170,7 @@ button:active:not(:disabled) {
   color: var(--text-primary);
 }
 
-/* Compact Non-Scrolling Create/Edit Sheet Body */
+/* Compact Non-Scrolling Create/Edit Sheet Body (6 fields fit in 375x667) */
 .sheet-body {
   flex: 1;
   overflow-y: auto;
@@ -1138,8 +1179,8 @@ button:active:not(:disabled) {
 }
 
 .sheet-body-compact {
-  padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px));
-  gap: 7px;
+  padding: 6px 12px calc(8px + env(safe-area-inset-bottom, 0px));
+  gap: 5px;
 }
 
 .sheet-body-settings {
@@ -1149,13 +1190,13 @@ button:active:not(:disabled) {
 
 .calc-display {
   background: var(--bg-surface);
-  border-radius: 14px;
-  padding: 8px 14px;
+  border-radius: 12px;
+  padding: 6px 12px;
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
-  min-height: 44px;
+  min-height: 40px;
   box-shadow: var(--shadow-card);
 }
 
@@ -1176,13 +1217,13 @@ button:active:not(:disabled) {
 }
 
 .calc-currency {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text-secondary);
 }
 
 .calc-value {
-  font-size: 27px;
+  font-size: 24px;
   font-weight: 700;
   letter-spacing: -0.025em;
   line-height: 1.05;
@@ -1194,33 +1235,108 @@ button:active:not(:disabled) {
   transform: scale(1.06);
 }
 
-/* Compact 4x2 Category Grid */
+/* Merchant Input + Quick-Select Chips */
+.merchant-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  background: var(--bg-surface);
+  padding: 6px 8px;
+  border-radius: 12px;
+  box-shadow: var(--shadow-card);
+}
+
+.merchant-input {
+  width: 100%;
+  height: 32px;
+  padding: 0 9px;
+  border-radius: 9px;
+  border: 0.5px solid var(--separator);
+  background: var(--bg-grouped);
+  font-size: 16px;
+  outline: none;
+}
+
+.merchant-input:focus {
+  border-color: var(--blue);
+}
+
+.merchant-chips {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  min-height: 24px;
+}
+
+.merchant-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.merchant-chip {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--bg-grouped);
+  border: 0.5px solid var(--separator);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.merchant-chip.is-active {
+  background: var(--blue-tint);
+  border-color: var(--blue);
+  color: var(--blue);
+  font-weight: 600;
+}
+
+.merchant-chip-hint {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+/* Compact 3-Column Horizontal Pill-Tile Category Grid */
 .sheet-cat-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4px;
   background: var(--bg-surface);
-  padding: 6px;
-  border-radius: 14px;
+  padding: 5px;
+  border-radius: 12px;
   box-shadow: var(--shadow-card);
+  max-height: 114px;
+  overflow-y: auto;
 }
 
 .sheet-cat-btn {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  gap: 3px;
-  padding: 4px 2px;
-  border-radius: 10px;
-  font-size: 11px;
+  gap: 5px;
+  height: 33px;
+  padding: 0 6px;
+  border-radius: 9px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--text-secondary);
+  min-width: 0;
+}
+
+.sheet-cat-btn span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .sheet-cat-btn .sf-badge {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
 }
 
 .sheet-cat-btn.is-active {
@@ -1229,20 +1345,26 @@ button:active:not(:disabled) {
   font-weight: 700;
 }
 
-/* Single-Row 5 Payment Pills */
+/* Single-Row Scrollable Payment Pills */
 .pill-row {
   display: flex;
   flex-wrap: nowrap;
   gap: 5px;
   width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.pill-row::-webkit-scrollbar {
+  display: none;
 }
 
 .pill-row .ios-pill {
-  flex: 1 1 auto;
+  flex: 1 0 auto;
   justify-content: center;
-  padding: 0 6px;
+  padding: 0 10px;
   font-size: 12px;
-  height: 30px;
+  height: 28px;
   white-space: nowrap;
 }
 
@@ -1270,21 +1392,21 @@ button:active:not(:disabled) {
 /* Meta Bar (Default Today Date + 16px Note Input) */
 .meta-bar {
   display: grid;
-  grid-template-columns: minmax(140px, 46%) minmax(0, 1fr);
-  gap: 8px;
+  grid-template-columns: minmax(0, 46%) minmax(0, 1fr);
+  gap: 6px;
   align-items: center;
   background: var(--bg-surface);
-  padding: 7px 10px;
-  border-radius: 14px;
+  padding: 5px 8px;
+  border-radius: 12px;
   box-shadow: var(--shadow-card);
 }
 
 .date-native-input {
   width: 100%;
   min-width: 0;
-  height: 36px;
-  padding: 0 8px;
-  border-radius: 10px;
+  height: 32px;
+  padding: 0 7px;
+  border-radius: 9px;
   border: 0.5px solid var(--separator);
   background: var(--bg-grouped);
   font-size: 16px;
@@ -1294,9 +1416,9 @@ button:active:not(:disabled) {
 .note-input {
   width: 100%;
   min-width: 0;
-  height: 36px;
-  padding: 0 10px;
-  border-radius: 10px;
+  height: 32px;
+  padding: 0 9px;
+  border-radius: 9px;
   border: 0.5px solid var(--separator);
   background: var(--bg-grouped);
   font-size: 16px;
@@ -1308,8 +1430,8 @@ button:active:not(:disabled) {
 }
 
 .sheet-error {
-  padding: 7px 10px;
-  border-radius: 10px;
+  padding: 6px 10px;
+  border-radius: 9px;
   background: var(--red-tint);
   color: var(--red);
   font-size: 12px;
@@ -1320,14 +1442,14 @@ button:active:not(:disabled) {
 .calc-keypad {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
+  gap: 5px;
 }
 
 .k-btn {
-  height: 41px;
-  border-radius: 11px;
+  height: 38px;
+  border-radius: 10px;
   background: var(--bg-surface);
-  font-size: 19px;
+  font-size: 18px;
   font-weight: 500;
   display: inline-flex;
   align-items: center;
@@ -1484,6 +1606,107 @@ button:active:not(:disabled) {
 .connection-result.is-error {
   background: var(--red-tint);
   color: var(--red);
+}
+
+/* Catalog Manager (Settings Sheet) */
+.catalog-seg {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.catalog-seg .segmented-thumb {
+  width: calc(33.333% - 2px);
+}
+
+.catalog-seg[data-index="1"] .segmented-thumb {
+  transform: translateX(100%);
+}
+
+.catalog-seg[data-index="2"] .segmented-thumb {
+  transform: translateX(200%);
+}
+
+.catalog-items-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.catalog-item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 14px;
+  border-top: 0.5px solid var(--separator);
+}
+
+.catalog-item-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.catalog-item-name {
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.catalog-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.catalog-mini-btn {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--bg-grouped);
+  color: var(--blue);
+}
+
+.catalog-mini-btn.is-danger {
+  color: var(--red);
+}
+
+.catalog-mini-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.catalog-rename-input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 0.5px solid var(--blue);
+  background: var(--bg-grouped);
+  font-size: 16px;
+}
+
+.tx-merchant {
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tx-cat-chip {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: var(--bg-grouped);
+  padding: 1px 6px;
+  border-radius: 999px;
+  white-space: nowrap;
 }
 
 .guide-list {

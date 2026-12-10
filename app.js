@@ -3,17 +3,15 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.04.0.0';
+export const APP_VERSION = '0.05.0.0';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
-  '餐飲',
+  '飲食',
   '交通',
-  '購物',
-  '日用',
-  '娛樂',
-  '居家',
-  '醫療',
-  '其他',
+  '居住日用',
+  '運動娛樂',
+  '個人打理',
+  '固定與其他',
 ]);
 
 export const INCOME_CATEGORIES = Object.freeze([
@@ -27,19 +25,16 @@ export const INCOME_CATEGORIES = Object.freeze([
 export const PAYMENT_METHODS = Object.freeze([
   '現金',
   '信用卡',
-  '行動支付',
-  '儲值卡',
-  '轉帳',
+  '數位扣款',
 ]);
 
 export const CATEGORY_ICONS = Object.freeze({
-  餐飲: '🍜',
+  飲食: '🍜',
   交通: '🚇',
-  購物: '🛍️',
-  日用: '🧻',
-  娛樂: '🎬',
-  居家: '🏠',
-  醫療: '💊',
+  居住日用: '🏠',
+  運動娛樂: '🎬',
+  個人打理: '🧴',
+  固定與其他: '📦',
   薪資: '💼',
   獎金: '🎁',
   投資: '📈',
@@ -48,55 +43,115 @@ export const CATEGORY_ICONS = Object.freeze({
 });
 
 export const CATEGORY_VISUALS = Object.freeze({
+  飲食: {
+    color: '#FF9500',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/></svg>',
+  },
   餐飲: {
     color: '#FF9500',
-    svg: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/></svg>',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/></svg>',
   },
   交通: {
     color: '#007AFF',
-    svg: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="14" rx="3"/><path d="M4 11h16"/><path d="M8 20l2-3"/><path d="M16 20l-2-3"/><circle cx="8" cy="14" r="1"/><circle cx="16" cy="14" r="1"/></svg>',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="14" rx="3"/><path d="M4 11h16"/><path d="M8 20l2-3"/><path d="M16 20l-2-3"/><circle cx="8" cy="14" r="1"/><circle cx="16" cy="14" r="1"/></svg>',
   },
-  購物: {
-    color: '#FF2D55',
-    svg: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 7h12l1 13H5L6 7z"/><path d="M9 7a3 3 0 0 1 6 0"/></svg>',
-  },
-  日用: {
-    color: '#30B0C7',
-    svg: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 10h14l-1.5 9h-11L5 10z"/><path d="M9 10l3-5 3 5"/></svg>',
-  },
-  娛樂: {
-    color: '#AF52DE',
-    svg: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2a3 3 0 0 0 0 6v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a3 3 0 0 0 0-6z"/></svg>',
+  居住日用: {
+    color: '#34C759',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>',
   },
   居家: {
     color: '#34C759',
-    svg: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>',
+  },
+  日用: {
+    color: '#30B0C7',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 10h14l-1.5 9h-11L5 10z"/><path d="M9 10l3-5 3 5"/></svg>',
+  },
+  運動娛樂: {
+    color: '#AF52DE',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2a3 3 0 0 0 0 6v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a3 3 0 0 0 0-6z"/></svg>',
+  },
+  娛樂: {
+    color: '#AF52DE',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2a3 3 0 0 0 0 6v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a3 3 0 0 0 0-6z"/></svg>',
+  },
+  個人打理: {
+    color: '#FF2D55',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 7h12l1 13H5L6 7z"/><path d="M9 7a3 3 0 0 1 6 0"/></svg>',
+  },
+  購物: {
+    color: '#FF2D55',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 7h12l1 13H5L6 7z"/><path d="M9 7a3 3 0 0 1 6 0"/></svg>',
   },
   醫療: {
     color: '#FF3B30',
-    svg: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.5-8.5-9A5 5 0 0 1 12 6a5 5 0 0 1 8.5 5c-1.5 4.5-8.5 9-8.5 9z"/></svg>',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.5-8.5-9A5 5 0 0 1 12 6a5 5 0 0 1 8.5 5c-1.5 4.5-8.5 9-8.5 9z"/></svg>',
+  },
+  固定與其他: {
+    color: '#8E8E93',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 10h18"/><path d="M8 15h4"/></svg>',
   },
   薪資: {
     color: '#34C759',
-    svg: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="3"/><path d="M16 12.5h5"/></svg>',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="3"/><path d="M16 12.5h5"/></svg>',
   },
   獎金: {
     color: '#FF9500',
-    svg: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M5 12v8h14v-8"/><path d="M12 8v12"/></svg>',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M5 12v8h14v-8"/><path d="M12 8v12"/></svg>',
   },
   投資: {
     color: '#5856D6',
-    svg: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 17 9 11 13 15 21 7"/><polyline points="15 7 21 7 21 13"/></svg>',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 17 9 11 13 15 21 7"/><polyline points="15 7 21 7 21 13"/></svg>',
   },
   副業: {
     color: '#30B0C7',
-    svg: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 4 14 12 14 11 22 20 10 12 10 13 2"/></svg>',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 4 14 12 14 11 22 20 10 12 10 13 2"/></svg>',
   },
   其他: {
     color: '#8E8E93',
-    svg: '<svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="6" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="18" cy="12" r="2"/></svg>',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="6" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="18" cy="12" r="2"/></svg>',
   },
 });
+
+const CUSTOM_BADGE_PALETTE = Object.freeze([
+  '#007AFF',
+  '#34C759',
+  '#FF9500',
+  '#FF2D55',
+  '#AF52DE',
+  '#30B0C7',
+  '#5856D6',
+  '#FF3B30',
+]);
+
+function getCategoryVisual(category) {
+  const name = String(category || '其他').trim();
+  if (CATEGORY_VISUALS[name]) return CATEGORY_VISUALS[name];
+  let hash = 0;
+  for (let i = 0; i < name.length; i += 1) {
+    hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+  }
+  const color = CUSTOM_BADGE_PALETTE[hash % CUSTOM_BADGE_PALETTE.length];
+  return {
+    color,
+    svg: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>',
+  };
+}
+
+/**
+ * 依支出／收入分類與支付方式篩選交易明細，完整相容歷史與已刪除名稱。
+ */
+export function filterTransactions(transactions, { category = '', paymentMethod = '' } = {}) {
+  const list = Array.isArray(transactions) ? transactions : [];
+  const catFilter = category && category !== '全部分類' ? String(category).trim() : '';
+  const payFilter = paymentMethod && paymentMethod !== '全部支付' ? String(paymentMethod).trim() : '';
+  if (!catFilter && !payFilter) return list;
+  return list.filter((tx) => {
+    if (catFilter && String(tx.category || '') !== catFilter) return false;
+    if (payFilter && String(tx.paymentMethod || '') !== payFilter) return false;
+    return true;
+  });
+}
 
 const WEEKDAY_LABELS = ['日', '一', '二', '三', '四', '五', '六'];
 
@@ -216,29 +271,38 @@ function validateConfigInput(rawConfig) {
 /**
  * 驗證並正規化記帳紀錄欄位，供新增與編輯共用。
  */
-function validateTransactionFields({ date, type, category, amount, paymentMethod, note = '' }) {
+function validateTransactionFields(
+  { date, type, merchant = '', category, amount, paymentMethod, note = '' },
+  { allowEmptyMerchant = false } = {},
+) {
   if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     throw new Error('交易日期格式須為 YYYY-MM-DD');
   }
   if (type !== TX_TYPE.expense && type !== TX_TYPE.income) {
     throw new Error('收支類型僅限支出或收入');
   }
-  const allowedCategories = type === TX_TYPE.income ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
-  if (!allowedCategories.includes(category)) {
-    throw new Error('分類不屬於指定的收支類型');
+  const cleanMerchant = typeof merchant === 'string' ? merchant.trim().slice(0, 60) : '';
+  if (!allowEmptyMerchant && !cleanMerchant) {
+    throw new Error('請輸入店家／對象名稱');
+  }
+  const cleanCategory = typeof category === 'string' ? category.trim().slice(0, 30) : '';
+  if (!cleanCategory) {
+    throw new Error('請選擇支出／收入分類');
   }
   if (!Number.isSafeInteger(amount) || amount <= 0) {
     throw new Error('金額必須為大於 0 的新台幣整數');
   }
-  if (!PAYMENT_METHODS.includes(paymentMethod)) {
-    throw new Error('不支援的付款方式');
+  const cleanPayment = typeof paymentMethod === 'string' ? paymentMethod.trim().slice(0, 30) : '';
+  if (!cleanPayment) {
+    throw new Error('請選擇支付方式');
   }
   return {
     date,
     type,
-    category,
+    merchant: cleanMerchant,
+    category: cleanCategory,
     amount,
-    paymentMethod,
+    paymentMethod: cleanPayment,
     note: typeof note === 'string' ? note.trim() : '',
   };
 }
@@ -386,7 +450,22 @@ const STORAGE_KEYS = Object.freeze({
   queue: 'sheetflow_queue',
   remoteCache: 'sheetflow_remote_cache',
   prefs: 'sheetflow_prefs',
+  catalogs: 'sheetflow_catalogs',
+  merchants: 'sheetflow_merchants',
 });
+
+function sanitizeCatalogList(list, fallback) {
+  if (!Array.isArray(list)) return [...fallback];
+  const seen = new Set();
+  const res = [];
+  for (const raw of list) {
+    const clean = typeof raw === 'string' ? raw.trim().slice(0, 30) : '';
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    res.push(clean);
+  }
+  return res.length > 0 ? res : [...fallback];
+}
 
 function readJson(storage, key, fallback) {
   try {
@@ -450,15 +529,173 @@ export function createLedgerStore({
     return isPlainObject(raw) ? raw : {};
   }
 
+  function getCatalogs() {
+    const raw = readJson(storage, STORAGE_KEYS.catalogs, null);
+    if (!isPlainObject(raw)) {
+      return {
+        expenseCategories: [...EXPENSE_CATEGORIES],
+        incomeCategories: [...INCOME_CATEGORIES],
+        paymentMethods: [...PAYMENT_METHODS],
+        updatedAt: '',
+        dirty: false,
+      };
+    }
+    return {
+      expenseCategories: sanitizeCatalogList(raw.expenseCategories, EXPENSE_CATEGORIES),
+      incomeCategories: sanitizeCatalogList(raw.incomeCategories, INCOME_CATEGORIES),
+      paymentMethods: sanitizeCatalogList(raw.paymentMethods, PAYMENT_METHODS),
+      updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
+      dirty: Boolean(raw.dirty),
+    };
+  }
+
+  function saveCatalogsState(next) {
+    writeJson(storage, STORAGE_KEYS.catalogs, next);
+    return {
+      expenseCategories: [...next.expenseCategories],
+      incomeCategories: [...next.incomeCategories],
+      paymentMethods: [...next.paymentMethods],
+      updatedAt: next.updatedAt,
+      dirty: Boolean(next.dirty),
+    };
+  }
+
+  const CATALOG_KEYS = new Set(['expenseCategories', 'incomeCategories', 'paymentMethods']);
+
+  function addCatalogItem(kind, rawName) {
+    if (!CATALOG_KEYS.has(kind)) throw new Error('不支援的管理類型');
+    const name = typeof rawName === 'string' ? rawName.trim().slice(0, 30) : '';
+    if (!name) throw new Error('項目名稱不可為空白');
+    const catalogs = getCatalogs();
+    if (catalogs[kind].includes(name)) throw new Error(`「${name}」已存在`);
+    catalogs[kind] = [...catalogs[kind], name];
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    return saveCatalogsState(catalogs);
+  }
+
+  function renameCatalogItem(kind, oldName, rawNewName) {
+    if (!CATALOG_KEYS.has(kind)) throw new Error('不支援的管理類型');
+    const nextName = typeof rawNewName === 'string' ? rawNewName.trim().slice(0, 30) : '';
+    if (!nextName) throw new Error('項目名稱不可為空白');
+    const catalogs = getCatalogs();
+    const list = catalogs[kind];
+    const idx = list.indexOf(oldName);
+    if (idx === -1) throw new Error('找不到要編輯的項目');
+    if (oldName === nextName) return catalogs;
+    if (list.includes(nextName)) throw new Error(`「${nextName}」已存在`);
+    const nextList = [...list];
+    nextList[idx] = nextName;
+    catalogs[kind] = nextList;
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    if (kind === 'paymentMethods' && getPrefs().lastPaymentMethod === oldName) {
+      setLastPaymentMethod(nextName);
+    }
+    return saveCatalogsState(catalogs);
+  }
+
+  function deleteCatalogItem(kind, name) {
+    if (!CATALOG_KEYS.has(kind)) throw new Error('不支援的管理類型');
+    const catalogs = getCatalogs();
+    const list = catalogs[kind];
+    if (!list.includes(name)) throw new Error('找不到要刪除的項目');
+    if (list.length <= 1) throw new Error('至少須保留 1 個項目，無法刪除最後一項');
+    catalogs[kind] = list.filter((item) => item !== name);
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    return saveCatalogsState(catalogs);
+  }
+
+  function applyRemoteCatalogs(remote, { force = false } = {}) {
+    if (!isPlainObject(remote)) return getCatalogs();
+    const local = getCatalogs();
+    const remoteUpdatedAt = typeof remote.updatedAt === 'string' ? remote.updatedAt : '';
+    if (!force && local.dirty && (!remoteUpdatedAt || remoteUpdatedAt <= (local.updatedAt || ''))) {
+      return local;
+    }
+    const merged = {
+      expenseCategories: Array.isArray(remote.expenseCategories) && remote.expenseCategories.length > 0
+        ? sanitizeCatalogList(remote.expenseCategories, EXPENSE_CATEGORIES)
+        : local.expenseCategories,
+      incomeCategories: Array.isArray(remote.incomeCategories) && remote.incomeCategories.length > 0
+        ? sanitizeCatalogList(remote.incomeCategories, INCOME_CATEGORIES)
+        : local.incomeCategories,
+      paymentMethods: Array.isArray(remote.paymentMethods) && remote.paymentMethods.length > 0
+        ? sanitizeCatalogList(remote.paymentMethods, PAYMENT_METHODS)
+        : local.paymentMethods,
+      updatedAt: remoteUpdatedAt || local.updatedAt,
+      dirty: false,
+    };
+    return saveCatalogsState(merged);
+  }
+
+  function markCatalogsClean(updatedAt) {
+    const catalogs = getCatalogs();
+    catalogs.dirty = false;
+    if (updatedAt) catalogs.updatedAt = String(updatedAt);
+    return saveCatalogsState(catalogs);
+  }
+
+  function recordMerchant(name) {
+    const clean = typeof name === 'string' ? name.trim().slice(0, 60) : '';
+    if (!clean) return;
+    const raw = readJson(storage, STORAGE_KEYS.merchants, {});
+    const map = isPlainObject(raw) ? { ...raw } : {};
+    const prev = isPlainObject(map[clean]) ? map[clean] : { count: 0, lastUsedAt: '' };
+    map[clean] = { count: (Number(prev.count) || 0) + 1, lastUsedAt: clock() };
+    writeJson(storage, STORAGE_KEYS.merchants, map);
+  }
+
+  function getMerchantSuggestions(limit = 12) {
+    const stats = new Map();
+    const bump = (name, weight, ts) => {
+      const clean = typeof name === 'string' ? name.trim() : '';
+      if (!clean) return;
+      const cur = stats.get(clean) || { count: 0, lastAt: '' };
+      cur.count += weight;
+      if (ts && ts > cur.lastAt) cur.lastAt = String(ts);
+      stats.set(clean, cur);
+    };
+
+    const saved = readJson(storage, STORAGE_KEYS.merchants, {});
+    if (isPlainObject(saved)) {
+      for (const [name, info] of Object.entries(saved)) {
+        if (isPlainObject(info)) bump(name, Number(info.count) || 1, info.lastUsedAt || '');
+      }
+    }
+    const cache = readRemoteCache();
+    for (const rows of Object.values(cache)) {
+      if (!Array.isArray(rows)) continue;
+      for (const row of rows) {
+        bump(row?.merchant, 1, row?.createdAt || row?.date || '');
+      }
+    }
+    for (const item of readQueue()) {
+      if (item.op === QUEUE_OP.delete) continue;
+      bump(item.merchant, 2, item.createdAt || item.date || '');
+    }
+
+    return Array.from(stats.entries())
+      .sort((a, b) => {
+        if (b[1].count !== a[1].count) return b[1].count - a[1].count;
+        return String(b[1].lastAt).localeCompare(String(a[1].lastAt));
+      })
+      .slice(0, limit)
+      .map(([name]) => name);
+  }
+
   function getLastPaymentMethod() {
     const prefs = getPrefs();
-    return PAYMENT_METHODS.includes(prefs.lastPaymentMethod)
+    const methods = getCatalogs().paymentMethods;
+    return methods.includes(prefs.lastPaymentMethod)
       ? prefs.lastPaymentMethod
-      : '現金';
+      : methods[0] || '現金';
   }
 
   function setLastPaymentMethod(method) {
-    if (!PAYMENT_METHODS.includes(method)) return;
+    const methods = getCatalogs().paymentMethods;
+    if (!methods.includes(method)) return;
     const prefs = getPrefs();
     writeJson(storage, STORAGE_KEYS.prefs, { ...prefs, lastPaymentMethod: method });
   }
@@ -468,7 +705,7 @@ export function createLedgerStore({
       item?.op === QUEUE_OP.update || item?.op === QUEUE_OP.delete
         ? item.op
         : QUEUE_OP.create;
-    return { ...item, op };
+    return { ...item, merchant: typeof item?.merchant === 'string' ? item.merchant.trim() : '', op };
   }
 
   function readQueue() {
@@ -525,7 +762,8 @@ export function createLedgerStore({
       id: tx.id,
       date: String(tx.date || ''),
       type: tx.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense,
-      category: String(tx.category || '其他'),
+      merchant: typeof tx.merchant === 'string' ? tx.merchant.trim() : '',
+      category: String(tx.category || '固定與其他'),
       amount: Math.round(Number(tx.amount) || 0),
       paymentMethod: String(tx.paymentMethod || '現金'),
       note: typeof tx.note === 'string' ? tx.note : '',
@@ -556,6 +794,7 @@ export function createLedgerStore({
     const queue = readQueue();
     queue.push(tx);
     writeQueue(queue);
+    recordMerchant(valid.merchant);
     setLastPaymentMethod(valid.paymentMethod);
     return { ...tx };
   }
@@ -581,6 +820,7 @@ export function createLedgerStore({
       };
       queue[index] = updated;
       writeQueue(queue);
+      recordMerchant(valid.merchant);
       return { ...updated };
     }
 
@@ -600,6 +840,7 @@ export function createLedgerStore({
     };
     queue.push(queuedEdit);
     writeQueue(queue);
+    recordMerchant(valid.merchant);
     return { ...queuedEdit };
   }
 
@@ -659,7 +900,7 @@ export function createLedgerStore({
     if (!id) {
       throw new Error('缺少記帳紀錄 ID');
     }
-    const valid = validateTransactionFields(updatedTx);
+    const valid = validateTransactionFields(updatedTx, { allowEmptyMerchant: true });
     const cache = readRemoteCache();
     const normalized = upsertInRemoteCache(cache, { ...updatedTx, id, ...valid });
     writeRemoteCache(cache);
@@ -734,7 +975,9 @@ export function createLedgerStore({
 
   function restoreQueueItem(snapshot) {
     if (!isPlainObject(snapshot) || !snapshot.id) return null;
-    const valid = validateTransactionFields(snapshot);
+    const valid = validateTransactionFields(snapshot, {
+      allowEmptyMerchant: snapshot.op === QUEUE_OP.delete,
+    });
     const normalized = normalizeQueueItem({
       ...snapshot,
       ...valid,
@@ -762,7 +1005,8 @@ export function createLedgerStore({
         id,
         date: String(row.date || ''),
         type: row.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense,
-        category: String(row.category || '其他'),
+        merchant: typeof row.merchant === 'string' ? row.merchant.trim() : '',
+        category: String(row.category || '固定與其他'),
         amount: Math.round(Number(row.amount) || 0),
         paymentMethod: String(row.paymentMethod || '現金'),
         note: typeof row.note === 'string' ? row.note : '',
@@ -856,6 +1100,13 @@ export function createLedgerStore({
     clearConfig,
     getLastPaymentMethod,
     setLastPaymentMethod,
+    getCatalogs,
+    addCatalogItem,
+    renameCatalogItem,
+    deleteCatalogItem,
+    applyRemoteCatalogs,
+    markCatalogsClean,
+    getMerchantSuggestions,
     getQueue,
     addTransaction,
     markSynced,
@@ -1011,6 +1262,7 @@ export function createSyncEngine({
               id: item.id,
               date: item.date,
               type: item.type,
+              merchant: item.merchant || '',
               category: item.category,
               amount: item.amount,
               paymentMethod: item.paymentMethod,
@@ -1054,12 +1306,38 @@ export function createSyncEngine({
     }
   }
 
+  async function syncSettings() {
+    if (!isOnline() || !store.hasValidConfig()) {
+      return { ok: false, skipped: true };
+    }
+    const catalogs = store.getCatalogs();
+    try {
+      const data = await postGasWithToken({
+        action: 'saveSettings',
+        catalogs: {
+          expenseCategories: catalogs.expenseCategories,
+          incomeCategories: catalogs.incomeCategories,
+          paymentMethods: catalogs.paymentMethods,
+          updatedAt: catalogs.updatedAt || new Date().toISOString(),
+        },
+      });
+      if (!data.ok) {
+        return { ok: false, error: data.error || 'SETTINGS_SYNC_FAILED', message: data.message };
+      }
+      store.markCatalogsClean(data.updatedAt || catalogs.updatedAt);
+      return { ok: true, updatedAt: data.updatedAt || catalogs.updatedAt };
+    } catch {
+      return { ok: false, offline: true };
+    }
+  }
+
   function syncPending() {
     if (inflightSync) return inflightSync;
 
     inflightSync = (async () => {
       const pending = store.getQueue().filter((item) => item.syncStatus === SYNC_STATUS.pending);
-      if (pending.length === 0) {
+      const catalogsDirty = store.getCatalogs().dirty;
+      if (pending.length === 0 && !catalogsDirty) {
         return { ok: true, syncedCount: 0, skipped: true };
       }
       if (!isOnline()) {
@@ -1094,6 +1372,10 @@ export function createSyncEngine({
           }
           if (!firstFailure) firstFailure = stepRes;
         }
+      }
+
+      if (catalogsDirty) {
+        await syncSettings();
       }
 
       if (firstFailure) {
@@ -1147,6 +1429,9 @@ export function createSyncEngine({
         };
       }
       store.applyRemoteMonth(month, data.transactions);
+      if (data.catalogs) {
+        store.applyRemoteCatalogs(data.catalogs);
+      }
       return { ok: true, view: store.getMonthView(month) };
     } catch {
       return {
@@ -1161,6 +1446,7 @@ export function createSyncEngine({
   return {
     testConnection,
     syncPending,
+    syncSettings,
     refreshMonth,
   };
 }
@@ -1184,7 +1470,7 @@ function createEl(tag, className, text) {
 }
 
 function createCategoryBadgeEl(category, sizePx = 36, radiusPx = 10) {
-  const vis = CATEGORY_VISUALS[category] || CATEGORY_VISUALS['其他'];
+  const vis = getCategoryVisual(category);
   const badge = createEl('span', 'sf-badge');
   badge.style.backgroundColor = vis.color;
   badge.style.width = `${sizePx}px`;
@@ -1381,7 +1667,7 @@ function renderDonutSvg(svgEl, breakdown, totalExpense, selectedCategory, onTogg
 
   let offset = 0;
   for (const item of breakdown) {
-    const vis = CATEGORY_VISUALS[item.category] || CATEGORY_VISUALS['其他'];
+    const vis = getCategoryVisual(item.category);
     const segLen = (item.amount / totalExpense) * circumference;
     const circle = document.createElementNS(SVG_NS, 'circle');
     circle.setAttribute('cx', '94');
@@ -1490,6 +1776,10 @@ function initBrowserApp() {
     currentPage: 0,
     selectedMonth: formatLocalDate(new Date()).slice(0, 7),
     filterCategory: null,
+    ledgerFilterCategory: '',
+    ledgerFilterPayment: '',
+    catalogTab: 'expenseCategories',
+    editingCatalogName: null,
     isSyncing: false,
     editingTx: null,
     sheetType: TX_TYPE.expense,
@@ -1518,6 +1808,9 @@ function initBrowserApp() {
     pagerTrack: document.getElementById('pager-track'),
     recordsStatusBanner: document.getElementById('records-status-banner'),
     ledgerSummaryStrip: document.getElementById('ledger-summary-strip'),
+    ledgerCatFilters: document.getElementById('ledger-cat-filters'),
+    ledgerPayFilters: document.getElementById('ledger-pay-filters'),
+    ledgerFilterSummary: document.getElementById('ledger-filter-summary'),
     viewLedger: document.getElementById('view-ledger'),
     viewAnalytics: document.getElementById('view-analytics'),
     analyticsCard: document.getElementById('analytics-card'),
@@ -1554,6 +1847,8 @@ function initBrowserApp() {
     calcValue: document.getElementById('calc-value'),
     sheetCatGrid: document.getElementById('sheet-cat-grid'),
     sheetPaymentPills: document.getElementById('sheet-payment-pills'),
+    editMerchant: document.getElementById('edit-merchant'),
+    merchantChips: document.getElementById('merchant-chips'),
     editDate: document.getElementById('edit-date'),
     editNote: document.getElementById('edit-note'),
     editError: document.getElementById('edit-error'),
@@ -1571,6 +1866,11 @@ function initBrowserApp() {
     testConnectionBtn: document.getElementById('test-connection-btn'),
     connectionResult: document.getElementById('connection-result'),
     clearConfigBtn: document.getElementById('clear-config-btn'),
+    catalogSeg: document.getElementById('catalog-seg'),
+    catalogSegBtns: Array.from(document.querySelectorAll('.catalog-seg-btn')),
+    catalogAddForm: document.getElementById('catalog-add-form'),
+    catalogAddInput: document.getElementById('catalog-add-input'),
+    catalogItemsList: document.getElementById('catalog-items-list'),
     checkUpdateBtn: document.getElementById('check-update-btn'),
     appVersion: document.getElementById('app-version'),
   };
@@ -1738,7 +2038,10 @@ function initBrowserApp() {
         const wrap = createEl('div', 'tx-swipe-wrap');
         const delUnderlay = createEl('button', 'tx-delete-underlay');
         delUnderlay.type = 'button';
-        delUnderlay.setAttribute('aria-label', `刪除 ${tx.category} NT$ ${formatCurrency(tx.amount)}`);
+        delUnderlay.setAttribute(
+          'aria-label',
+          `刪除 ${tx.merchant || tx.category} NT$ ${formatCurrency(tx.amount)}`,
+        );
         delUnderlay.innerHTML =
           '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg><span>刪除</span>';
         delUnderlay.addEventListener('click', () => handleDeleteWithUndo(tx));
@@ -1748,7 +2051,12 @@ function initBrowserApp() {
 
         const main = createEl('div', 'tx-main');
         const titleLine = createEl('div', 'tx-title-line');
-        titleLine.appendChild(createEl('span', 'tx-cat', tx.category));
+        if (tx.merchant) {
+          titleLine.appendChild(createEl('span', 'tx-merchant', tx.merchant));
+          titleLine.appendChild(createEl('span', 'tx-cat-chip', tx.category));
+        } else {
+          titleLine.appendChild(createEl('span', 'tx-merchant', tx.category));
+        }
         titleLine.appendChild(createEl('span', 'tx-pay-chip', tx.paymentMethod));
         main.appendChild(titleLine);
         if (tx.note) {
@@ -1820,7 +2128,7 @@ function initBrowserApp() {
       els.breakdownList.appendChild(createEl('div', 'empty-state', '本月尚無支出紀錄'));
     } else {
       for (const item of view.expenseBreakdown) {
-        const vis = CATEGORY_VISUALS[item.category] || CATEGORY_VISUALS['其他'];
+        const vis = getCategoryVisual(item.category);
         const row = createEl(
           'button',
           `breakdown-row${state.filterCategory === item.category ? ' is-selected' : ''}`,
@@ -1901,13 +2209,102 @@ function initBrowserApp() {
     window.requestAnimationFrame(step);
   }
 
+  function renderLedgerFilterBar(view, filteredTxs) {
+    if (!els.ledgerCatFilters || !els.ledgerPayFilters || !els.ledgerFilterSummary) return;
+
+    const catalogs = store.getCatalogs();
+    const catSet = new Set([
+      ...catalogs.expenseCategories,
+      ...catalogs.incomeCategories,
+      ...view.transactions.map((t) => t.category).filter(Boolean),
+    ]);
+    const paySet = new Set([
+      ...catalogs.paymentMethods,
+      ...view.transactions.map((t) => t.paymentMethod).filter(Boolean),
+    ]);
+
+    els.ledgerCatFilters.replaceChildren();
+    const catOptions = [{ value: '', label: '全部分類' }].concat(
+      Array.from(catSet).map((c) => ({ value: c, label: c })),
+    );
+    for (const opt of catOptions) {
+      const active = state.ledgerFilterCategory === opt.value;
+      const btn = createEl('button', `filter-chip${active ? ' is-active' : ''}`, opt.label);
+      btn.type = 'button';
+      btn.addEventListener('click', () => {
+        state.ledgerFilterCategory =
+          opt.value && state.ledgerFilterCategory === opt.value ? '' : opt.value;
+        renderAll();
+      });
+      els.ledgerCatFilters.appendChild(btn);
+    }
+
+    els.ledgerPayFilters.replaceChildren();
+    const payOptions = [{ value: '', label: '全部方式' }].concat(
+      Array.from(paySet).map((p) => ({ value: p, label: p })),
+    );
+    for (const opt of payOptions) {
+      const active = state.ledgerFilterPayment === opt.value;
+      const btn = createEl('button', `filter-chip${active ? ' is-active' : ''}`, opt.label);
+      btn.type = 'button';
+      btn.addEventListener('click', () => {
+        state.ledgerFilterPayment =
+          opt.value && state.ledgerFilterPayment === opt.value ? '' : opt.value;
+        renderAll();
+      });
+      els.ledgerPayFilters.appendChild(btn);
+    }
+
+    const isFiltered = Boolean(state.ledgerFilterCategory || state.ledgerFilterPayment);
+    els.ledgerFilterSummary.replaceChildren();
+    if (!isFiltered) {
+      els.ledgerFilterSummary.hidden = true;
+      return;
+    }
+
+    els.ledgerFilterSummary.hidden = false;
+    const parts = [];
+    if (state.ledgerFilterCategory) parts.push(`分類：${state.ledgerFilterCategory}`);
+    if (state.ledgerFilterPayment) parts.push(`方式：${state.ledgerFilterPayment}`);
+    const filteredExp = filteredTxs
+      .filter((t) => t.type !== TX_TYPE.income)
+      .reduce((sum, t) => sum + t.amount, 0);
+    els.ledgerFilterSummary.appendChild(
+      createEl(
+        'span',
+        '',
+        `篩選（${parts.join(' · ')}）：${filteredTxs.length} 筆 · 支出 NT$ ${formatCurrency(filteredExp)}`,
+      ),
+    );
+    const resetBtn = createEl('button', 'filter-clear-btn', '清除');
+    resetBtn.type = 'button';
+    resetBtn.addEventListener('click', () => {
+      state.ledgerFilterCategory = '';
+      state.ledgerFilterPayment = '';
+      renderAll();
+    });
+    els.ledgerFilterSummary.appendChild(resetBtn);
+  }
+
   function renderAll({ animateDirection = 0, animateCurrency = false, revealDonut = false } = {}) {
     const view = store.getMonthView(state.selectedMonth);
+    const isLedgerFiltered = Boolean(state.ledgerFilterCategory || state.ledgerFilterPayment);
+    const filteredLedgerTxs = isLedgerFiltered
+      ? filterTransactions(view.transactions, {
+          category: state.ledgerFilterCategory || null,
+          paymentMethod: state.ledgerFilterPayment || null,
+        })
+      : view.transactions;
+
     els.monthLabel.textContent = formatMonthPillLabel(state.selectedMonth);
     els.monthPicker.value = state.selectedMonth;
     els.headerTitle.textContent = formatLargeMonthTitle(state.selectedMonth);
     els.recordsCount.textContent =
-      state.activeTab === 'analytics' ? '支出分布' : `共 ${view.transactions.length} 筆`;
+      state.activeTab === 'analytics'
+        ? '支出分布'
+        : isLedgerFiltered
+        ? `篩選 ${filteredLedgerTxs.length} / ${view.transactions.length} 筆`
+        : `共 ${view.transactions.length} 筆`;
 
     if (animateCurrency) {
       animateCurrencyRoll(els.summaryExpense, 'expense', view.totalExpense, false);
@@ -1927,12 +2324,15 @@ function initBrowserApp() {
 
     renderStatusBanner(view);
     updateStatusIndicators();
+    renderLedgerFilterBar(view, filteredLedgerTxs);
 
     // 雙頁並排保持最新狀態，支援即時跟手橫向滑動預覽下一頁
     renderTxGroupList(
       els.txGroups,
-      view.transactions,
-      '此月份尚無明細，點右下角「＋」開始記一筆',
+      filteredLedgerTxs,
+      isLedgerFiltered
+        ? '沒有符合此篩選條件的明細'
+        : '此月份尚無明細，點右下角「＋」開始記一筆',
       animateDirection !== 0,
     );
     renderAnalyticsView(view);
@@ -1985,8 +2385,19 @@ function initBrowserApp() {
       btn.setAttribute('aria-selected', String(active));
     }
     const view = store.getMonthView(state.selectedMonth);
+    const isLedgerFiltered = Boolean(state.ledgerFilterCategory || state.ledgerFilterPayment);
+    const filteredCount = isLedgerFiltered
+      ? filterTransactions(view.transactions, {
+          category: state.ledgerFilterCategory || null,
+          paymentMethod: state.ledgerFilterPayment || null,
+        }).length
+      : view.transactions.length;
     els.recordsCount.textContent =
-      state.activeTab === 'analytics' ? '支出分布' : `共 ${view.transactions.length} 筆`;
+      state.activeTab === 'analytics'
+        ? '支出分布'
+        : isLedgerFiltered
+        ? `篩選 ${filteredCount} / ${view.transactions.length} 筆`
+        : `共 ${view.transactions.length} 筆`;
     if (target === 1 && prevPage !== 1) {
       triggerTransientClass(els.donutSvg, 'is-revealing', 520);
     }
@@ -2010,7 +2421,8 @@ function initBrowserApp() {
     }, 4000);
     state.pendingDeleteFlush = { timer: flushTimer, shouldSync };
 
-    showToast(`已刪除「${tx.category} · NT$ ${formatCurrency(tx.amount)}」`, () => {
+    const label = tx.merchant ? `${tx.merchant} · ${tx.category}` : tx.category;
+    showToast(`已刪除「${label} · NT$ ${formatCurrency(tx.amount)}」`, () => {
       window.clearTimeout(flushTimer);
       state.pendingDeleteFlush = null;
       if (prevQueueItem) {
@@ -2023,6 +2435,35 @@ function initBrowserApp() {
   }
 
   /* ===== Create / Edit Non-Scrolling Bottom Sheet ===== */
+  function renderMerchantChips() {
+    if (!els.merchantChips) return;
+    els.merchantChips.replaceChildren();
+    const suggestions = store.getMerchantSuggestions(8);
+    if (suggestions.length === 0) {
+      els.merchantChips.appendChild(
+        createEl('span', 'merchant-chip-hint', '輸入店家／對象後將記住常用項目'),
+      );
+      return;
+    }
+    const currentVal = String(els.editMerchant?.value || '').trim();
+    for (const name of suggestions) {
+      const btn = createEl(
+        'button',
+        `merchant-chip${currentVal === name ? ' is-active' : ''}`,
+        name,
+      );
+      btn.type = 'button';
+      btn.addEventListener('click', () => {
+        if (els.editMerchant) {
+          els.editMerchant.value = name;
+          els.editError.hidden = true;
+        }
+        renderMerchantChips();
+      });
+      els.merchantChips.appendChild(btn);
+    }
+  }
+
   function renderEditorSheet() {
     const isEdit = Boolean(state.editingTx);
     els.editModalTitle.textContent = isEdit ? '編輯記帳紀錄' : '記一筆';
@@ -2036,12 +2477,19 @@ function initBrowserApp() {
       btn.setAttribute('aria-selected', String(active));
     }
 
-    const categories = state.sheetType === TX_TYPE.income ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
-    if (!categories.includes(state.sheetCategory)) {
+    const catalogs = store.getCatalogs();
+    const baseCategories =
+      state.sheetType === TX_TYPE.income ? catalogs.incomeCategories : catalogs.expenseCategories;
+    const categories = baseCategories.slice();
+    if (state.editingTx && state.sheetCategory && !categories.includes(state.sheetCategory)) {
+      categories.push(state.sheetCategory);
+    } else if (!categories.includes(state.sheetCategory)) {
       state.sheetCategory = categories[0];
     }
+
     els.sheetCatGrid.replaceChildren();
     for (const cat of categories) {
+      const isLegacy = !baseCategories.includes(cat);
       const btn = createEl(
         'button',
         `sheet-cat-btn${cat === state.sheetCategory ? ' is-active' : ''}`,
@@ -2049,8 +2497,8 @@ function initBrowserApp() {
       btn.type = 'button';
       btn.setAttribute('role', 'radio');
       btn.setAttribute('aria-checked', String(cat === state.sheetCategory));
-      btn.appendChild(createCategoryBadgeEl(cat, 28, 8));
-      btn.appendChild(createEl('span', '', cat));
+      btn.appendChild(createCategoryBadgeEl(cat, 24, 7));
+      btn.appendChild(createEl('span', '', isLegacy ? `${cat} (舊)` : cat));
       btn.addEventListener('click', () => {
         state.sheetCategory = cat;
         renderEditorSheet();
@@ -2058,10 +2506,23 @@ function initBrowserApp() {
       els.sheetCatGrid.appendChild(btn);
     }
 
+    const basePayments = catalogs.paymentMethods;
+    const payments = basePayments.slice();
+    if (state.editingTx && state.sheetPayment && !payments.includes(state.sheetPayment)) {
+      payments.push(state.sheetPayment);
+    } else if (!payments.includes(state.sheetPayment)) {
+      state.sheetPayment = payments[0];
+    }
+
     els.sheetPaymentPills.replaceChildren();
-    for (const method of PAYMENT_METHODS) {
+    for (const method of payments) {
+      const isLegacy = !basePayments.includes(method);
       const selected = method === state.sheetPayment;
-      const btn = createEl('button', `ios-pill${selected ? ' is-active' : ''}`, method);
+      const btn = createEl(
+        'button',
+        `ios-pill${selected ? ' is-active' : ''}`,
+        isLegacy ? `${method} (舊)` : method,
+      );
       btn.type = 'button';
       btn.setAttribute('role', 'radio');
       btn.setAttribute('aria-checked', String(selected));
@@ -2072,6 +2533,7 @@ function initBrowserApp() {
       els.sheetPaymentPills.appendChild(btn);
     }
 
+    renderMerchantChips();
     els.editDate.value = state.sheetDate;
 
     const prevCalcText = els.calcValue.textContent;
@@ -2119,12 +2581,17 @@ function initBrowserApp() {
   }
 
   function openCreateSheet() {
+    const catalogs = store.getCatalogs();
+    const lastPay = store.getLastPaymentMethod();
     state.editingTx = null;
     state.sheetType = TX_TYPE.expense;
-    state.sheetCategory = EXPENSE_CATEGORIES[0];
-    state.sheetPayment = store.getLastPaymentMethod();
+    state.sheetCategory = catalogs.expenseCategories[0] || EXPENSE_CATEGORIES[0];
+    state.sheetPayment = catalogs.paymentMethods.includes(lastPay)
+      ? lastPay
+      : catalogs.paymentMethods[0] || PAYMENT_METHODS[0];
     state.sheetDate = formatLocalDate(new Date());
     calc.clear();
+    if (els.editMerchant) els.editMerchant.value = '';
     els.editNote.value = '';
     els.editError.hidden = true;
     els.editSheetPanel.style.transform = '';
@@ -2140,6 +2607,7 @@ function initBrowserApp() {
     state.sheetPayment = tx.paymentMethod;
     state.sheetDate = tx.date || formatLocalDate(new Date());
     calc.setValue(tx.amount);
+    if (els.editMerchant) els.editMerchant.value = tx.merchant || '';
     els.editNote.value = tx.note || '';
     els.editError.hidden = true;
     els.editSheetPanel.style.transform = '';
@@ -2155,15 +2623,105 @@ function initBrowserApp() {
     if (els.settingsModal.hidden) setStageDepth(false);
   }
 
-  /* ===== Settings Sheet ===== */
+  /* ===== Settings Sheet & Custom Catalog Manager ===== */
+  function renderCatalogManager() {
+    if (!els.catalogSeg || !els.catalogItemsList) return;
+    const catalogs = store.getCatalogs();
+    const tabOrder = ['expenseCategories', 'incomeCategories', 'paymentMethods'];
+    const idx = Math.max(0, tabOrder.indexOf(state.catalogTab));
+    els.catalogSeg.dataset.index = String(idx);
+    for (const btn of els.catalogSegBtns) {
+      const active = btn.dataset.catalogKind === state.catalogTab;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', String(active));
+    }
+
+    if (els.catalogAddInput) {
+      els.catalogAddInput.placeholder =
+        state.catalogTab === 'paymentMethods' ? '新增支付方式名稱…' : '新增分類名稱…';
+    }
+
+    const items = catalogs[state.catalogTab] || [];
+    els.catalogItemsList.replaceChildren();
+    for (const name of items) {
+      const row = createEl('div', 'catalog-item-row');
+      if (state.editingCatalogName === name) {
+        const renameForm = createEl('form', 'catalog-item-left');
+        const input = createEl('input', 'catalog-rename-input');
+        input.type = 'text';
+        input.value = name;
+        input.maxLength = 20;
+        input.setAttribute('aria-label', `重新命名 ${name}`);
+        const saveBtn = createEl('button', 'catalog-mini-btn', '儲存');
+        saveBtn.type = 'submit';
+        const cancelBtn = createEl('button', 'catalog-mini-btn', '取消');
+        cancelBtn.type = 'button';
+        cancelBtn.addEventListener('click', () => {
+          state.editingCatalogName = null;
+          renderCatalogManager();
+        });
+        renameForm.addEventListener('submit', (e) => {
+          e.preventDefault();
+          try {
+            store.renameCatalogItem(state.catalogTab, name, input.value);
+            state.editingCatalogName = null;
+            renderCatalogManager();
+            renderAll();
+            if (!els.editModal.hidden) renderEditorSheet();
+            showToast('已更新項目名稱');
+            void syncEngine.syncSettings();
+          } catch (err) {
+            showToast(err.message || '無法修改名稱');
+          }
+        });
+        renameForm.append(input, saveBtn, cancelBtn);
+        row.appendChild(renameForm);
+      } else {
+        const left = createEl('div', 'catalog-item-left');
+        if (state.catalogTab !== 'paymentMethods') {
+          left.appendChild(createCategoryBadgeEl(name, 22, 6));
+        }
+        left.appendChild(createEl('span', 'catalog-item-name', name));
+        const actions = createEl('div', 'catalog-item-actions');
+        const editBtn = createEl('button', 'catalog-mini-btn', '改名');
+        editBtn.type = 'button';
+        editBtn.addEventListener('click', () => {
+          state.editingCatalogName = name;
+          renderCatalogManager();
+        });
+        const delBtn = createEl('button', 'catalog-mini-btn is-danger', '刪除');
+        delBtn.type = 'button';
+        delBtn.disabled = items.length <= 1;
+        if (items.length <= 1) delBtn.title = '至少需保留 1 個項目';
+        delBtn.addEventListener('click', () => {
+          try {
+            store.deleteCatalogItem(state.catalogTab, name);
+            renderCatalogManager();
+            renderAll();
+            if (!els.editModal.hidden) renderEditorSheet();
+            showToast(`已刪除「${name}」`);
+            void syncEngine.syncSettings();
+          } catch (err) {
+            showToast(err.message || '無法刪除項目');
+          }
+        });
+        actions.append(editBtn, delBtn);
+        row.append(left, actions);
+      }
+      els.catalogItemsList.appendChild(row);
+    }
+  }
+
   function renderSettingsSheet() {
     const cfg = store.getConfig();
     els.gasUrlInput.value = cfg.gasUrl;
     els.gasTokenInput.value = cfg.token;
     els.onboardingBanner.hidden = store.hasValidConfig();
+    renderCatalogManager();
   }
 
   function openSettingsSheet() {
+    state.editingCatalogName = null;
     renderSettingsSheet();
     els.connectionResult.hidden = true;
     els.settingsSheetPanel.style.transform = '';
@@ -2253,7 +2811,7 @@ function initBrowserApp() {
 
     els.pagerViewport.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
-      if (e.target.closest('button, input, a, .donut-seg')) return;
+      if (e.target.closest('button, input, a, .donut-seg, .filter-chip-row')) return;
       startX = e.clientX;
       startY = e.clientY;
       lastX = e.clientX;
@@ -2412,8 +2970,23 @@ function initBrowserApp() {
 
   for (const btn of els.editSegmentBtns) {
     btn.addEventListener('click', () => {
-      state.sheetType = btn.dataset.editType === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
+      const nextType = btn.dataset.editType === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
+      if (nextType !== state.sheetType) {
+        const catalogs = store.getCatalogs();
+        state.sheetType = nextType;
+        state.sheetCategory =
+          nextType === TX_TYPE.income
+            ? catalogs.incomeCategories[0] || INCOME_CATEGORIES[0]
+            : catalogs.expenseCategories[0] || EXPENSE_CATEGORIES[0];
+      }
       renderEditorSheet();
+    });
+  }
+
+  if (els.editMerchant) {
+    els.editMerchant.addEventListener('input', () => {
+      els.editError.hidden = true;
+      renderMerchantChips();
     });
   }
 
@@ -2453,6 +3026,7 @@ function initBrowserApp() {
     const payload = {
       date: state.sheetDate,
       type: state.sheetType,
+      merchant: els.editMerchant ? els.editMerchant.value : '',
       category: state.sheetCategory,
       amount,
       paymentMethod: state.sheetPayment,
@@ -2462,16 +3036,23 @@ function initBrowserApp() {
     try {
       if (state.editingTx) {
         store.queueEditTransaction(state.editingTx.id, payload);
-        showToast(`已更新「${payload.category} · NT$ ${formatCurrency(amount)}」`);
+        showToast(
+          `已更新「${payload.merchant.trim() || payload.category} · NT$ ${formatCurrency(amount)}」`,
+        );
       } else {
         store.addTransaction(payload);
         store.setLastPaymentMethod(state.sheetPayment);
         state.selectedMonth = payload.date.slice(0, 7);
-        showToast(`已記一筆「${payload.category} · NT$ ${formatCurrency(amount)}」`);
+        showToast(
+          `已記一筆「${payload.merchant.trim()} · NT$ ${formatCurrency(amount)}」`,
+        );
       }
     } catch (err) {
       els.editError.hidden = false;
       els.editError.textContent = err.message || '儲存失敗';
+      if (els.editMerchant && String(err.message || '').includes('店家')) {
+        els.editMerchant.focus();
+      }
       return;
     }
 
@@ -2567,6 +3148,32 @@ function initBrowserApp() {
     renderAll();
     showToast('已清除本機連線設定');
   });
+
+  for (const btn of els.catalogSegBtns) {
+    btn.addEventListener('click', () => {
+      state.catalogTab = btn.dataset.catalogKind || 'expenseCategories';
+      state.editingCatalogName = null;
+      renderCatalogManager();
+    });
+  }
+
+  if (els.catalogAddForm) {
+    els.catalogAddForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      try {
+        const name = els.catalogAddInput ? els.catalogAddInput.value : '';
+        store.addCatalogItem(state.catalogTab, name);
+        if (els.catalogAddInput) els.catalogAddInput.value = '';
+        renderCatalogManager();
+        renderAll();
+        if (!els.editModal.hidden) renderEditorSheet();
+        showToast(`已新增「${name.trim()}」`);
+        void syncEngine.syncSettings();
+      } catch (err) {
+        showToast(err.message || '無法新增項目');
+      }
+    });
+  }
 
   attachSheetDrag(els.editSheetGrab, els.editSheetPanel, closeEditSheet, interpolateStageDepth);
   attachSheetDrag(

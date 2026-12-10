@@ -14,6 +14,7 @@ import {
   groupTransactionsByDate,
   computeSwipeTargetPage,
   computeMonthSlideDirection,
+  filterTransactions,
   createLedgerStore,
   createSyncEngine,
 } from '../app.js';
@@ -35,17 +36,15 @@ function createMemoryStorage(initial = {}) {
 
 test('Slice 1: exports expected domain catalogs and helper formatters', () => {
   assert.deepEqual(EXPENSE_CATEGORIES, [
-    '餐飲',
+    '飲食',
     '交通',
-    '購物',
-    '日用',
-    '娛樂',
-    '居家',
-    '醫療',
-    '其他',
+    '居住日用',
+    '運動娛樂',
+    '個人打理',
+    '固定與其他',
   ]);
   assert.deepEqual(INCOME_CATEGORIES, ['薪資', '獎金', '投資', '副業', '其他']);
-  assert.deepEqual(PAYMENT_METHODS, ['現金', '信用卡', '行動支付', '儲值卡', '轉帳']);
+  assert.deepEqual(PAYMENT_METHODS, ['現金', '信用卡', '數位扣款']);
 
   assert.equal(formatLocalDate(new Date(2026, 11, 8, 23, 50, 0)), '2026-12-08');
   assert.equal(formatLocalDate(new Date(2026, 0, 5, 0, 15, 0)), '2026-01-05');
@@ -139,10 +138,10 @@ test('Slice 2: createLedgerStore manages BYOC config, corrupted storage recovery
   assert.deepEqual(store.getConfig(), saved);
 
   // Payment method preference
-  store.setLastPaymentMethod('儲值卡');
-  assert.equal(store.getLastPaymentMethod(), '儲值卡');
+  store.setLastPaymentMethod('數位扣款');
+  assert.equal(store.getLastPaymentMethod(), '數位扣款');
   store.setLastPaymentMethod('不存在的方式');
-  assert.equal(store.getLastPaymentMethod(), '儲值卡');
+  assert.equal(store.getLastPaymentMethod(), '數位扣款');
 
   // clearConfig clears credentials without throwing
   store.clearConfig();
@@ -164,7 +163,8 @@ test('Slice 3: createLedgerStore validates transactions and manages Sync Queue l
     store.addTransaction({
       date: '2026-12-08',
       type: '支出',
-      category: '餐飲',
+      merchant: '早餐店',
+      category: '飲食',
       amount: 0,
       paymentMethod: '現金',
     }),
@@ -173,7 +173,8 @@ test('Slice 3: createLedgerStore validates transactions and manages Sync Queue l
     store.addTransaction({
       date: '2026-12-08',
       type: '轉帳',
-      category: '餐飲',
+      merchant: '銀行',
+      category: '飲食',
       amount: 100,
       paymentMethod: '現金',
     }),
@@ -182,7 +183,18 @@ test('Slice 3: createLedgerStore validates transactions and manages Sync Queue l
     store.addTransaction({
       date: '2026-12-08',
       type: '支出',
-      category: '薪資',
+      merchant: '   ',
+      category: '飲食',
+      amount: 100,
+      paymentMethod: '現金',
+    }),
+  );
+  assert.throws(() =>
+    store.addTransaction({
+      date: '2026-12-08',
+      type: '支出',
+      merchant: '超商',
+      category: '   ',
       amount: 100,
       paymentMethod: '現金',
     }),
@@ -191,7 +203,8 @@ test('Slice 3: createLedgerStore validates transactions and manages Sync Queue l
     store.addTransaction({
       date: '2026/12/08',
       type: '支出',
-      category: '餐飲',
+      merchant: '超商',
+      category: '飲食',
       amount: 100,
       paymentMethod: '現金',
     }),
@@ -201,23 +214,26 @@ test('Slice 3: createLedgerStore validates transactions and manages Sync Queue l
   const tx1 = store.addTransaction({
     date: '2026-12-08',
     type: '支出',
-    category: '餐飲',
+    merchant: '  捷運早餐攤  ',
+    category: '飲食',
     amount: 185,
-    paymentMethod: '儲值卡',
+    paymentMethod: '數位扣款',
     note: '  捷運早餐  ',
   });
   assert.equal(tx1.id, 'tx-1');
+  assert.equal(tx1.merchant, '捷運早餐攤');
   assert.equal(tx1.note, '捷運早餐');
   assert.equal(tx1.syncStatus, 'pending');
-  assert.equal(store.getLastPaymentMethod(), '儲值卡');
+  assert.equal(store.getLastPaymentMethod(), '數位扣款');
   assert.equal(store.getQueue().length, 1);
 
   const tx2 = store.addTransaction({
     date: '2026-12-08',
     type: '收入',
+    merchant: '公司',
     category: '薪資',
     amount: 50000,
-    paymentMethod: '轉帳',
+    paymentMethod: '數位扣款',
     note: '',
   });
   assert.equal(store.getQueue().length, 2);
@@ -258,9 +274,10 @@ test('Slice 4: createLedgerStore merges remote month with queue by transaction d
   const novTx = store.addTransaction({
     date: '2026-11-29',
     type: '支出',
+    merchant: '台鐵',
     category: '交通',
     amount: 300,
-    paymentMethod: '儲值卡',
+    paymentMethod: '數位扣款',
     note: '跨月補記',
   });
 
@@ -268,7 +285,8 @@ test('Slice 4: createLedgerStore merges remote month with queue by transaction d
   const decTx1 = store.addTransaction({
     date: '2026-12-05',
     type: '支出',
-    category: '餐飲',
+    merchant: '便當店',
+    category: '飲食',
     amount: 200,
     paymentMethod: '現金',
     note: '午餐',
@@ -276,7 +294,8 @@ test('Slice 4: createLedgerStore merges remote month with queue by transaction d
   const decTx2 = store.addTransaction({
     date: '2026-12-08',
     type: '支出',
-    category: '購物',
+    merchant: 'UNIQLO',
+    category: '個人打理',
     amount: 600,
     paymentMethod: '信用卡',
     note: '外套',
@@ -289,7 +308,8 @@ test('Slice 4: createLedgerStore merges remote month with queue by transaction d
       id: decTx1.id,
       date: '2026-12-05',
       type: '支出',
-      category: '餐飲',
+      merchant: '便當店',
+      category: '飲食',
       amount: 200,
       paymentMethod: '現金',
       note: '午餐',
@@ -298,18 +318,20 @@ test('Slice 4: createLedgerStore merges remote month with queue by transaction d
       id: 'remote-inc-1',
       date: '2026-12-01',
       type: '收入',
+      merchant: '公司',
       category: '薪資',
       amount: 5000,
-      paymentMethod: '轉帳',
+      paymentMethod: '數位扣款',
       note: '十二月薪水',
     },
     {
       id: 'remote-exp-2',
       date: '2026-12-07',
       type: '支出',
-      category: '餐飲',
+      merchant: '八方雲集',
+      category: '飲食',
       amount: 200,
-      paymentMethod: '行動支付',
+      paymentMethod: '數位扣款',
       note: '晚餐',
     },
   ]);
@@ -320,7 +342,7 @@ test('Slice 4: createLedgerStore merges remote month with queue by transaction d
     [novTx.id, decTx2.id],
   );
 
-  // December view: expenses = 600 (購物) + 200 (餐飲 remote) + 200 (餐飲 decTx1) = 1000, income = 5000, balance = 4000
+  // December view: expenses = 600 (個人打理) + 200 (飲食 remote) + 200 (飲食 decTx1) = 1000, income = 5000, balance = 4000
   const decView = store.getMonthView('2026-12');
   assert.equal(decView.month, '2026-12');
   assert.equal(decView.totalExpense, 1000);
@@ -330,8 +352,8 @@ test('Slice 4: createLedgerStore merges remote month with queue by transaction d
   assert.equal(decView.pendingQueueCount, 1);
 
   assert.deepEqual(decView.expenseBreakdown, [
-    { category: '購物', amount: 600, percentage: 60 },
-    { category: '餐飲', amount: 400, percentage: 40 },
+    { category: '個人打理', amount: 600, percentage: 60 },
+    { category: '飲食', amount: 400, percentage: 40 },
   ]);
 
   // Sorted descending by date
@@ -390,7 +412,8 @@ test('Slice 5: createSyncEngine handles testConnection, text/plain POST, re-entr
                   id: 'tx-1',
                   date: '2026-12-08',
                   type: '支出',
-                  category: '餐飲',
+                  merchant: '老張麵店',
+                  category: '飲食',
                   amount: 120,
                   paymentMethod: '現金',
                   note: '牛肉麵',
@@ -435,7 +458,8 @@ test('Slice 5: createSyncEngine handles testConnection, text/plain POST, re-entr
   const tx1 = store.addTransaction({
     date: '2026-12-08',
     type: '支出',
-    category: '餐飲',
+    merchant: '老張麵店',
+    category: '飲食',
     amount: 120,
     paymentMethod: '現金',
     note: '牛肉麵',
@@ -452,9 +476,10 @@ test('Slice 5: createSyncEngine handles testConnection, text/plain POST, re-entr
   store.addTransaction({
     date: '2026-12-08',
     type: '支出',
+    merchant: '公車',
     category: '交通',
     amount: 30,
-    paymentMethod: '儲值卡',
+    paymentMethod: '數位扣款',
     note: '公車',
   });
 
@@ -488,7 +513,8 @@ test('Slice 5: createSyncEngine handles testConnection, text/plain POST, re-entr
   const tx3 = store.addTransaction({
     date: '2026-12-08',
     type: '支出',
-    category: '日用',
+    merchant: '全聯',
+    category: '居住日用',
     amount: 99,
     paymentMethod: '現金',
   });
@@ -575,9 +601,10 @@ test('Slice A: createLedgerStore supports updating queued items and updating/del
   const q1 = store.addTransaction({
     date: '2026-12-08',
     type: '支出',
-    category: '餐飲',
+    merchant: '豆漿店',
+    category: '飲食',
     amount: 185,
-    paymentMethod: '儲值卡',
+    paymentMethod: '數位扣款',
     note: '早餐',
   });
   store.markFailed([q1.id], 'Token 錯誤');
@@ -585,7 +612,8 @@ test('Slice A: createLedgerStore supports updating queued items and updating/del
   assert.throws(() => store.updateQueueItem('missing-id', {
     date: '2026-12-08',
     type: '支出',
-    category: '餐飲',
+    merchant: '豆漿店',
+    category: '飲食',
     amount: 200,
     paymentMethod: '現金',
     note: '',
@@ -594,11 +622,13 @@ test('Slice A: createLedgerStore supports updating queued items and updating/del
   const updatedQ1 = store.updateQueueItem(q1.id, {
     date: '2026-12-08',
     type: '支出',
+    merchant: '台鐵',
     category: '交通',
     amount: 250,
     paymentMethod: '信用卡',
     note: '  高鐵便當  ',
   });
+  assert.equal(updatedQ1.merchant, '台鐵');
   assert.equal(updatedQ1.category, '交通');
   assert.equal(updatedQ1.amount, 250);
   assert.equal(updatedQ1.paymentMethod, '信用卡');
@@ -612,7 +642,8 @@ test('Slice A: createLedgerStore supports updating queued items and updating/del
       id: 'remote-1',
       date: '2026-12-03',
       type: '支出',
-      category: '購物',
+      merchant: '百貨公司',
+      category: '個人打理',
       amount: 1200,
       paymentMethod: '信用卡',
       note: '衣服',
@@ -624,9 +655,10 @@ test('Slice A: createLedgerStore supports updating queued items and updating/del
     id: 'remote-1',
     date: '2026-11-30',
     type: '收入',
+    merchant: '接案客戶',
     category: '副業',
     amount: 3500,
-    paymentMethod: '轉帳',
+    paymentMethod: '數位扣款',
     note: '跨月調整',
   });
 
@@ -754,15 +786,17 @@ test('Slice E: createSyncEngine flushes create -> update -> delete in order with
   store.queueEditTransaction('sync-edit-ok', {
     date: '2026-12-05',
     type: '支出',
+    merchant: '捷運',
     category: '交通',
     amount: 220,
-    paymentMethod: '行動支付',
+    paymentMethod: '數位扣款',
     note: '更新後',
   });
   store.queueEditTransaction('sync-edit-missing', {
     date: '2026-12-07',
     type: '支出',
-    category: '購物',
+    merchant: '百貨',
+    category: '個人打理',
     amount: 350,
     paymentMethod: '信用卡',
     note: '補改不存在列',
@@ -770,7 +804,8 @@ test('Slice E: createSyncEngine flushes create -> update -> delete in order with
   const created = store.addTransaction({
     date: '2026-12-10',
     type: '支出',
-    category: '餐飲',
+    merchant: '咖啡廳',
+    category: '飲食',
     amount: 100,
     paymentMethod: '現金',
     note: '新消費',
@@ -849,9 +884,10 @@ test('Slice D: createLedgerStore supports offline-first edit/delete queue, coale
   const editedLegacy = store.queueEditTransaction('legacy-1', {
     date: '2026-12-02',
     type: '支出',
+    merchant: '捷運',
     category: '交通',
     amount: 110,
-    paymentMethod: '儲值卡',
+    paymentMethod: '數位扣款',
     note: '改過',
   });
   assert.equal(editedLegacy.op, 'create');
@@ -888,6 +924,7 @@ test('Slice D: createLedgerStore supports offline-first edit/delete queue, coale
   const qEdit1 = store.queueEditTransaction('sync-1', {
     date: '2026-11-30',
     type: '支出',
+    merchant: '捷運',
     category: '交通',
     amount: 250,
     paymentMethod: '現金',
@@ -900,6 +937,7 @@ test('Slice D: createLedgerStore supports offline-first edit/delete queue, coale
   const qEdit2 = store.queueEditTransaction('sync-1', {
     date: '2026-11-30',
     type: '支出',
+    merchant: '捷運',
     category: '交通',
     amount: 300,
     paymentMethod: '現金',
@@ -948,7 +986,8 @@ test('Slice D: createLedgerStore supports offline-first edit/delete queue, coale
   store.queueEditTransaction('sync-2', {
     date: '2026-12-06',
     type: '支出',
-    category: '日用',
+    merchant: '全聯',
+    category: '居住日用',
     amount: 450,
     paymentMethod: '現金',
     note: '先編輯',
@@ -1044,7 +1083,8 @@ test('Slice F: restoreQueueItem restores discarded create/update items and disca
   const created = store.addTransaction({
     date: '2026-12-10',
     type: '支出',
-    category: '餐飲',
+    merchant: '早餐店',
+    category: '飲食',
     amount: 120,
     paymentMethod: '現金',
     note: '早餐',
@@ -1084,9 +1124,10 @@ test('Slice F: restoreQueueItem restores discarded create/update items and disca
   store.queueEditTransaction('rem-1', {
     date: '2026-12-09',
     type: '支出',
+    merchant: '北捷',
     category: '交通',
     amount: 95,
-    paymentMethod: '儲值卡',
+    paymentMethod: '數位扣款',
     note: '改價',
   });
   const updateSnap = store.getQueue().find((i) => i.id === 'rem-1');
@@ -1152,4 +1193,196 @@ test('Slice G: computeMonthSlideDirection determines forward/backward/neutral sl
   assert.equal(computeMonthSlideDirection('2026-11', '2026-12'), 1);
   assert.equal(computeMonthSlideDirection('2026-12', '2026-11'), -1);
   assert.equal(computeMonthSlideDirection('2026-12', '2026-12'), 0);
+});
+
+test('Slice H: 6-field schema, legacy history compatibility, custom catalogs CRUD, merchant suggestions, filtering, and Settings sync', async () => {
+  let seq = 0;
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({
+    storage,
+    clock: () => `2026-12-11T01:00:0${++seq}.000Z`,
+    idGenerator: () => `h-${seq}`,
+  });
+
+  // 1. Legacy remote rows missing merchant and using legacy category/payment names load & aggregate cleanly
+  store.applyRemoteMonth('2026-12', [
+    {
+      id: 'leg-1',
+      date: '2026-12-01',
+      type: '支出',
+      category: '餐飲',
+      amount: 180,
+      paymentMethod: '儲值卡',
+      note: '舊資料無店家',
+    },
+    {
+      id: 'leg-2',
+      date: '2026-12-02',
+      type: '支出',
+      merchant: '50嵐',
+      category: '餐飲',
+      amount: 60,
+      paymentMethod: '現金',
+      note: '',
+    },
+  ]);
+
+  const legacyView = store.getMonthView('2026-12');
+  assert.equal(legacyView.transactions.length, 2);
+  assert.equal(legacyView.transactions[1].merchant, '');
+  assert.equal(legacyView.totalExpense, 240);
+  assert.deepEqual(legacyView.expenseBreakdown, [{ category: '餐飲', amount: 240, percentage: 100 }]);
+
+  // 2. Merchant is required on new transactions & edits, and persists through markSynced
+  assert.throws(() =>
+    store.addTransaction({
+      date: '2026-12-11',
+      type: '支出',
+      merchant: '',
+      category: '飲食',
+      amount: 100,
+      paymentMethod: '現金',
+    }),
+  );
+
+  const tx1 = store.addTransaction({
+    date: '2026-12-11',
+    type: '支出',
+    merchant: '全聯',
+    category: '居住日用',
+    amount: 320,
+    paymentMethod: '信用卡',
+    note: '日用品',
+  });
+  const tx2 = store.addTransaction({
+    date: '2026-12-11',
+    type: '支出',
+    merchant: '全聯',
+    category: '飲食',
+    amount: 150,
+    paymentMethod: '數位扣款',
+    note: '鮮奶',
+  });
+  store.markSynced([tx1.id]);
+
+  // 3. Merchant suggestions rank by frequency & recency across cache + queue
+  const suggestions = store.getMerchantSuggestions();
+  assert.equal(suggestions[0], '全聯');
+  assert.ok(suggestions.includes('50嵐'));
+  assert.equal(suggestions.includes(''), false);
+
+  // 4. Custom catalogs CRUD + guard against duplicates & deleting last item
+  assert.deepEqual(store.getCatalogs().expenseCategories, [
+    '飲食',
+    '交通',
+    '居住日用',
+    '運動娛樂',
+    '個人打理',
+    '固定與其他',
+  ]);
+  store.addCatalogItem('expenseCategories', '寵物毛孩');
+  assert.ok(store.getCatalogs().expenseCategories.includes('寵物毛孩'));
+  assert.throws(() => store.addCatalogItem('expenseCategories', '寵物毛孩'));
+
+  store.renameCatalogItem('expenseCategories', '寵物毛孩', '毛孩照護');
+  assert.ok(store.getCatalogs().expenseCategories.includes('毛孩照護'));
+  assert.equal(store.getCatalogs().expenseCategories.includes('寵物毛孩'), false);
+
+  // Custom payment method management + historical snapshot untouched on delete
+  store.addCatalogItem('paymentMethods', 'LINE Pay');
+  const customTx = store.addTransaction({
+    date: '2026-12-11',
+    type: '支出',
+    merchant: '寵物公園',
+    category: '毛孩照護',
+    amount: 490,
+    paymentMethod: 'LINE Pay',
+  });
+  store.deleteCatalogItem('expenseCategories', '毛孩照護');
+  store.deleteCatalogItem('paymentMethods', 'LINE Pay');
+  assert.equal(store.getCatalogs().expenseCategories.includes('毛孩照護'), false);
+  // Historical transaction retains original snapshot name
+  const viewAfterDel = store.getMonthView('2026-12');
+  const kept = viewAfterDel.transactions.find((t) => t.id === customTx.id);
+  assert.equal(kept.category, '毛孩照護');
+  assert.equal(kept.paymentMethod, 'LINE Pay');
+
+  // Cannot delete last remaining item
+  store.deleteCatalogItem('paymentMethods', '信用卡');
+  store.deleteCatalogItem('paymentMethods', '數位扣款');
+  assert.deepEqual(store.getCatalogs().paymentMethods, ['現金']);
+  assert.throws(() => store.deleteCatalogItem('paymentMethods', '現金'));
+
+  // 5. filterTransactions supports category + paymentMethod across current and legacy values
+  const filteredLegacy = filterTransactions(viewAfterDel.transactions, {
+    category: '餐飲',
+    paymentMethod: '儲值卡',
+  });
+  assert.deepEqual(
+    filteredLegacy.map((t) => t.id),
+    ['leg-1'],
+  );
+  const filteredAllCat = filterTransactions(viewAfterDel.transactions, {
+    category: '全部分類',
+    paymentMethod: '信用卡',
+  });
+  assert.deepEqual(
+    filteredAllCat.map((t) => t.id),
+    [tx1.id],
+  );
+
+  // 6. SyncEngine syncSettings & refreshMonth catalog ingestion
+  store.saveConfig({
+    gasUrl: 'https://script.google.com/macros/s/demo/exec',
+    token: 'tok-999',
+  });
+  const postedActions = [];
+  const engine = createSyncEngine({
+    store,
+    isOnline: () => true,
+    fetchImpl: async (url, options = {}) => {
+      if (url.includes('action=list')) {
+        return {
+          ok: true,
+          async json() {
+            return {
+              ok: true,
+              month: '2026-12',
+              transactions: [],
+              catalogs: {
+                expenseCategories: ['飲食', '醫療保健'],
+                incomeCategories: ['薪資'],
+                paymentMethods: ['現金', '銀行卡'],
+                updatedAt: '2099-01-01T00:00:00.000Z',
+              },
+            };
+          },
+        };
+      }
+      const body = JSON.parse(options.body);
+      postedActions.push(body.action || 'create');
+      if (Array.isArray(body.transactions)) {
+        return {
+          ok: true,
+          async json() {
+            return { ok: true, insertedIds: body.transactions.map((t) => t.id), duplicateIds: [] };
+          },
+        };
+      }
+      return {
+        ok: true,
+        async json() {
+          return { ok: true, action: body.action || 'saveSettings', updatedAt: '2026-12-11T01:25:00Z' };
+        },
+      };
+    },
+  });
+
+  const syncSetRes = await engine.syncSettings();
+  assert.equal(syncSetRes.ok, true);
+  assert.ok(postedActions.includes('saveSettings'));
+
+  await engine.refreshMonth('2026-12');
+  assert.deepEqual(store.getCatalogs().expenseCategories, ['飲食', '醫療保健']);
+  assert.deepEqual(store.getCatalogs().paymentMethods, ['現金', '銀行卡']);
 });

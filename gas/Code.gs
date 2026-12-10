@@ -8,7 +8,9 @@
  */
 
 const SHEET_NAME = 'Transactions';
-const HEADERS = ['ID', '日期', '類型', '分類', '金額', '付款方式', '備註', '同步時間'];
+const SETTINGS_SHEET_NAME = 'Settings';
+const HEADERS = ['ID', '日期', '類型', '分類', '金額', '付款方式', '備註', '同步時間', '店家／對象'];
+const SETTINGS_HEADERS = ['Key', 'Value', 'UpdatedAt'];
 const DEFAULT_TOKEN_PLACEHOLDER = 'REPLACE_WITH_YOUR_SECRET_TOKEN';
 const API_TOKEN = 'REPLACE_WITH_YOUR_SECRET_TOKEN';
 
@@ -17,6 +19,7 @@ const API_TOKEN = 'REPLACE_WITH_YOUR_SECRET_TOKEN';
  */
 function setupSheet() {
   const sheet = ensureTransactionsSheet_();
+  ensureSettingsSheet_();
   return {
     ok: true,
     sheetName: sheet.getName(),
@@ -58,11 +61,21 @@ function doGet(e) {
         });
       }
       const transactions = readMonthTransactions_(sheet, month);
+      const catalogs = readSettingsCatalogs_();
       return jsonResponse_({
         ok: true,
         action: 'list',
         month: month,
         transactions: transactions,
+        catalogs: catalogs,
+      });
+    }
+
+    if (action === 'settings') {
+      return jsonResponse_({
+        ok: true,
+        action: 'settings',
+        catalogs: readSettingsCatalogs_(),
       });
     }
 
@@ -127,6 +140,10 @@ function doPost(e) {
 
     if (action === 'delete') {
       return jsonResponse_(handleDelete_(sheet, payload));
+    }
+
+    if (action === 'saveSettings') {
+      return jsonResponse_(handleSaveSettings_(payload, syncTime));
     }
 
     const items = Array.isArray(payload.transactions)
@@ -225,11 +242,12 @@ function buildTransactionRowCells_(tx, amount, syncTime) {
   return [
     sanitizeCell_(String(tx.date || '')),
     sanitizeCell_(tx.type === '收入' ? '收入' : '支出'),
-    sanitizeCell_(String(tx.category || '其他')),
+    sanitizeCell_(String(tx.category || '固定與其他')),
     amount,
     sanitizeCell_(String(tx.paymentMethod || '現金')),
     sanitizeCell_(String(tx.note || '')),
     syncTime,
+    sanitizeCell_(String(tx.merchant || '').trim()),
   ];
 }
 
@@ -288,8 +306,111 @@ function ensureTransactionsSheet_() {
   if (sheet.getLastRow() === 0) {
     sheet.getRange(1, 1, 1, HEADERS.length).setValues([HEADERS]);
     sheet.setFrozenRows(1);
+  } else {
+    const col9Header = String(sheet.getRange(1, 9).getValue() || '').trim();
+    if (!col9Header) {
+      sheet.getRange(1, 9).setValue(HEADERS[8]);
+    }
   }
   return sheet;
+}
+
+function ensureSettingsSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(SETTINGS_SHEET_NAME);
+  if (!sheet) {
+    sheet = ss.insertSheet(SETTINGS_SHEET_NAME);
+  }
+  if (sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, SETTINGS_HEADERS.length).setValues([SETTINGS_HEADERS]);
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function sanitizeCatalogList_(list) {
+  if (!Array.isArray(list)) return null;
+  const seen = {};
+  const result = [];
+  for (var i = 0; i < list.length; i++) {
+    const item = String(list[i] || '').trim().slice(0, 30);
+    if (!item || seen[item]) continue;
+    seen[item] = true;
+    result.push(item);
+  }
+  return result.length > 0 ? result : null;
+}
+
+function readSettingsCatalogs_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName(SETTINGS_SHEET_NAME);
+  if (!sheet || sheet.getLastRow() <= 1) return null;
+
+  const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, SETTINGS_HEADERS.length).getValues();
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i][0] || '').trim() !== 'catalogs') continue;
+    try {
+      const parsed = JSON.parse(String(rows[i][1] || ''));
+      if (!parsed || typeof parsed !== 'object') return null;
+      return {
+        expenseCategories: sanitizeCatalogList_(parsed.expenseCategories),
+        incomeCategories: sanitizeCatalogList_(parsed.incomeCategories),
+        paymentMethods: sanitizeCatalogList_(parsed.paymentMethods),
+        updatedAt: String(parsed.updatedAt || rows[i][2] || ''),
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+  return null;
+}
+
+function handleSaveSettings_(payload, syncTime) {
+  const incoming = (payload && payload.catalogs) || {};
+  const expenseCategories = sanitizeCatalogList_(incoming.expenseCategories);
+  const incomeCategories = sanitizeCatalogList_(incoming.incomeCategories);
+  const paymentMethods = sanitizeCatalogList_(incoming.paymentMethods);
+  if (!expenseCategories || !incomeCategories || !paymentMethods) {
+    return {
+      ok: false,
+      error: 'INVALID_CATALOGS',
+      message: '支出分類、收入分類與支付方式皆須至少保留 1 個有效項目',
+    };
+  }
+
+  const sheet = ensureSettingsSheet_();
+  const updatedAt = String(incoming.updatedAt || new Date().toISOString());
+  const serialized = JSON.stringify({
+    expenseCategories: expenseCategories,
+    incomeCategories: incomeCategories,
+    paymentMethods: paymentMethods,
+    updatedAt: updatedAt,
+  });
+
+  const lastRow = sheet.getLastRow();
+  let targetRow = -1;
+  if (lastRow > 1) {
+    const keys = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+    for (var i = 0; i < keys.length; i++) {
+      if (String(keys[i][0] || '').trim() === 'catalogs') {
+        targetRow = i + 2;
+        break;
+      }
+    }
+  }
+
+  const rowValues = ['catalogs', serialized, syncTime];
+  if (targetRow === -1) {
+    sheet.getRange(lastRow + 1, 1, 1, SETTINGS_HEADERS.length).setValues([rowValues]);
+  } else {
+    sheet.getRange(targetRow, 1, 1, SETTINGS_HEADERS.length).setValues([rowValues]);
+  }
+
+  return {
+    ok: true,
+    action: 'saveSettings',
+    updatedAt: updatedAt,
+  };
 }
 
 /**
@@ -357,11 +478,12 @@ function readMonthTransactions_(sheet, month) {
       id: id,
       date: dateStr,
       type: String(row[2] || '支出').trim() === '收入' ? '收入' : '支出',
-      category: String(row[3] || '其他').trim(),
+      category: String(row[3] || '固定與其他').trim(),
       amount: Math.round(Number(row[4]) || 0),
       paymentMethod: String(row[5] || '現金').trim(),
       note: String(row[6] || ''),
       syncedAt: normalizeTimestampCell_(row[7], tz),
+      merchant: String(row[8] || '').trim(),
     });
   }
 

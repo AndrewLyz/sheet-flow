@@ -78,6 +78,10 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="pager-track"'));
   assert.ok(html.includes('id="glass-tab-lens"'));
   assert.equal(html.includes('data-quick-date'), false, 'Quick-date pills removed; default date is today');
+  assert.ok(html.includes('id="edit-merchant"'));
+  assert.ok(html.includes('id="merchant-chips"'));
+  assert.ok(html.includes('id="ledger-filter-bar"'));
+  assert.ok(html.includes('id="catalog-manager"'));
 
   assert.equal(/\b(?:href|src)\s*=\s*["']\/(?!\/)/i.test(html), false, 'Root-relative path forbidden in index.html');
   assert.equal(/https?:\/\/cdn\./i.test(html), false, 'External CDN forbidden');
@@ -134,9 +138,11 @@ test('Slice 6: gas/Code.gs implements setupSheet, LockService, token auth, ping,
   assert.ok(gs.includes('PropertiesService.getScriptProperties'));
   assert.ok(gs.includes('API_TOKEN'));
   assert.ok(gs.includes('Transactions'));
-  for (const col of ['ID', '日期', '類型', '分類', '金額', '付款方式', '備註', '同步時間']) {
+  for (const col of ['ID', '日期', '類型', '分類', '金額', '付款方式', '備註', '同步時間', '店家／對象']) {
     assert.ok(gs.includes(col), `Missing GAS header: ${col}`);
   }
+  assert.ok(gs.includes('Settings'));
+  assert.ok(gs.includes('saveSettings'));
   assert.ok(gs.includes('ping'));
   assert.ok(gs.includes('list'));
   assert.ok(gs.includes('sanitizeCell_'));

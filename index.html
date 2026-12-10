@@ -74,6 +74,12 @@
               </div>
             </div>
 
+            <div id="ledger-filter-bar" class="ledger-filter-bar" aria-label="明細篩選">
+              <div id="ledger-cat-filters" class="filter-chip-row" role="group" aria-label="依分類篩選"></div>
+              <div id="ledger-pay-filters" class="filter-chip-row" role="group" aria-label="依支付方式篩選"></div>
+              <div id="ledger-filter-summary" class="filter-banner" hidden></div>
+            </div>
+
             <div id="tx-groups" class="tx-groups"></div>
           </section>
 
@@ -160,9 +166,22 @@
             </div>
           </div>
 
+          <div class="merchant-bar">
+            <input
+              id="edit-merchant"
+              type="text"
+              class="merchant-input"
+              maxlength="60"
+              placeholder="店家／對象（必填，例如：全聯、房東）"
+              autocomplete="off"
+              required
+            >
+            <div id="merchant-chips" class="merchant-chips" role="group" aria-label="常用店家／對象"></div>
+          </div>
+
           <div id="sheet-cat-grid" class="sheet-cat-grid" role="radiogroup" aria-label="選擇分類"></div>
 
-          <div id="sheet-payment-pills" class="pill-row" role="radiogroup" aria-label="選擇付款方式"></div>
+          <div id="sheet-payment-pills" class="pill-row" role="radiogroup" aria-label="選擇支付方式"></div>
 
           <div class="meta-bar">
             <input id="edit-date" type="date" class="date-native-input" required aria-label="交易日期">
@@ -254,6 +273,23 @@
             <div id="connection-result" class="connection-result" role="status" aria-live="polite" hidden></div>
           </form>
 
+          <section id="catalog-manager" class="inset-group catalog-manager" aria-label="分類與支付方式管理">
+            <div class="settings-row">
+              <span class="settings-label">分類與支付方式管理（同步保存至試算表）</span>
+              <div id="catalog-seg" class="segmented catalog-seg" data-index="0" role="tablist" aria-label="選擇管理項目">
+                <div class="segmented-thumb"></div>
+                <button type="button" class="segmented-btn catalog-seg-btn is-active" data-catalog-kind="expenseCategories" role="tab" aria-selected="true">支出分類</button>
+                <button type="button" class="segmented-btn catalog-seg-btn" data-catalog-kind="incomeCategories" role="tab" aria-selected="false">收入分類</button>
+                <button type="button" class="segmented-btn catalog-seg-btn" data-catalog-kind="paymentMethods" role="tab" aria-selected="false">支付方式</button>
+              </div>
+              <form id="catalog-add-form" class="token-row" novalidate>
+                <input id="catalog-add-input" type="text" maxlength="20" class="text-input" placeholder="輸入新項目名稱…" autocomplete="off">
+                <button type="submit" id="catalog-add-btn" class="ios-secondary-chip">新增</button>
+              </form>
+            </div>
+            <div id="catalog-items-list" class="catalog-items-list"></div>
+          </section>
+
           <section class="inset-group">
             <div class="settings-row">
               <span class="settings-label">記帳原則與本機資料</span>
@@ -269,7 +305,7 @@
           </section>
 
           <div class="version-footer">
-            <p id="app-version" class="app-version">SheetFlow v0.04.0.0</p>
+            <p id="app-version" class="app-version">SheetFlow v0.05.0.0</p>
             <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
           </div>
         </div>
