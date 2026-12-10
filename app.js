@@ -622,29 +622,30 @@ export function createLedgerStore({
     writePendingRenames(next);
   }
 
+  function rewriteTxField(tx, kind, oldName, newName) {
+    if (!isPlainObject(tx)) return tx;
+    if (kind === 'expenseCategories') {
+      if (tx.type !== TX_TYPE.income && tx.category === oldName) {
+        return { ...tx, category: newName };
+      }
+    } else if (kind === 'incomeCategories') {
+      if (tx.type === TX_TYPE.income && tx.category === oldName) {
+        return { ...tx, category: newName };
+      }
+    } else if (kind === 'paymentMethods') {
+      if (tx.paymentMethod === oldName) {
+        return { ...tx, paymentMethod: newName };
+      }
+    } else if (kind === 'merchants') {
+      if (tx.merchant === oldName) {
+        return { ...tx, merchant: newName };
+      }
+    }
+    return tx;
+  }
+
   function applyLocalCascadeRename(kind, oldName, newName) {
     if (!oldName || !newName || oldName === newName) return;
-    const rewriteTx = (tx) => {
-      if (!isPlainObject(tx)) return tx;
-      if (kind === 'expenseCategories') {
-        if (tx.type !== TX_TYPE.income && tx.category === oldName) {
-          return { ...tx, category: newName };
-        }
-      } else if (kind === 'incomeCategories') {
-        if (tx.type === TX_TYPE.income && tx.category === oldName) {
-          return { ...tx, category: newName };
-        }
-      } else if (kind === 'paymentMethods') {
-        if (tx.paymentMethod === oldName) {
-          return { ...tx, paymentMethod: newName };
-        }
-      } else if (kind === 'merchants') {
-        if (tx.merchant === oldName) {
-          return { ...tx, merchant: newName };
-        }
-      }
-      return tx;
-    };
 
     const cache = readRemoteCache();
     let cacheChanged = false;
@@ -655,7 +656,7 @@ export function createLedgerStore({
         continue;
       }
       nextCache[month] = rows.map((row) => {
-        const updated = rewriteTx(row);
+        const updated = rewriteTxField(row, kind, oldName, newName);
         if (updated !== row) cacheChanged = true;
         return updated;
       });
@@ -665,7 +666,7 @@ export function createLedgerStore({
     const queue = readQueue();
     let queueChanged = false;
     const nextQueue = queue.map((item) => {
-      const updated = rewriteTx(item);
+      const updated = rewriteTxField(item, kind, oldName, newName);
       if (updated !== item) queueChanged = true;
       return updated;
     });
@@ -1224,7 +1225,7 @@ export function createLedgerStore({
       if (!isPlainObject(row) || !row.id) continue;
       const id = String(row.id);
       remoteIds.add(id);
-      normalized.push({
+      let entry = {
         id,
         date: String(row.date || ''),
         type: row.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense,
@@ -1236,7 +1237,11 @@ export function createLedgerStore({
         syncStatus: SYNC_STATUS.synced,
         lastError: '',
         createdAt: String(row.syncedAt || row.createdAt || row.date || ''),
-      });
+      };
+      for (const rename of getPendingRenames()) {
+        entry = rewriteTxField(entry, rename.kind, rename.oldName, rename.newName);
+      }
+      normalized.push(entry);
     }
 
     const cache = readRemoteCache();
@@ -1630,13 +1635,24 @@ export function createSyncEngine({
       let syncedCount = 0;
       let firstFailure = null;
 
+      // 先於 create/update 補傳既有的批次更名，避免更名後再以舊名稱記的新交易被誤改
+      if (store.getPendingRenames().length > 0) {
+        const renameRes = await syncPendingRenames();
+        if (!renameRes.ok && !renameRes.skipped) {
+          if (renameRes.offline) {
+            return { ...renameRes, syncedCount };
+          }
+          if (!firstFailure) firstFailure = renameRes;
+        }
+      }
+
       const createRes = await flushCreateBatch(creates);
       syncedCount += createRes.syncedCount || 0;
       if (!createRes.ok) {
         if (createRes.offline) {
           return { ...createRes, syncedCount };
         }
-        firstFailure = createRes;
+        if (!firstFailure) firstFailure = createRes;
       }
 
       for (const item of [...updates, ...deletes]) {
@@ -1650,17 +1666,18 @@ export function createSyncEngine({
         }
       }
 
-      if (pendingRenames.length > 0) {
-        const renameRes = await syncPendingRenames();
-        if (!renameRes.ok && !renameRes.skipped) {
-          if (renameRes.offline) {
-            return { ...renameRes, syncedCount };
+      // 交易上傳期間若有併發新增的更名請求，補送剩餘 pendingRenames
+      if (!firstFailure && store.getPendingRenames().length > 0) {
+        const trailingRenameRes = await syncPendingRenames();
+        if (!trailingRenameRes.ok && !trailingRenameRes.skipped) {
+          if (trailingRenameRes.offline) {
+            return { ...trailingRenameRes, syncedCount };
           }
-          if (!firstFailure) firstFailure = renameRes;
+          firstFailure = trailingRenameRes;
         }
       }
 
-      if (store.getCatalogs().dirty || catalogsDirty) {
+      if (store.getCatalogs().dirty) {
         const settingsRes = await syncSettings();
         if (!settingsRes.ok && !settingsRes.skipped) {
           if (settingsRes.offline) {
@@ -1705,7 +1722,7 @@ export function createSyncEngine({
       };
     }
 
-    await syncPending();
+    const syncRes = await syncPending();
 
     const { gasUrl, token } = store.getConfig();
     try {
@@ -1723,6 +1740,20 @@ export function createSyncEngine({
       store.applyRemoteMonth(month, data.transactions);
       if (data.catalogs) {
         store.applyRemoteCatalogs(data.catalogs);
+      }
+      if (
+        !syncRes.ok &&
+        !syncRes.skipped &&
+        ['OUTDATED_GAS', 'RENAME_SYNC_FAILED', 'SETTINGS_SYNC_FAILED', 'UNAUTHORIZED'].includes(
+          syncRes.error,
+        )
+      ) {
+        return {
+          ok: false,
+          error: syncRes.error,
+          message: syncRes.message || '部分設定或歷史更名同步失敗',
+          view: store.getMonthView(month),
+        };
       }
       return { ok: true, view: store.getMonthView(month) };
     } catch {
@@ -3017,6 +3048,7 @@ function initBrowserApp() {
 
     const isMerchantsTab = state.catalogTab === 'merchants';
     if (els.catalogAddInput) {
+      els.catalogAddInput.maxLength = isMerchantsTab ? 60 : 20;
       els.catalogAddInput.placeholder = isMerchantsTab
         ? '新增常用店家名稱…'
         : state.catalogTab === 'paymentMethods'
@@ -3062,13 +3094,22 @@ function initBrowserApp() {
             } else {
               store.renameCatalogItem(state.catalogTab, name, nextVal);
             }
-            if (state.catalogTab === 'expenseCategories' || state.catalogTab === 'incomeCategories') {
+            if (state.catalogTab === 'expenseCategories') {
               if (state.filterCategory === name) state.filterCategory = trimmedNext;
               if (state.ledgerFilterCategory === name) state.ledgerFilterCategory = trimmedNext;
-              if (state.sheetCategory === name) state.sheetCategory = trimmedNext;
+              if (state.sheetType === TX_TYPE.expense && state.sheetCategory === name) {
+                state.sheetCategory = trimmedNext;
+              }
+            } else if (state.catalogTab === 'incomeCategories') {
+              if (state.ledgerFilterCategory === name) state.ledgerFilterCategory = trimmedNext;
+              if (state.sheetType === TX_TYPE.income && state.sheetCategory === name) {
+                state.sheetCategory = trimmedNext;
+              }
             } else if (state.catalogTab === 'paymentMethods') {
               if (state.ledgerFilterPayment === name) state.ledgerFilterPayment = trimmedNext;
               if (state.sheetPayment === name) state.sheetPayment = trimmedNext;
+            } else if (isMerchantsTab && els.editMerchant && els.editMerchant.value.trim() === name) {
+              els.editMerchant.value = trimmedNext;
             }
             state.editingCatalogName = null;
             renderCatalogManager();

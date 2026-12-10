@@ -1618,23 +1618,96 @@ test('Slice K: merchant history CRUD, hidden tombstones, cascading rename across
   assert.ok(settingsCall.catalogs.merchants.includes('Starbucks'));
   assert.ok(settingsCall.catalogs.hiddenMerchants.includes('迷客夏'));
 
-  // 5. Outdated GAS lacking action:'bulkRename' preserves rename queue
+  // 5. Outdated GAS lacking action:'bulkRename' preserves rename queue AND refreshMonth preserves renamed view
   store.renameMerchantHistory('Starbucks', '星巴克Reserve');
   assert.equal(store.getPendingRenames().length, 1);
+
+  // Offline rename followed by post-rename tx using old name flushes bulkRename BEFORE create
+  store.addMerchantHistory('小七');
+  store.renameMerchantHistory('小七', '7-ELEVEN');
+  store.addTransaction({
+    date: '2026-12-11',
+    type: '支出',
+    merchant: '小七',
+    category: '外食',
+    amount: 45,
+    paymentMethod: '現金',
+  });
+  const orderedActions = [];
+  const orderEngine = createSyncEngine({
+    store,
+    isOnline: () => true,
+    fetchImpl: async (_url, options = {}) => {
+      const body = JSON.parse(options.body);
+      orderedActions.push(Array.isArray(body.transactions) ? 'create' : body.action);
+      if (Array.isArray(body.transactions)) {
+        return {
+          ok: true,
+          async json() {
+            return { ok: true, insertedIds: body.transactions.map((t) => t.id), duplicateIds: [] };
+          },
+        };
+      }
+      return {
+        ok: true,
+        async json() {
+          return { ok: true, action: body.action || 'saveSettings', updatedAt: '2026-12-11T02:15:00Z' };
+        },
+      };
+    },
+  });
+  await orderEngine.syncPending();
+  assert.equal(orderedActions.indexOf('bulkRename') < orderedActions.indexOf('create'), true);
+
+  // Merge rename into existing merchant deduplicates and sums frequency cleanly
+  store.addMerchantHistory('全家');
+  store.renameMerchantHistory('7-ELEVEN', '全家');
+  assert.equal(store.getMerchantSuggestions(20).filter((m) => m === '全家').length, 1);
+
   const outdatedEngine = createSyncEngine({
     store,
     isOnline: () => true,
-    fetchImpl: async () => ({
-      ok: true,
-      async json() {
-        return { ok: true, insertedIds: [], duplicateIds: [] };
-      },
-    }),
+    fetchImpl: async (url) => {
+      if (url.includes('action=list')) {
+        return {
+          ok: true,
+          async json() {
+            return {
+              ok: true,
+              month: '2026-12',
+              transactions: [
+                {
+                  id: 'rem-exp',
+                  date: '2026-12-05',
+                  type: '支出',
+                  merchant: '7-ELEVEN',
+                  category: '外食',
+                  amount: 165,
+                  paymentMethod: 'VISA卡',
+                },
+              ],
+            };
+          },
+        };
+      }
+      return {
+        ok: true,
+        async json() {
+          return { ok: true, insertedIds: [], duplicateIds: [] };
+        },
+      };
+    },
   });
   const outdatedRenameRes = await outdatedEngine.syncPending();
   assert.equal(outdatedRenameRes.ok, false);
   assert.equal(outdatedRenameRes.error, 'OUTDATED_GAS');
   assert.equal(store.getPendingRenames().length, 1);
+
+  const refreshAfterFail = await outdatedEngine.refreshMonth('2026-12');
+  assert.equal(refreshAfterFail.ok, false);
+  assert.equal(refreshAfterFail.error, 'OUTDATED_GAS');
+  // Still-pending rename keeps local view updated to '全家' even after remote list pull
+  assert.equal(refreshAfterFail.view.transactions.find((t) => t.id === 'rem-exp').merchant, '全家');
 
   // 6. Remote Settings ingestion syncs merchants and hiddenMerchants
   store.applyRemoteCatalogs(

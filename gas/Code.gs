@@ -331,7 +331,9 @@ function handleBulkRename_(sheet, payload, syncTime) {
       syncOut.push([syncTime]);
       updatedCount++;
     } else {
-      colOut.push([row[colIdx]]);
+      const preserved =
+        typeof row[colIdx] === 'string' ? sanitizeCell_(row[colIdx]) : row[colIdx];
+      colOut.push([preserved]);
       syncOut.push([row[7]]);
     }
   }
