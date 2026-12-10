@@ -18,6 +18,7 @@ import {
   computeMonthSlideDirection,
   reorderListItem,
   computeDragTargetIndex,
+  toggleAmountPrivacy,
   filterTransactions,
   createLedgerStore,
   createSyncEngine,
@@ -187,16 +188,6 @@ test('Slice 3: createLedgerStore validates transactions and manages Sync Queue l
     store.addTransaction({
       date: '2026-12-08',
       type: '支出',
-      merchant: '   ',
-      category: '飲食',
-      amount: 100,
-      paymentMethod: '現金',
-    }),
-  );
-  assert.throws(() =>
-    store.addTransaction({
-      date: '2026-12-08',
-      type: '支出',
       merchant: '超商',
       category: '   ',
       amount: 100,
@@ -241,6 +232,18 @@ test('Slice 3: createLedgerStore validates transactions and manages Sync Queue l
     note: '',
   });
   assert.equal(store.getQueue().length, 2);
+
+  // Optional merchant trims whitespace cleanly to ''
+  const blankMerchantTx = store.addTransaction({
+    date: '2026-12-08',
+    type: '支出',
+    merchant: '   ',
+    category: '飲食',
+    amount: 100,
+    paymentMethod: '現金',
+  });
+  assert.equal(blankMerchantTx.merchant, '');
+  store.discardQueueItem(blankMerchantTx.id);
 
   // markFailed & retryQueueItem
   store.markFailed([tx1.id], 'Token 驗證失敗');
@@ -1268,17 +1271,17 @@ test('Slice H: 6-field schema, legacy history compatibility, custom catalogs CRU
   assert.equal(legacyView.totalExpense, 240);
   assert.deepEqual(legacyView.expenseBreakdown, [{ category: '餐飲', amount: 240, percentage: 100 }]);
 
-  // 2. Merchant is required on new transactions & edits, and persists through markSynced
-  assert.throws(() =>
-    store.addTransaction({
-      date: '2026-12-11',
-      type: '支出',
-      merchant: '',
-      category: '飲食',
-      amount: 100,
-      paymentMethod: '現金',
-    }),
-  );
+  // 2. Merchant is optional on new transactions & edits, and persists through markSynced
+  const emptyMerchantTx = store.addTransaction({
+    date: '2026-12-11',
+    type: '支出',
+    merchant: '',
+    category: '飲食',
+    amount: 100,
+    paymentMethod: '現金',
+  });
+  assert.equal(emptyMerchantTx.merchant, '');
+  store.discardQueueItem(emptyMerchantTx.id);
 
   const tx1 = store.addTransaction({
     date: '2026-12-11',
@@ -1811,4 +1814,50 @@ test('Slice L: reorderListItem and store.reorderCatalogItem reorder catalogs, pe
   assert.equal(computeDragTargetIndex({ fromIndex: 0, draggedCenterY: 165, rowRects: rects }), 3);
   assert.equal(computeDragTargetIndex({ fromIndex: 2, draggedCenterY: 15, rowRects: rects }), 0);
   assert.equal(computeDragTargetIndex({ fromIndex: 2, draggedCenterY: 60, rowRects: rects }), 1);
+});
+
+test('Slice M: toggleAmountPrivacy toggles expense, income, and all visibility and persists in store prefs', () => {
+  // Expense eye only toggles hideExpense
+  assert.deepEqual(toggleAmountPrivacy({ hideExpense: false, hideIncome: false }, 'expense'), {
+    hideExpense: true,
+    hideIncome: false,
+  });
+  assert.deepEqual(toggleAmountPrivacy({ hideExpense: true, hideIncome: true }, 'expense'), {
+    hideExpense: false,
+    hideIncome: true,
+  });
+
+  // Income eye only toggles hideIncome
+  assert.deepEqual(toggleAmountPrivacy({ hideExpense: false, hideIncome: false }, 'income'), {
+    hideExpense: false,
+    hideIncome: true,
+  });
+  assert.deepEqual(toggleAmountPrivacy({ hideExpense: true, hideIncome: true }, 'income'), {
+    hideExpense: true,
+    hideIncome: false,
+  });
+
+  // Balance / all master eye hides all unless both are already hidden
+  assert.deepEqual(toggleAmountPrivacy({ hideExpense: false, hideIncome: false }, 'all'), {
+    hideExpense: true,
+    hideIncome: true,
+  });
+  assert.deepEqual(toggleAmountPrivacy({ hideExpense: true, hideIncome: false }, 'all'), {
+    hideExpense: true,
+    hideIncome: true,
+  });
+  assert.deepEqual(toggleAmountPrivacy({ hideExpense: true, hideIncome: true }, 'all'), {
+    hideExpense: false,
+    hideIncome: false,
+  });
+
+  // Persist privacy prefs in store
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage });
+  assert.deepEqual(store.getPrivacyPrefs(), { hideExpense: false, hideIncome: false });
+  store.setPrivacyPrefs({ hideExpense: true, hideIncome: false });
+  assert.deepEqual(createLedgerStore({ storage }).getPrivacyPrefs(), {
+    hideExpense: true,
+    hideIncome: false,
+  });
 });

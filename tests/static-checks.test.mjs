@@ -85,6 +85,10 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="settings-tab-seg"'));
   assert.ok(html.includes('id="settings-pager-track"'));
   assert.ok(html.includes('data-catalog-kind="merchants"'));
+  assert.ok(html.includes('id="toggle-hide-expense"'));
+  assert.ok(html.includes('id="toggle-hide-income"'));
+  assert.ok(html.includes('id="toggle-hide-all"'));
+  assert.doesNotMatch(html, /id="edit-merchant"[^>]*\brequired\b/);
 
   assert.equal(/\b(?:href|src)\s*=\s*["']\/(?!\/)/i.test(html), false, 'Root-relative path forbidden in index.html');
   assert.equal(/https?:\/\/cdn\./i.test(html), false, 'External CDN forbidden');

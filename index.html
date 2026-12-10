@@ -61,15 +61,24 @@
 
             <div id="ledger-summary-strip" class="compact-strip" aria-label="本月收支摘要">
               <div class="strip-cell">
-                <span class="metric-label">本月支出</span>
+                <div class="metric-head">
+                  <span class="metric-label">本月支出</span>
+                  <button type="button" id="toggle-hide-expense" class="privacy-eye-btn" data-privacy-toggle="expense" aria-label="隱藏支出金額" aria-pressed="false"></button>
+                </div>
                 <strong id="summary-expense" class="metric-val tabular">NT$ 0</strong>
               </div>
               <div class="strip-cell">
-                <span class="metric-label">本月收入</span>
+                <div class="metric-head">
+                  <span class="metric-label">本月收入</span>
+                  <button type="button" id="toggle-hide-income" class="privacy-eye-btn" data-privacy-toggle="income" aria-label="隱藏收入金額" aria-pressed="false"></button>
+                </div>
                 <strong id="summary-income" class="metric-val tabular is-income">NT$ 0</strong>
               </div>
               <div class="strip-cell">
-                <span class="metric-label">本月結餘</span>
+                <div class="metric-head">
+                  <span class="metric-label">本月結餘</span>
+                  <button type="button" id="toggle-hide-all" class="privacy-eye-btn" data-privacy-toggle="all" aria-label="隱藏全部收支金額" aria-pressed="false"></button>
+                </div>
                 <strong id="summary-balance" class="metric-val tabular">NT$ 0</strong>
               </div>
             </div>
@@ -172,9 +181,8 @@
               type="text"
               class="merchant-input"
               maxlength="60"
-              placeholder="店家／對象（必填，例如：全聯、房東）"
+              placeholder="店家／對象（選填，例如：全聯、房東）"
               autocomplete="off"
-              required
             >
             <div id="merchant-chips" class="merchant-chips" role="group" aria-label="常用店家／對象"></div>
           </div>
@@ -324,7 +332,7 @@
               </section>
 
               <div class="version-footer">
-                <p id="app-version" class="app-version">SheetFlow v0.06.0.2</p>
+                <p id="app-version" class="app-version">SheetFlow v0.06.0.3</p>
                 <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
               </div>
             </div>

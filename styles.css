@@ -492,11 +492,40 @@ button:active:not(:disabled) {
 }
 
 .strip-cell {
-  padding: 11px 10px;
+  padding: 11px 8px;
   display: flex;
   flex-direction: column;
   gap: 3px;
   position: relative;
+}
+
+.metric-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.privacy-eye-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+  transition: color 140ms ease, background-color 140ms ease;
+}
+
+.privacy-eye-btn:hover {
+  color: var(--text-secondary);
+}
+
+.privacy-eye-btn.is-hidden-active {
+  color: var(--blue);
+  background: var(--blue-tint);
 }
 
 .strip-cell + .strip-cell::before {

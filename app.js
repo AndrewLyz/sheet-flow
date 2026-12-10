@@ -3,7 +3,8 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.06.0.2';
+export const APP_VERSION = '0.06.0.3';
+export const MASKED_AMOUNT = '＊＊＊＊';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
   '飲食',
@@ -334,11 +335,26 @@ function validateConfigInput(rawConfig) {
 }
 
 /**
+ * 切換明細頁摘要金額隱私狀態（分別隱藏支出、收入或全部隱藏／顯示）。
+ */
+export function toggleAmountPrivacy(current = {}, target = 'all') {
+  const hideExpense = Boolean(current?.hideExpense);
+  const hideIncome = Boolean(current?.hideIncome);
+  if (target === 'expense') {
+    return { hideExpense: !hideExpense, hideIncome };
+  }
+  if (target === 'income') {
+    return { hideExpense, hideIncome: !hideIncome };
+  }
+  const nextAllHidden = !(hideExpense && hideIncome);
+  return { hideExpense: nextAllHidden, hideIncome: nextAllHidden };
+}
+
+/**
  * 驗證並正規化記帳紀錄欄位，供新增與編輯共用。
  */
 function validateTransactionFields(
   { date, type, merchant = '', category, amount, paymentMethod, note = '' },
-  { allowEmptyMerchant = false } = {},
 ) {
   if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     throw new Error('交易日期格式須為 YYYY-MM-DD');
@@ -347,9 +363,6 @@ function validateTransactionFields(
     throw new Error('收支類型僅限支出或收入');
   }
   const cleanMerchant = typeof merchant === 'string' ? merchant.trim().slice(0, 60) : '';
-  if (!allowEmptyMerchant && !cleanMerchant) {
-    throw new Error('請輸入店家／對象名稱');
-  }
   const cleanCategory = typeof category === 'string' ? category.trim().slice(0, 30) : '';
   if (!cleanCategory) {
     throw new Error('請選擇支出／收入分類');
@@ -1002,6 +1015,25 @@ export function createLedgerStore({
     writeJson(storage, STORAGE_KEYS.prefs, { ...prefs, lastPaymentMethod: method });
   }
 
+  function getPrivacyPrefs() {
+    const prefs = getPrefs();
+    return {
+      hideExpense: Boolean(prefs.hideExpense),
+      hideIncome: Boolean(prefs.hideIncome),
+    };
+  }
+
+  function setPrivacyPrefs({ hideExpense = false, hideIncome = false } = {}) {
+    const prefs = getPrefs();
+    const next = {
+      ...prefs,
+      hideExpense: Boolean(hideExpense),
+      hideIncome: Boolean(hideIncome),
+    };
+    writeJson(storage, STORAGE_KEYS.prefs, next);
+    return { hideExpense: next.hideExpense, hideIncome: next.hideIncome };
+  }
+
   function normalizeQueueItem(item) {
     const op =
       item?.op === QUEUE_OP.update || item?.op === QUEUE_OP.delete
@@ -1406,6 +1438,8 @@ export function createLedgerStore({
     clearConfig,
     getLastPaymentMethod,
     setLastPaymentMethod,
+    getPrivacyPrefs,
+    setPrivacyPrefs,
     getCatalogs,
     addCatalogItem,
     renameCatalogItem,
@@ -2236,6 +2270,7 @@ function initBrowserApp() {
     catalogTab: 'expenseCategories',
     editingCatalogName: null,
     settingsTabIndex: 0,
+    privacy: store.getPrivacyPrefs(),
     isSyncing: false,
     editingTx: null,
     sheetType: TX_TYPE.expense,
@@ -2273,6 +2308,9 @@ function initBrowserApp() {
     summaryExpense: document.getElementById('summary-expense'),
     summaryIncome: document.getElementById('summary-income'),
     summaryBalance: document.getElementById('summary-balance'),
+    toggleHideExpense: document.getElementById('toggle-hide-expense'),
+    toggleHideIncome: document.getElementById('toggle-hide-income'),
+    toggleHideAll: document.getElementById('toggle-hide-all'),
     txGroups: document.getElementById('tx-groups'),
     breakdownHint: document.getElementById('breakdown-hint'),
     donutSvg: document.getElementById('donut-svg'),
@@ -2334,6 +2372,68 @@ function initBrowserApp() {
     checkUpdateBtn: document.getElementById('check-update-btn'),
     appVersion: document.getElementById('app-version'),
   };
+
+  const EYE_OPEN_SVG =
+    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>';
+  const EYE_OFF_SVG =
+    '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-6.5 0-10-7-10-7a18.4 18.4 0 0 1 5.06-5.94"/><path d="M9.9 4.24A10.9 10.9 0 0 1 12 4c6.5 0 10 7 10 7a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
+
+  function formatExpenseAmount(amount) {
+    return state.privacy.hideExpense ? `NT$ ${MASKED_AMOUNT}` : `NT$ ${formatCurrency(amount)}`;
+  }
+
+  function formatIncomeAmount(amount) {
+    return state.privacy.hideIncome ? `NT$ ${MASKED_AMOUNT}` : `NT$ ${formatCurrency(amount)}`;
+  }
+
+  function formatBalanceAmount(amount) {
+    return state.privacy.hideExpense || state.privacy.hideIncome
+      ? `NT$ ${MASKED_AMOUNT}`
+      : formatSignedCurrency(amount);
+  }
+
+  function formatTxSignedAmount(tx) {
+    const isInc = tx.type === TX_TYPE.income;
+    const isMasked = isInc ? state.privacy.hideIncome : state.privacy.hideExpense;
+    return `${isInc ? '+' : '-'}NT$ ${isMasked ? MASKED_AMOUNT : formatCurrency(tx.amount)}`;
+  }
+
+  function formatTxRawAmount(type, amount) {
+    return type === TX_TYPE.income ? formatIncomeAmount(amount) : formatExpenseAmount(amount);
+  }
+
+  function renderPrivacyButtons() {
+    const hideExp = state.privacy.hideExpense;
+    const hideInc = state.privacy.hideIncome;
+    const hideAll = hideExp && hideInc;
+    const specs = [
+      {
+        el: els.toggleHideExpense,
+        hidden: hideExp,
+        hiddenLabel: '顯示支出金額',
+        shownLabel: '隱藏支出金額',
+      },
+      {
+        el: els.toggleHideIncome,
+        hidden: hideInc,
+        hiddenLabel: '顯示收入金額',
+        shownLabel: '隱藏收入金額',
+      },
+      {
+        el: els.toggleHideAll,
+        hidden: hideAll,
+        hiddenLabel: '顯示全部收支金額',
+        shownLabel: '隱藏全部收支金額',
+      },
+    ];
+    for (const item of specs) {
+      if (!item.el) continue;
+      item.el.classList.toggle('is-hidden-active', item.hidden);
+      item.el.setAttribute('aria-pressed', String(item.hidden));
+      item.el.setAttribute('aria-label', item.hidden ? item.hiddenLabel : item.shownLabel);
+      item.el.innerHTML = item.hidden ? EYE_OFF_SVG : EYE_OPEN_SVG;
+    }
+  }
 
   function flushPendingDeleteNow() {
     if (!state.pendingDeleteFlush) return;
@@ -2490,8 +2590,8 @@ function initBrowserApp() {
       const header = createEl('div', 'day-header');
       header.appendChild(createEl('span', '', group.label));
       const rightParts = [];
-      if (group.dayExpense > 0) rightParts.push(`支出 NT$ ${formatCurrency(group.dayExpense)}`);
-      if (group.dayIncome > 0) rightParts.push(`收入 NT$ ${formatCurrency(group.dayIncome)}`);
+      if (group.dayExpense > 0) rightParts.push(`支出 ${formatExpenseAmount(group.dayExpense)}`);
+      if (group.dayIncome > 0) rightParts.push(`收入 ${formatIncomeAmount(group.dayIncome)}`);
       header.appendChild(createEl('span', 'tabular', rightParts.join(' · ')));
       section.appendChild(header);
 
@@ -2502,7 +2602,7 @@ function initBrowserApp() {
         delUnderlay.type = 'button';
         delUnderlay.setAttribute(
           'aria-label',
-          `刪除 ${tx.merchant || tx.category} NT$ ${formatCurrency(tx.amount)}`,
+          `刪除 ${tx.merchant || tx.category} ${formatTxRawAmount(tx.type, tx.amount)}`,
         );
         delUnderlay.innerHTML =
           '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg><span>刪除</span>';
@@ -2531,7 +2631,7 @@ function initBrowserApp() {
         const amt = createEl(
           'span',
           `tx-amt tabular${isInc ? ' is-income' : ''}`,
-          `${isInc ? '+' : '-'}NT$ ${formatCurrency(tx.amount)}`,
+          formatTxSignedAmount(tx),
         );
         const tagMeta =
           tx.syncStatus === SYNC_STATUS.synced
@@ -2586,9 +2686,9 @@ function initBrowserApp() {
     els.donutCenterLabel.textContent = activeCat
       ? `${activeCat.category}（${activeCat.percentage}%）`
       : '本月總支出';
-    els.donutCenterValue.textContent = `NT$ ${formatCurrency(
+    els.donutCenterValue.textContent = formatExpenseAmount(
       activeCat ? activeCat.amount : view.totalExpense,
-    )}`;
+    );
 
     els.breakdownList.replaceChildren();
     if (view.expenseBreakdown.length === 0) {
@@ -2607,7 +2707,11 @@ function initBrowserApp() {
         const top = createEl('div', 'breakdown-top');
         top.appendChild(createEl('span', '', item.category));
         top.appendChild(
-          createEl('span', 'tabular', `NT$ ${formatCurrency(item.amount)}（${item.percentage}%）`),
+          createEl(
+            'span',
+            'tabular',
+            `${formatExpenseAmount(item.amount)}（${item.percentage}%）`,
+          ),
         );
         const track = createEl('div', 'breakdown-track');
         const fill = createEl('div', 'breakdown-fill');
@@ -2741,10 +2845,10 @@ function initBrowserApp() {
       .reduce((sum, t) => sum + t.amount, 0);
     const amountParts = [];
     if (filteredExp > 0 || filteredInc === 0) {
-      amountParts.push(`支出 NT$ ${formatCurrency(filteredExp)}`);
+      amountParts.push(`支出 ${formatExpenseAmount(filteredExp)}`);
     }
     if (filteredInc > 0) {
-      amountParts.push(`收入 NT$ ${formatCurrency(filteredInc)}`);
+      amountParts.push(`收入 ${formatIncomeAmount(filteredInc)}`);
     }
     els.ledgerFilterSummary.appendChild(
       createEl(
@@ -2787,21 +2891,35 @@ function initBrowserApp() {
     els.headerTitle.textContent = formatLargeMonthTitle(state.selectedMonth);
     updateRecordsCountLabel(view, filteredLedgerTxs.length, isLedgerFiltered);
 
+    renderPrivacyButtons();
+    const balanceHidden = state.privacy.hideExpense || state.privacy.hideIncome;
     if (animateCurrency) {
-      animateCurrencyRoll(els.summaryExpense, 'expense', view.totalExpense, false);
-      animateCurrencyRoll(els.summaryIncome, 'income', view.totalIncome, false);
-      animateCurrencyRoll(els.summaryBalance, 'balance', view.balance, true);
+      if (state.privacy.hideExpense) {
+        els.summaryExpense.textContent = formatExpenseAmount(view.totalExpense);
+      } else {
+        animateCurrencyRoll(els.summaryExpense, 'expense', view.totalExpense, false);
+      }
+      if (state.privacy.hideIncome) {
+        els.summaryIncome.textContent = formatIncomeAmount(view.totalIncome);
+      } else {
+        animateCurrencyRoll(els.summaryIncome, 'income', view.totalIncome, false);
+      }
+      if (balanceHidden) {
+        els.summaryBalance.textContent = formatBalanceAmount(view.balance);
+      } else {
+        animateCurrencyRoll(els.summaryBalance, 'balance', view.balance, true);
+      }
     } else {
       state.lastDisplayedAmounts = {
         expense: view.totalExpense,
         income: view.totalIncome,
         balance: view.balance,
       };
-      els.summaryExpense.textContent = `NT$ ${formatCurrency(view.totalExpense)}`;
-      els.summaryIncome.textContent = `NT$ ${formatCurrency(view.totalIncome)}`;
-      els.summaryBalance.textContent = formatSignedCurrency(view.balance);
+      els.summaryExpense.textContent = formatExpenseAmount(view.totalExpense);
+      els.summaryIncome.textContent = formatIncomeAmount(view.totalIncome);
+      els.summaryBalance.textContent = formatBalanceAmount(view.balance);
     }
-    els.summaryBalance.classList.toggle('is-negative', view.balance < 0);
+    els.summaryBalance.classList.toggle('is-negative', !balanceHidden && view.balance < 0);
 
     renderStatusBanner(view);
     updateStatusIndicators();
@@ -2899,7 +3017,7 @@ function initBrowserApp() {
     state.pendingDeleteFlush = { timer: flushTimer, shouldSync };
 
     const label = tx.merchant ? `${tx.merchant} · ${tx.category}` : tx.category;
-    showToast(`已刪除「${label} · NT$ ${formatCurrency(tx.amount)}」`, () => {
+    showToast(`已刪除「${label} · ${formatTxRawAmount(tx.type, tx.amount)}」`, () => {
       window.clearTimeout(flushTimer);
       state.pendingDeleteFlush = null;
       if (prevQueueItem) {
@@ -3719,6 +3837,15 @@ function initBrowserApp() {
   els.monthPicker.addEventListener('blur', syncMonthPicker);
   els.syncNowBtn.addEventListener('click', () => void triggerFullSync());
 
+  for (const eyeBtn of [els.toggleHideExpense, els.toggleHideIncome, els.toggleHideAll]) {
+    if (!eyeBtn) continue;
+    eyeBtn.addEventListener('click', () => {
+      const target = eyeBtn.dataset.privacyToggle || 'all';
+      state.privacy = store.setPrivacyPrefs(toggleAmountPrivacy(state.privacy, target));
+      renderAll();
+    });
+  }
+
   for (const btn of els.editSegmentBtns) {
     btn.addEventListener('click', () => {
       const nextType = btn.dataset.editType === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
@@ -3785,25 +3912,20 @@ function initBrowserApp() {
     };
 
     try {
+      const displayLabel = payload.merchant.trim() || payload.category;
+      const amtText = formatTxRawAmount(payload.type, amount);
       if (state.editingTx) {
         store.queueEditTransaction(state.editingTx.id, payload);
-        showToast(
-          `已更新「${payload.merchant.trim() || payload.category} · NT$ ${formatCurrency(amount)}」`,
-        );
+        showToast(`已更新「${displayLabel} · ${amtText}」`);
       } else {
         store.addTransaction(payload);
         store.setLastPaymentMethod(state.sheetPayment);
         state.selectedMonth = payload.date.slice(0, 7);
-        showToast(
-          `已記一筆「${payload.merchant.trim()} · NT$ ${formatCurrency(amount)}」`,
-        );
+        showToast(`已記一筆「${displayLabel} · ${amtText}」`);
       }
     } catch (err) {
       els.editError.hidden = false;
       els.editError.textContent = err.message || '儲存失敗';
-      if (els.editMerchant && String(err.message || '').includes('店家')) {
-        els.editMerchant.focus();
-      }
       return;
     }
 
