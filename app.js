@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.05.0.2';
+export const APP_VERSION = '0.05.0.3';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
   '飲食',
@@ -1624,7 +1624,23 @@ function attachSheetDrag(grabEl, panelEl, onDismiss, onProgress = null) {
   grabEl.addEventListener('pointercancel', finish);
 }
 
-function bindSwipeRow(fgEl, onDelete) {
+/**
+ * 計算交易列左滑展開「刪除」按鈕之位移（嚴格限制於 [-actionWidth, 0]，不直接滑到底刪除）。
+ */
+export function computeSwipeRevealState({ deltaX = 0, wasOpen = false, actionWidth = 92 }) {
+  const width = Math.max(1, Number(actionWidth) || 92);
+  const base = wasOpen ? -width : 0;
+  const offset = Math.max(-width, Math.min(0, base + (Number(deltaX) || 0)));
+  const snappedOffset = offset <= -Math.round(width * 0.48) ? -width : 0;
+  return {
+    offset,
+    snappedOffset,
+    isOpen: snappedOffset < 0,
+  };
+}
+
+function bindSwipeRow(wrapEl, fgEl) {
+  const ACTION_WIDTH = 92;
   let startX = 0;
   let startY = 0;
   let currentX = 0;
@@ -1637,8 +1653,8 @@ function bindSwipeRow(fgEl, onDelete) {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     startX = e.clientX;
     startY = e.clientY;
-    wasOpen = fgEl.style.transform.includes('-92');
-    currentX = wasOpen ? -92 : 0;
+    wasOpen = wrapEl.classList.contains('is-open') || fgEl.style.transform.includes(`-${ACTION_WIDTH}`);
+    currentX = wasOpen ? -ACTION_WIDTH : 0;
     dragging = true;
     lockedVertical = false;
     moved = false;
@@ -1659,10 +1675,18 @@ function bindSwipeRow(fgEl, onDelete) {
       return;
     }
     if (Math.abs(dx) > 6) {
-      moved = true;
-      fgEl.classList.add('is-dragging');
-      const base = wasOpen ? -92 : 0;
-      currentX = Math.max(-165, Math.min(0, base + dx));
+      if (!moved) {
+        moved = true;
+        wrapEl.classList.add('is-swiping');
+        fgEl.classList.add('is-dragging');
+        for (const otherWrap of document.querySelectorAll('.tx-swipe-wrap.is-open')) {
+          if (otherWrap === wrapEl) continue;
+          otherWrap.classList.remove('is-open');
+          const otherFg = otherWrap.querySelector('.tx-row-fg');
+          if (otherFg) otherFg.style.transform = 'translateX(0)';
+        }
+      }
+      currentX = computeSwipeRevealState({ deltaX: dx, wasOpen, actionWidth: ACTION_WIDTH }).offset;
       fgEl.style.transform = `translateX(${currentX}px)`;
     }
   });
@@ -1670,6 +1694,7 @@ function bindSwipeRow(fgEl, onDelete) {
   const finish = () => {
     if (!dragging) return;
     dragging = false;
+    wrapEl.classList.remove('is-swiping');
     fgEl.classList.remove('is-dragging');
     if (!moved) return;
 
@@ -1678,14 +1703,13 @@ function bindSwipeRow(fgEl, onDelete) {
       delete fgEl.dataset.justSwiped;
     }, 80);
 
-    if (currentX <= -138) {
-      fgEl.style.transform = 'translateX(-100%)';
-      window.setTimeout(() => onDelete(), 140);
-    } else if (currentX <= -48) {
-      fgEl.style.transform = 'translateX(-92px)';
-    } else {
-      fgEl.style.transform = 'translateX(0)';
-    }
+    const { snappedOffset, isOpen } = computeSwipeRevealState({
+      deltaX: currentX - (wasOpen ? -ACTION_WIDTH : 0),
+      wasOpen,
+      actionWidth: ACTION_WIDTH,
+    });
+    wrapEl.classList.toggle('is-open', isOpen);
+    fgEl.style.transform = isOpen ? `translateX(${snappedOffset}px)` : 'translateX(0)';
   };
 
   fgEl.addEventListener('pointerup', finish);
@@ -2135,9 +2159,14 @@ function initBrowserApp() {
 
         fg.addEventListener('click', () => {
           if (fg.dataset.justSwiped) return;
+          if (wrap.classList.contains('is-open')) {
+            wrap.classList.remove('is-open');
+            fg.style.transform = 'translateX(0)';
+            return;
+          }
           openEditSheet(tx);
         });
-        bindSwipeRow(fg, () => handleDeleteWithUndo(tx));
+        bindSwipeRow(wrap, fg);
 
         wrap.append(delUnderlay, fg);
         card.appendChild(wrap);

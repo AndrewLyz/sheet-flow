@@ -13,6 +13,7 @@ import {
   createCalculatorKeypad,
   groupTransactionsByDate,
   computeSwipeTargetPage,
+  computeSwipeRevealState,
   computeSettingsTabPage,
   computeMonthSlideDirection,
   filterTransactions,
@@ -1205,6 +1206,26 @@ test('Slice I: computeSettingsTabPage resolves thresholds, flick velocity, and [
   assert.equal(computeSettingsTabPage({ currentPage: 2, deltaX: 30, viewportWidth: 390, velocityX: 0.45 }), 1);
   assert.equal(computeSettingsTabPage({ currentPage: 0, deltaX: 150, viewportWidth: 390, velocityX: 0.8 }), 0);
   assert.equal(computeSettingsTabPage({ currentPage: 2, deltaX: -150, viewportWidth: 390, velocityX: -0.8 }), 2);
+});
+
+test('Slice J: computeSwipeRevealState clamps left drag to delete button width and never overshoots', () => {
+  // Long left drag clamps at -92 and snaps open without full-swipe auto-delete
+  const longSwipe = computeSwipeRevealState({ deltaX: -350, wasOpen: false, actionWidth: 92 });
+  assert.equal(longSwipe.offset, -92);
+  assert.equal(longSwipe.snappedOffset, -92);
+  assert.equal(longSwipe.isOpen, true);
+
+  // Small swipe snaps closed
+  const smallSwipe = computeSwipeRevealState({ deltaX: -20, wasOpen: false, actionWidth: 92 });
+  assert.equal(smallSwipe.offset, -20);
+  assert.equal(smallSwipe.snappedOffset, 0);
+  assert.equal(smallSwipe.isOpen, false);
+
+  // Swiping right while open snaps closed cleanly
+  const closeSwipe = computeSwipeRevealState({ deltaX: 60, wasOpen: true, actionWidth: 92 });
+  assert.equal(closeSwipe.offset, -32);
+  assert.equal(closeSwipe.snappedOffset, 0);
+  assert.equal(closeSwipe.isOpen, false);
 });
 
 test('Slice H: 6-field schema, legacy history compatibility, custom catalogs CRUD, merchant suggestions, filtering, and Settings sync', async () => {
