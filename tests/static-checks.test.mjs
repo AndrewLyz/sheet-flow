@@ -102,6 +102,8 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(css.includes('touch-action: none'));
   assert.ok(css.includes('min-height: 0'));
   assert.match(css, /\.inset-group\s*\{[^}]*flex-shrink:\s*0/s);
+  assert.match(css, /\.month-pill\s*\{[^}]*\bwidth:\s*\d+px/s);
+  assert.match(css, /\.month-label\s*\{[^}]*white-space:\s*nowrap/s);
   assert.doesNotMatch(css, /\.tx-swipe-wrap\s*\{[^}]*var\(--red\)/s);
   assert.match(css, /\.tx-delete-underlay\s*\{[^}]*opacity:\s*0/s);
   assert.match(css, /html,\s*body\s*\{[^}]*position:\s*fixed/s);

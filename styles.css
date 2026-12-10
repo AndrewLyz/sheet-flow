@@ -224,7 +224,10 @@ button:active:not(:disabled) {
 .month-pill {
   display: inline-flex;
   align-items: center;
+  justify-content: space-between;
   gap: 2px;
+  width: 156px;
+  flex-shrink: 0;
   border-radius: 999px;
   padding: 3px 5px;
   font-size: 13px;
@@ -235,6 +238,7 @@ button:active:not(:disabled) {
 .month-nav-btn {
   width: 26px;
   height: 26px;
+  flex-shrink: 0;
   border-radius: 50%;
   display: inline-flex;
   align-items: center;
@@ -248,6 +252,8 @@ button:active:not(:disabled) {
 
 .month-label-wrap {
   position: relative;
+  flex: 1;
+  min-width: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -255,9 +261,11 @@ button:active:not(:disabled) {
 }
 
 .month-label {
-  padding: 0 5px;
-  min-width: 74px;
+  display: block;
+  width: 100%;
+  padding: 0 2px;
   text-align: center;
+  white-space: nowrap;
 }
 
 .month-picker-overlay {
@@ -292,6 +300,7 @@ button:active:not(:disabled) {
   background: var(--green-tint);
   color: var(--green);
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .sync-pill.has-pending {
@@ -339,12 +348,15 @@ button:active:not(:disabled) {
   font-weight: 700;
   letter-spacing: -0.025em;
   line-height: 1.15;
+  white-space: nowrap;
 }
 
 .header-count {
   font-size: 12px;
   font-weight: 600;
   color: var(--text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 /* Horizontal Swipe Pager (明細 ↔ 分析) */
@@ -447,6 +459,7 @@ button:active:not(:disabled) {
 
 /* Variant A Compact 3-Metric Strip */
 .compact-strip {
+  width: 100%;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   background: var(--bg-surface);
@@ -604,6 +617,7 @@ button:active:not(:disabled) {
 }
 
 .inset-card {
+  width: 100%;
   background: var(--bg-surface);
   border-radius: 16px;
   overflow: hidden;
@@ -777,6 +791,7 @@ button:active:not(:disabled) {
 
 /* Analytics Donut Chart View */
 .analytics-card {
+  width: 100%;
   background: var(--bg-surface);
   border-radius: 20px;
   padding: 16px;
