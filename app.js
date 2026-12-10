@@ -630,8 +630,15 @@ export function createLedgerStore({
     return saveCatalogsState(merged);
   }
 
-  function markCatalogsClean(updatedAt) {
+  function markCatalogsClean(updatedAt, expectedLocalUpdatedAt = '') {
     const catalogs = getCatalogs();
+    if (
+      expectedLocalUpdatedAt &&
+      catalogs.updatedAt &&
+      catalogs.updatedAt !== expectedLocalUpdatedAt
+    ) {
+      return catalogs;
+    }
     catalogs.dirty = false;
     if (updatedAt) catalogs.updatedAt = String(updatedAt);
     return saveCatalogsState(catalogs);
@@ -976,7 +983,7 @@ export function createLedgerStore({
   function restoreQueueItem(snapshot) {
     if (!isPlainObject(snapshot) || !snapshot.id) return null;
     const valid = validateTransactionFields(snapshot, {
-      allowEmptyMerchant: snapshot.op === QUEUE_OP.delete,
+      allowEmptyMerchant: true,
     });
     const normalized = normalizeQueueItem({
       ...snapshot,
@@ -1311,6 +1318,7 @@ export function createSyncEngine({
       return { ok: false, skipped: true };
     }
     const catalogs = store.getCatalogs();
+    const sentUpdatedAt = catalogs.updatedAt || '';
     try {
       const data = await postGasWithToken({
         action: 'saveSettings',
@@ -1318,14 +1326,21 @@ export function createSyncEngine({
           expenseCategories: catalogs.expenseCategories,
           incomeCategories: catalogs.incomeCategories,
           paymentMethods: catalogs.paymentMethods,
-          updatedAt: catalogs.updatedAt || new Date().toISOString(),
+          updatedAt: sentUpdatedAt || new Date().toISOString(),
         },
       });
       if (!data.ok) {
         return { ok: false, error: data.error || 'SETTINGS_SYNC_FAILED', message: data.message };
       }
-      store.markCatalogsClean(data.updatedAt || catalogs.updatedAt);
-      return { ok: true, updatedAt: data.updatedAt || catalogs.updatedAt };
+      if (data.action !== 'saveSettings') {
+        return {
+          ok: false,
+          error: 'OUTDATED_GAS',
+          message: '雲端 GAS 程式尚未更新，請先更新 Code.gs 並重新部署新版本',
+        };
+      }
+      store.markCatalogsClean(data.updatedAt || sentUpdatedAt, sentUpdatedAt);
+      return { ok: true, updatedAt: data.updatedAt || sentUpdatedAt };
     } catch {
       return { ok: false, offline: true };
     }
@@ -1375,7 +1390,13 @@ export function createSyncEngine({
       }
 
       if (catalogsDirty) {
-        await syncSettings();
+        const settingsRes = await syncSettings();
+        if (!settingsRes.ok && !settingsRes.skipped) {
+          if (settingsRes.offline) {
+            return { ...settingsRes, syncedCount };
+          }
+          if (!firstFailure) firstFailure = settingsRes;
+        }
       }
 
       if (firstFailure) {
@@ -2269,11 +2290,21 @@ function initBrowserApp() {
     const filteredExp = filteredTxs
       .filter((t) => t.type !== TX_TYPE.income)
       .reduce((sum, t) => sum + t.amount, 0);
+    const filteredInc = filteredTxs
+      .filter((t) => t.type === TX_TYPE.income)
+      .reduce((sum, t) => sum + t.amount, 0);
+    const amountParts = [];
+    if (filteredExp > 0 || filteredInc === 0) {
+      amountParts.push(`支出 NT$ ${formatCurrency(filteredExp)}`);
+    }
+    if (filteredInc > 0) {
+      amountParts.push(`收入 NT$ ${formatCurrency(filteredInc)}`);
+    }
     els.ledgerFilterSummary.appendChild(
       createEl(
         'span',
         '',
-        `篩選（${parts.join(' · ')}）：${filteredTxs.length} 筆 · 支出 NT$ ${formatCurrency(filteredExp)}`,
+        `篩選（${parts.join(' · ')}）：${filteredTxs.length} 筆 · ${amountParts.join(' · ')}`,
       ),
     );
     const resetBtn = createEl('button', 'filter-clear-btn', '清除');
@@ -2284,6 +2315,15 @@ function initBrowserApp() {
       renderAll();
     });
     els.ledgerFilterSummary.appendChild(resetBtn);
+  }
+
+  function updateRecordsCountLabel(view, filteredCount, isLedgerFiltered) {
+    els.recordsCount.textContent =
+      state.activeTab === 'analytics'
+        ? '支出分布'
+        : isLedgerFiltered
+        ? `篩選 ${filteredCount} / ${view.transactions.length} 筆`
+        : `共 ${view.transactions.length} 筆`;
   }
 
   function renderAll({ animateDirection = 0, animateCurrency = false, revealDonut = false } = {}) {
@@ -2299,12 +2339,7 @@ function initBrowserApp() {
     els.monthLabel.textContent = formatMonthPillLabel(state.selectedMonth);
     els.monthPicker.value = state.selectedMonth;
     els.headerTitle.textContent = formatLargeMonthTitle(state.selectedMonth);
-    els.recordsCount.textContent =
-      state.activeTab === 'analytics'
-        ? '支出分布'
-        : isLedgerFiltered
-        ? `篩選 ${filteredLedgerTxs.length} / ${view.transactions.length} 筆`
-        : `共 ${view.transactions.length} 筆`;
+    updateRecordsCountLabel(view, filteredLedgerTxs.length, isLedgerFiltered);
 
     if (animateCurrency) {
       animateCurrencyRoll(els.summaryExpense, 'expense', view.totalExpense, false);
@@ -2392,12 +2427,7 @@ function initBrowserApp() {
           paymentMethod: state.ledgerFilterPayment || null,
         }).length
       : view.transactions.length;
-    els.recordsCount.textContent =
-      state.activeTab === 'analytics'
-        ? '支出分布'
-        : isLedgerFiltered
-        ? `篩選 ${filteredCount} / ${view.transactions.length} 筆`
-        : `共 ${view.transactions.length} 筆`;
+    updateRecordsCountLabel(view, filteredCount, isLedgerFiltered);
     if (target === 1 && prevPage !== 1) {
       triggerTransientClass(els.donutSvg, 'is-revealing', 520);
     }
@@ -2438,15 +2468,26 @@ function initBrowserApp() {
   function renderMerchantChips() {
     if (!els.merchantChips) return;
     els.merchantChips.replaceChildren();
-    const suggestions = store.getMerchantSuggestions(8);
-    if (suggestions.length === 0) {
+    const allSuggestions = store.getMerchantSuggestions(24);
+    const currentVal = String(els.editMerchant?.value || '').trim();
+    const queryLower = currentVal.toLowerCase();
+    const filtered = queryLower
+      ? allSuggestions.filter((name) => name.toLowerCase().includes(queryLower)).slice(0, 8)
+      : allSuggestions.slice(0, 8);
+
+    if (allSuggestions.length === 0) {
       els.merchantChips.appendChild(
         createEl('span', 'merchant-chip-hint', '輸入店家／對象後將記住常用項目'),
       );
       return;
     }
-    const currentVal = String(els.editMerchant?.value || '').trim();
-    for (const name of suggestions) {
+    if (filtered.length === 0) {
+      els.merchantChips.appendChild(
+        createEl('span', 'merchant-chip-hint', `新增店家：「${currentVal}」`),
+      );
+      return;
+    }
+    for (const name of filtered) {
       const btn = createEl(
         'button',
         `merchant-chip${currentVal === name ? ' is-active' : ''}`,
@@ -2890,6 +2931,8 @@ function initBrowserApp() {
     if (dir === 0) return;
     state.selectedMonth = nextMonth;
     state.filterCategory = null;
+    state.ledgerFilterCategory = '';
+    state.ledgerFilterPayment = '';
     renderAll({ animateDirection: dir, animateCurrency: true });
   }
 

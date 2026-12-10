@@ -98,8 +98,9 @@ function doGet(e) {
  * 前端以 Content-Type: text/plain;charset=utf-8 送入 JSON 字串，避免觸發 GAS CORS Preflight。
  * 支援：
  * - 預設新增：單筆 { token, transaction } 或批次 { token, transactions: [...] }（Lock + ID 去重）
- * - action: 'update' -> { action: 'update', token, transaction }（依 ID 更新第 2~8 欄）
+ * - action: 'update' -> { action: 'update', token, transaction }（依 ID 更新第 2~9 欄）
  * - action: 'delete' -> { action: 'delete', token, id }（依 ID 刪除整列）
+ * - action: 'saveSettings' -> { action: 'saveSettings', token, catalogs }（儲存自訂分類與支付方式）
  */
 function doPost(e) {
   const lock = LockService.getScriptLock();
@@ -307,6 +308,9 @@ function ensureTransactionsSheet_() {
     sheet.getRange(1, 1, 1, HEADERS.length).setValues([HEADERS]);
     sheet.setFrozenRows(1);
   } else {
+    if (sheet.getMaxColumns() < HEADERS.length) {
+      sheet.insertColumnsAfter(sheet.getMaxColumns(), HEADERS.length - sheet.getMaxColumns());
+    }
     const col9Header = String(sheet.getRange(1, 9).getValue() || '').trim();
     if (!col9Header) {
       sheet.getRange(1, 9).setValue(HEADERS[8]);

@@ -1385,4 +1385,57 @@ test('Slice H: 6-field schema, legacy history compatibility, custom catalogs CRU
   await engine.refreshMonth('2026-12');
   assert.deepEqual(store.getCatalogs().expenseCategories, ['飲食', '醫療保健']);
   assert.deepEqual(store.getCatalogs().paymentMethods, ['現金', '銀行卡']);
+
+  // 7. restoreQueueItem restores pre-v0.05 queued items without merchant
+  const legacyStorage = createMemoryStorage({
+    sheetflow_queue: JSON.stringify([
+      {
+        id: 'pre-v05-create',
+        op: 'create',
+        date: '2026-12-08',
+        type: '支出',
+        category: '餐飲',
+        amount: 75,
+        paymentMethod: '儲值卡',
+        note: '舊佇列',
+        syncStatus: 'pending',
+      },
+    ]),
+  });
+  const legacyStore = createLedgerStore({ storage: legacyStorage });
+  const preSnap = legacyStore.getQueue().find((q) => q.id === 'pre-v05-create');
+  assert.equal(preSnap.merchant, '');
+  legacyStore.queueDeleteTransaction('pre-v05-create');
+  assert.equal(legacyStore.getQueue().length, 0);
+  const restoredPre = legacyStore.restoreQueueItem(preSnap);
+  assert.equal(restoredPre.id, 'pre-v05-create');
+  assert.equal(legacyStore.getQueue().length, 1);
+
+  // 8. Outdated GAS response lacking action:'saveSettings' fails safely without clearing dirty
+  legacyStore.saveConfig({
+    gasUrl: 'https://script.google.com/macros/s/demo/exec',
+    token: 'tok-999',
+  });
+  legacyStore.addCatalogItem('paymentMethods', 'Apple Pay');
+  assert.equal(legacyStore.getCatalogs().dirty, true);
+  const outdatedEngine = createSyncEngine({
+    store: legacyStore,
+    isOnline: () => true,
+    fetchImpl: async () => ({
+      ok: true,
+      async json() {
+        return { ok: true, insertedIds: [], duplicateIds: [] };
+      },
+    }),
+  });
+  const outdatedSetRes = await outdatedEngine.syncSettings();
+  assert.equal(outdatedSetRes.ok, false);
+  assert.equal(outdatedSetRes.error, 'OUTDATED_GAS');
+  assert.equal(legacyStore.getCatalogs().dirty, true);
+
+  // syncPending propagates syncSettings OUTDATED_GAS failure when only catalogsDirty is true
+  legacyStore.discardQueueItem('pre-v05-create');
+  const pendingSetRes = await outdatedEngine.syncPending();
+  assert.equal(pendingSetRes.ok, false);
+  assert.equal(pendingSetRes.error, 'OUTDATED_GAS');
 });
