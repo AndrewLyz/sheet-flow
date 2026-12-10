@@ -17,6 +17,7 @@ import {
   computeSettingsTabPage,
   computeMonthSlideDirection,
   reorderListItem,
+  computeDragTargetIndex,
   filterTransactions,
   createLedgerStore,
   createSyncEngine,
@@ -1797,4 +1798,17 @@ test('Slice L: reorderListItem and store.reorderCatalogItem reorder catalogs, pe
   );
   assert.deepEqual(reloadedStore.getCatalogs().expenseCategories, ['交通', '飲食']);
   assert.deepEqual(reloadedStore.getCatalogs().paymentMethods, ['信用卡', '現金']);
+
+  // Drag target index computation across snapshotted row rects
+  const rects = [
+    { top: 0, bottom: 44, height: 44, midY: 22 },
+    { top: 44, bottom: 88, height: 44, midY: 66 },
+    { top: 88, bottom: 132, height: 44, midY: 110 },
+    { top: 132, bottom: 176, height: 44, midY: 154 },
+  ];
+  assert.equal(computeDragTargetIndex({ fromIndex: 0, draggedCenterY: 30, rowRects: rects }), 0);
+  assert.equal(computeDragTargetIndex({ fromIndex: 0, draggedCenterY: 70, rowRects: rects }), 1);
+  assert.equal(computeDragTargetIndex({ fromIndex: 0, draggedCenterY: 165, rowRects: rects }), 3);
+  assert.equal(computeDragTargetIndex({ fromIndex: 2, draggedCenterY: 15, rowRects: rects }), 0);
+  assert.equal(computeDragTargetIndex({ fromIndex: 2, draggedCenterY: 60, rowRects: rects }), 1);
 });

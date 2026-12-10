@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.06.0.1';
+export const APP_VERSION = '0.06.0.2';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
   '飲食',
@@ -161,6 +161,46 @@ export function reorderListItem(list, fromIndex, toIndex) {
   const [moved] = next.splice(from, 1);
   next.splice(to, 0, moved);
   return next;
+}
+
+/**
+ * 依拖曳項目目前中心點高度與各列快照範圍，計算流暢拖曳排序之目標索引。
+ */
+export function computeDragTargetIndex({ fromIndex = 0, draggedCenterY = 0, rowRects = [] }) {
+  if (!Array.isArray(rowRects) || rowRects.length === 0) return 0;
+  const maxIdx = rowRects.length - 1;
+  const from = Math.max(0, Math.min(maxIdx, Math.trunc(Number(fromIndex) || 0)));
+  const fromRect = rowRects[from];
+  const fromMid =
+    typeof fromRect.midY === 'number'
+      ? fromRect.midY
+      : (fromRect.top + fromRect.bottom) / 2;
+
+  if (draggedCenterY > fromMid) {
+    let shift = 0;
+    for (let k = from + 1; k <= maxIdx; k += 1) {
+      const mid =
+        typeof rowRects[k].midY === 'number'
+          ? rowRects[k].midY
+          : (rowRects[k].top + rowRects[k].bottom) / 2;
+      if (draggedCenterY > mid) shift += 1;
+    }
+    return Math.min(maxIdx, from + shift);
+  }
+
+  if (draggedCenterY < fromMid) {
+    let shift = 0;
+    for (let k = from - 1; k >= 0; k -= 1) {
+      const mid =
+        typeof rowRects[k].midY === 'number'
+          ? rowRects[k].midY
+          : (rowRects[k].top + rowRects[k].bottom) / 2;
+      if (draggedCenterY < mid) shift += 1;
+    }
+    return Math.max(0, from - shift);
+  }
+
+  return from;
 }
 
 /**
@@ -3187,62 +3227,95 @@ function initBrowserApp() {
             '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="2" y="3.5" width="12" height="1.6" rx="0.8"/><rect x="2" y="7.2" width="12" height="1.6" rx="0.8"/><rect x="2" y="10.9" width="12" height="1.6" rx="0.8"/></svg>';
           handle.addEventListener('pointerdown', (e) => {
             if (e.button !== 0 && e.pointerType === 'mouse') return;
+            if (els.catalogItemsList.classList.contains('is-reordering')) return;
             e.preventDefault();
             e.stopPropagation();
-            const fromIdx = i;
-            let targetIdx = i;
-            row.classList.add('is-dragging-item');
 
-            const clearDropMarkers = () => {
-              for (const r of els.catalogItemsList.querySelectorAll('.catalog-item-row')) {
-                r.classList.remove('is-drop-before', 'is-drop-after');
-              }
-            };
+            const allRows = Array.from(
+              els.catalogItemsList.querySelectorAll('.catalog-item-row[data-catalog-idx]'),
+            );
+            const fromIdx = i;
+            if (!allRows[fromIdx]) return;
+
+            const rowRects = allRows.map((el) => {
+              const r = el.getBoundingClientRect();
+              return { top: r.top, bottom: r.bottom, height: r.height, midY: r.top + r.height / 2 };
+            });
+            const fromRect = rowRects[fromIdx];
+            const draggedHeight = fromRect.height;
+            const minDy = rowRects[0].top - fromRect.top - 10;
+            const maxDy = rowRects[rowRects.length - 1].bottom - fromRect.bottom + 10;
+            const startY = e.clientY;
+            let targetIdx = fromIdx;
+
+            els.catalogItemsList.classList.add('is-reordering');
+            for (let k = 0; k < allRows.length; k += 1) {
+              if (k === fromIdx) allRows[k].classList.add('is-dragging-item');
+              else allRows[k].classList.add('is-reorder-sibling');
+            }
+            row.style.transform = 'translate3d(0, 0, 0) scale(1.025)';
 
             const onMove = (ev) => {
-              const allRows = Array.from(
-                els.catalogItemsList.querySelectorAll('.catalog-item-row[data-catalog-idx]'),
-              );
-              if (allRows.length === 0) return;
-              let hoverIdx = fromIdx;
+              const dy = Math.max(minDy, Math.min(maxDy, ev.clientY - startY));
+              row.style.transform = `translate3d(0, ${dy.toFixed(1)}px, 0) scale(1.025)`;
+              targetIdx = computeDragTargetIndex({
+                fromIndex: fromIdx,
+                draggedCenterY: fromRect.midY + dy,
+                rowRects,
+              });
               for (let k = 0; k < allRows.length; k += 1) {
-                const rect = allRows[k].getBoundingClientRect();
-                if (ev.clientY <= rect.top + rect.height / 2) {
-                  hoverIdx = k;
-                  break;
+                if (k === fromIdx) continue;
+                let shiftY = 0;
+                if (targetIdx > fromIdx && k > fromIdx && k <= targetIdx) {
+                  shiftY = -draggedHeight;
+                } else if (targetIdx < fromIdx && k >= targetIdx && k < fromIdx) {
+                  shiftY = draggedHeight;
                 }
-                hoverIdx = k;
-              }
-              clearDropMarkers();
-              targetIdx = hoverIdx;
-              if (hoverIdx !== fromIdx && allRows[hoverIdx]) {
-                allRows[hoverIdx].classList.add(
-                  hoverIdx < fromIdx ? 'is-drop-before' : 'is-drop-after',
-                );
+                allRows[k].style.transform = `translate3d(0, ${shiftY}px, 0)`;
               }
             };
 
-            const onEnd = () => {
+            const finishDrag = (cancelled) => {
               window.removeEventListener('pointermove', onMove);
-              window.removeEventListener('pointerup', onEnd);
+              window.removeEventListener('pointerup', onUp);
               window.removeEventListener('pointercancel', onCancel);
+
+              const finalTarget = cancelled ? fromIdx : targetIdx;
+              const settleDy =
+                finalTarget === fromIdx
+                  ? 0
+                  : finalTarget > fromIdx
+                  ? rowRects[finalTarget].bottom - fromRect.bottom
+                  : rowRects[finalTarget].top - fromRect.top;
+
               row.classList.remove('is-dragging-item');
-              clearDropMarkers();
-              if (targetIdx !== fromIdx) {
-                applyCatalogReorder(fromIdx, targetIdx);
+              row.classList.add('is-settling-item');
+              row.style.transform = `translate3d(0, ${settleDy.toFixed(1)}px, 0) scale(1)`;
+
+              if (cancelled) {
+                for (let k = 0; k < allRows.length; k += 1) {
+                  if (k !== fromIdx) allRows[k].style.transform = 'translate3d(0, 0, 0)';
+                }
               }
+
+              const settleMs = prefersReducedMotion() ? 0 : 220;
+              window.setTimeout(() => {
+                els.catalogItemsList.classList.remove('is-reordering');
+                for (const r of allRows) {
+                  r.classList.remove('is-dragging-item', 'is-settling-item', 'is-reorder-sibling');
+                  r.style.transform = '';
+                }
+                if (finalTarget !== fromIdx) {
+                  applyCatalogReorder(fromIdx, finalTarget);
+                }
+              }, settleMs);
             };
 
-            const onCancel = () => {
-              window.removeEventListener('pointermove', onMove);
-              window.removeEventListener('pointerup', onEnd);
-              window.removeEventListener('pointercancel', onCancel);
-              row.classList.remove('is-dragging-item');
-              clearDropMarkers();
-            };
+            const onUp = () => finishDrag(false);
+            const onCancel = () => finishDrag(true);
 
             window.addEventListener('pointermove', onMove);
-            window.addEventListener('pointerup', onEnd);
+            window.addEventListener('pointerup', onUp);
             window.addEventListener('pointercancel', onCancel);
           });
           left.appendChild(handle);
@@ -3252,20 +3325,6 @@ function initBrowserApp() {
         }
         left.appendChild(createEl('span', 'catalog-item-name', name));
         const actions = createEl('div', 'catalog-item-actions');
-        if (!isMerchantsTab) {
-          const upBtn = createEl('button', 'catalog-move-btn', '↑');
-          upBtn.type = 'button';
-          upBtn.disabled = i === 0;
-          upBtn.setAttribute('aria-label', `上移 ${name}`);
-          upBtn.addEventListener('click', () => applyCatalogReorder(i, i - 1));
-
-          const downBtn = createEl('button', 'catalog-move-btn', '↓');
-          downBtn.type = 'button';
-          downBtn.disabled = i === items.length - 1;
-          downBtn.setAttribute('aria-label', `下移 ${name}`);
-          downBtn.addEventListener('click', () => applyCatalogReorder(i, i + 1));
-          actions.append(upBtn, downBtn);
-        }
         const editBtn = createEl('button', 'catalog-mini-btn', '改名');
         editBtn.type = 'button';
         editBtn.addEventListener('click', () => {
