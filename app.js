@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.03.0.2';
+export const APP_VERSION = '0.03.0.3';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
   '餐飲',
@@ -1348,7 +1348,10 @@ function renderDonutSvg(svgEl, breakdown, totalExpense, selectedCategory, onTogg
 }
 
 function initServiceWorker() {
-  if (!('serviceWorker' in navigator)) return;
+  if (!('serviceWorker' in navigator)) {
+    return { checkForUpdate: async () => ({ updated: false, unsupported: true }) };
+  }
+
   const hadController = Boolean(navigator.serviceWorker.controller);
   let swReloading = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
@@ -1356,12 +1359,67 @@ function initServiceWorker() {
     swReloading = true;
     window.location.reload();
   });
-  window.addEventListener('load', () => {
-    navigator.serviceWorker
-      .register('./sw.js', { scope: './' })
-      .then((reg) => reg.update().catch(() => {}))
-      .catch(() => {});
-  });
+
+  function activateWaiting(reg) {
+    if (reg?.waiting) {
+      reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+      return true;
+    }
+    return false;
+  }
+
+  function wireRegistration(reg) {
+    if (!reg) return reg;
+    activateWaiting(reg);
+    reg.addEventListener('updatefound', () => {
+      const installing = reg.installing;
+      if (!installing) return;
+      installing.addEventListener('statechange', () => {
+        if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+          activateWaiting(reg);
+        }
+      });
+    });
+    return reg;
+  }
+
+  let regPromise = null;
+  function ensureRegistered() {
+    if (!regPromise) {
+      regPromise = navigator.serviceWorker
+        .register('./sw.js', { scope: './', updateViaCache: 'none' })
+        .then((reg) => {
+          wireRegistration(reg);
+          reg.update().catch(() => {});
+          return reg;
+        })
+        .catch(() => null);
+    }
+    return regPromise;
+  }
+
+  if (document.readyState === 'complete') {
+    void ensureRegistered();
+  } else {
+    window.addEventListener('load', () => void ensureRegistered(), { once: true });
+  }
+
+  async function checkForUpdate() {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return { updated: false, offline: true };
+    }
+    try {
+      const reg = await ensureRegistered();
+      if (!reg) return { updated: false, offline: true };
+      await reg.update();
+      const hasNew = Boolean(reg.installing || activateWaiting(reg));
+      return { updated: hasNew };
+    } catch {
+      return { updated: false, offline: true };
+    }
+  }
+
+  return { checkForUpdate };
 }
 
 /**
@@ -1451,6 +1509,7 @@ function initBrowserApp() {
     testConnectionBtn: document.getElementById('test-connection-btn'),
     connectionResult: document.getElementById('connection-result'),
     clearConfigBtn: document.getElementById('clear-config-btn'),
+    checkUpdateBtn: document.getElementById('check-update-btn'),
     appVersion: document.getElementById('app-version'),
   };
 
@@ -2186,20 +2245,42 @@ function initBrowserApp() {
   attachSheetDrag(els.editSheetGrab, els.editSheetPanel, closeEditSheet);
   attachSheetDrag(els.settingsSheetGrab, els.settingsSheetPanel, closeSettingsSheet);
 
+  const swUpdater = initServiceWorker();
+
   window.addEventListener('online', () => {
     renderAll();
+    void swUpdater.checkForUpdate();
     void runBackgroundSync();
   });
   window.addEventListener('offline', renderAll);
   window.addEventListener('pagehide', flushPendingDeleteNow);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
+      void swUpdater.checkForUpdate();
       void runBackgroundSync();
     }
   });
   document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
 
-  initServiceWorker();
+  if (els.checkUpdateBtn) {
+    els.checkUpdateBtn.addEventListener('click', async () => {
+      els.checkUpdateBtn.disabled = true;
+      els.checkUpdateBtn.textContent = '檢查中…';
+      try {
+        const res = await swUpdater.checkForUpdate();
+        if (res.offline) {
+          showToast('目前離線或無法檢查更新');
+        } else if (res.updated) {
+          showToast('發現新版本，正在套用更新…');
+        } else {
+          showToast(`已是最新版本（v${APP_VERSION}）`);
+        }
+      } finally {
+        els.checkUpdateBtn.disabled = false;
+        els.checkUpdateBtn.textContent = '檢查更新';
+      }
+    });
+  }
 
   els.appVersion.textContent = `SheetFlow v${APP_VERSION}`;
   renderAll();

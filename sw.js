@@ -1,4 +1,4 @@
-const APP_VERSION = '0.03.0.2';
+const APP_VERSION = '0.03.0.3';
 const CACHE_NAME = `sheetflow-v${APP_VERSION}`;
 
 const PRECACHE_ASSETS = [
@@ -13,9 +13,27 @@ const PRECACHE_ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_ASSETS)),
+    caches
+      .open(CACHE_NAME)
+      .then((cache) =>
+        Promise.all(
+          PRECACHE_ASSETS.map(async (asset) => {
+            const response = await fetch(new Request(asset, { cache: 'reload' }));
+            if (!response || !response.ok) {
+              throw new Error(`Precache failed for ${asset}: ${response?.status}`);
+            }
+            await cache.put(asset, response);
+          }),
+        ),
+      )
+      .then(() => self.skipWaiting()),
   );
-  self.skipWaiting();
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('activate', (event) => {
@@ -35,6 +53,7 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.endsWith('/sw.js')) return;
 
   if (request.mode === 'navigate') {
     event.respondWith(

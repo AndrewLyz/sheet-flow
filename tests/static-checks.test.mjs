@@ -108,6 +108,9 @@ test('Slice 6: sw.js implements versioned Cache-First with ./ relative precache 
   assert.equal(/['"]\/['"]/.test(sw), false, 'Root / forbidden in sw.js');
   assert.ok(sw.includes('clients.claim'));
   assert.ok(sw.includes('request.method !== \'GET\'') || sw.includes('request.method !== "GET"'));
+  assert.ok(sw.includes("cache: 'reload'") || sw.includes('cache: "reload"'));
+  assert.ok(sw.includes('/sw.js'));
+  assert.ok(app.includes("updateViaCache: 'none'") || app.includes('updateViaCache: "none"'));
 });
 
 test('Slice 6: frontend contains zero hardcoded GAS URLs, Sheet IDs, or real tokens', () => {
