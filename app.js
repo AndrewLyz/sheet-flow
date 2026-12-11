@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.06.0.6';
+export const APP_VERSION = '0.07.0.0';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -28,6 +28,9 @@ export const PAYMENT_METHODS = Object.freeze([
   '信用卡',
   '數位扣款',
 ]);
+
+export const DEFAULT_LEDGER_NAME = '日常帳本';
+export const DEFAULT_LEDGERS = Object.freeze([DEFAULT_LEDGER_NAME]);
 
 export const CATEGORY_ICONS = Object.freeze({
   飲食: '🍜',
@@ -294,6 +297,27 @@ export function resolveDateInput(rawValue, fallbackDate) {
   return fallbackDate;
 }
 
+/**
+ * 點選店家快選膠囊時切換選取或取消（已選中再點一次即清空）。
+ */
+export function toggleMerchantChipValue(currentValue, chipName) {
+  const cur = typeof currentValue === 'string' ? currentValue.trim() : '';
+  const target = typeof chipName === 'string' ? chipName.trim() : '';
+  if (!target || cur === target) return '';
+  return target;
+}
+
+/**
+ * 依頂部標頭水平滑動距離決定月份切換方向（左滑進下月 +1，右滑退上月 -1）。
+ */
+export function resolveHeaderMonthSwipe(deltaX, threshold = 36) {
+  const dx = Number(deltaX) || 0;
+  const minDist = Math.max(1, Number(threshold) || 36);
+  if (dx <= -minDist) return 1;
+  if (dx >= minDist) return -1;
+  return 0;
+}
+
 export const TX_TYPE = Object.freeze({
   expense: '支出',
   income: '收入',
@@ -354,7 +378,7 @@ export function toggleAmountPrivacy(current = {}, target = 'all') {
  * 驗證並正規化記帳紀錄欄位，供新增與編輯共用。
  */
 function validateTransactionFields(
-  { date, type, merchant = '', category, amount, paymentMethod, note = '' },
+  { date, type, merchant = '', category, amount, paymentMethod, note = '', ledger = '' },
 ) {
   if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     throw new Error('交易日期格式須為 YYYY-MM-DD');
@@ -374,6 +398,7 @@ function validateTransactionFields(
   if (!cleanPayment) {
     throw new Error('請選擇支付方式');
   }
+  const cleanLedger = typeof ledger === 'string' ? ledger.trim().slice(0, 30) : '';
   return {
     date,
     type,
@@ -382,6 +407,7 @@ function validateTransactionFields(
     amount,
     paymentMethod: cleanPayment,
     note: typeof note === 'string' ? note.trim() : '',
+    ledger: cleanLedger,
   };
 }
 
@@ -621,10 +647,19 @@ export function createLedgerStore({
     return isPlainObject(raw) ? raw : {};
   }
 
+  function resolveLegacyLedgerName(rawLegacy, ledgers) {
+    const clean = typeof rawLegacy === 'string' ? rawLegacy.trim().slice(0, 30) : '';
+    if (clean && ledgers.includes(clean)) return clean;
+    if (ledgers.includes(DEFAULT_LEDGER_NAME)) return DEFAULT_LEDGER_NAME;
+    return ledgers[0];
+  }
+
   function getCatalogs() {
     const raw = readJson(storage, STORAGE_KEYS.catalogs, null);
     if (!isPlainObject(raw)) {
       return {
+        ledgers: [...DEFAULT_LEDGERS],
+        legacyLedger: DEFAULT_LEDGER_NAME,
         expenseCategories: [...EXPENSE_CATEGORIES],
         incomeCategories: [...INCOME_CATEGORIES],
         paymentMethods: [...PAYMENT_METHODS],
@@ -634,7 +669,10 @@ export function createLedgerStore({
         dirty: false,
       };
     }
+    const ledgers = sanitizeCatalogList(raw.ledgers, DEFAULT_LEDGERS);
     return {
+      ledgers,
+      legacyLedger: resolveLegacyLedgerName(raw.legacyLedger, ledgers),
       expenseCategories: sanitizeCatalogList(raw.expenseCategories, EXPENSE_CATEGORIES),
       incomeCategories: sanitizeCatalogList(raw.incomeCategories, INCOME_CATEGORIES),
       paymentMethods: sanitizeCatalogList(raw.paymentMethods, PAYMENT_METHODS),
@@ -646,7 +684,10 @@ export function createLedgerStore({
   }
 
   function saveCatalogsState(next) {
+    const ledgers = sanitizeCatalogList(next.ledgers, DEFAULT_LEDGERS);
     const normalized = {
+      ledgers,
+      legacyLedger: resolveLegacyLedgerName(next.legacyLedger, ledgers),
       expenseCategories: [...next.expenseCategories],
       incomeCategories: [...next.incomeCategories],
       paymentMethods: [...next.paymentMethods],
@@ -658,6 +699,7 @@ export function createLedgerStore({
     writeJson(storage, STORAGE_KEYS.catalogs, normalized);
     return {
       ...normalized,
+      ledgers: [...normalized.ledgers],
       expenseCategories: [...normalized.expenseCategories],
       incomeCategories: [...normalized.incomeCategories],
       paymentMethods: [...normalized.paymentMethods],
@@ -700,7 +742,91 @@ export function createLedgerStore({
     writePendingRenames(next);
   }
 
-  function rewriteTxField(tx, kind, oldName, newName) {
+  function resolveTxLedger(rawLedger, catalogs = getCatalogs()) {
+    const clean = typeof rawLedger === 'string' ? rawLedger.trim().slice(0, 30) : '';
+    return clean || catalogs.legacyLedger || DEFAULT_LEDGER_NAME;
+  }
+
+  function getActiveLedger() {
+    const prefs = getPrefs();
+    const catalogs = getCatalogs();
+    const candidate = typeof prefs.activeLedger === 'string' ? prefs.activeLedger.trim() : '';
+    if (candidate && catalogs.ledgers.includes(candidate)) {
+      return candidate;
+    }
+    return catalogs.ledgers[0] || DEFAULT_LEDGER_NAME;
+  }
+
+  function setActiveLedger(name) {
+    const catalogs = getCatalogs();
+    const clean = typeof name === 'string' ? name.trim().slice(0, 30) : '';
+    const resolved = clean && catalogs.ledgers.includes(clean) ? clean : catalogs.ledgers[0] || DEFAULT_LEDGER_NAME;
+    const prefs = getPrefs();
+    writeJson(storage, STORAGE_KEYS.prefs, { ...prefs, activeLedger: resolved });
+    return resolved;
+  }
+
+  function forEachEffectiveTransaction(visitor, { month = '', catalogs = getCatalogs() } = {}) {
+    const queue = readQueue();
+    const queueById = new Map(queue.map((item) => [item.id, item]));
+    const cache = readRemoteCache();
+    const rowSets = month
+      ? [Array.isArray(cache[month]) ? cache[month] : []]
+      : Object.values(cache);
+
+    for (const rows of rowSets) {
+      if (!Array.isArray(rows)) continue;
+      for (const row of rows) {
+        if (!row || queueById.has(row.id)) continue;
+        if (month && String(row.date || '').slice(0, 7) !== month) continue;
+        if (
+          visitor(
+            {
+              ...row,
+              ledger: resolveTxLedger(row.ledger, catalogs),
+              syncStatus: SYNC_STATUS.synced,
+              lastError: '',
+            },
+            'remote',
+          ) === false
+        ) {
+          return queue;
+        }
+      }
+    }
+
+    for (const item of queue) {
+      if (item.op === QUEUE_OP.delete) continue;
+      if (month && String(item.date || '').slice(0, 7) !== month) continue;
+      if (
+        visitor(
+          {
+            ...item,
+            ledger: resolveTxLedger(item.ledger, catalogs),
+          },
+          'queue',
+        ) === false
+      ) {
+        return queue;
+      }
+    }
+    return queue;
+  }
+
+  function hasLedgerTransactions(ledgerName) {
+    const target = typeof ledgerName === 'string' ? ledgerName.trim() : '';
+    if (!target) return false;
+    let found = false;
+    forEachEffectiveTransaction((tx) => {
+      if (tx.ledger === target) {
+        found = true;
+        return false;
+      }
+    });
+    return found;
+  }
+
+  function rewriteTxField(tx, kind, oldName, newName, legacyLedgerName = '') {
     if (!isPlainObject(tx)) return tx;
     if (kind === 'expenseCategories') {
       if (tx.type !== TX_TYPE.income && tx.category === oldName) {
@@ -718,11 +844,16 @@ export function createLedgerStore({
       if (tx.merchant === oldName) {
         return { ...tx, merchant: newName };
       }
+    } else if (kind === 'ledgers') {
+      const current = typeof tx.ledger === 'string' ? tx.ledger.trim() : '';
+      if (current === oldName || (!current && legacyLedgerName && oldName === legacyLedgerName)) {
+        return { ...tx, ledger: newName };
+      }
     }
     return tx;
   }
 
-  function applyLocalCascadeRename(kind, oldName, newName) {
+  function applyLocalCascadeRename(kind, oldName, newName, legacyLedgerName = '') {
     if (!oldName || !newName || oldName === newName) return;
 
     const cache = readRemoteCache();
@@ -734,7 +865,7 @@ export function createLedgerStore({
         continue;
       }
       nextCache[month] = rows.map((row) => {
-        const updated = rewriteTxField(row, kind, oldName, newName);
+        const updated = rewriteTxField(row, kind, oldName, newName, legacyLedgerName);
         if (updated !== row) cacheChanged = true;
         return updated;
       });
@@ -744,14 +875,14 @@ export function createLedgerStore({
     const queue = readQueue();
     let queueChanged = false;
     const nextQueue = queue.map((item) => {
-      const updated = rewriteTxField(item, kind, oldName, newName);
+      const updated = rewriteTxField(item, kind, oldName, newName, legacyLedgerName);
       if (updated !== item) queueChanged = true;
       return updated;
     });
     if (queueChanged) writeQueue(nextQueue);
   }
 
-  const CATALOG_KEYS = new Set(['expenseCategories', 'incomeCategories', 'paymentMethods']);
+  const CATALOG_KEYS = new Set(['ledgers', 'expenseCategories', 'incomeCategories', 'paymentMethods']);
 
   function addCatalogItem(kind, rawName) {
     if (!CATALOG_KEYS.has(kind)) throw new Error('不支援的管理類型');
@@ -775,16 +906,23 @@ export function createLedgerStore({
     if (idx === -1) throw new Error('找不到要編輯的項目');
     if (oldName === nextName) return catalogs;
     if (list.includes(nextName)) throw new Error(`「${nextName}」已存在`);
+    const prevLegacyLedger = catalogs.legacyLedger;
     const nextList = [...list];
     nextList[idx] = nextName;
     catalogs[kind] = nextList;
+    if (kind === 'ledgers' && catalogs.legacyLedger === oldName) {
+      catalogs.legacyLedger = nextName;
+    }
     catalogs.updatedAt = clock();
     catalogs.dirty = true;
     const saved = saveCatalogsState(catalogs);
     if (kind === 'paymentMethods' && getPrefs().lastPaymentMethod === oldName) {
       setLastPaymentMethod(nextName);
     }
-    applyLocalCascadeRename(kind, oldName, nextName);
+    if (kind === 'ledgers' && getPrefs().activeLedger === oldName) {
+      setActiveLedger(nextName);
+    }
+    applyLocalCascadeRename(kind, oldName, nextName, prevLegacyLedger);
     enqueuePendingRename(kind, oldName, nextName);
     return saved;
   }
@@ -795,10 +933,20 @@ export function createLedgerStore({
     const list = catalogs[kind];
     if (!list.includes(name)) throw new Error('找不到要刪除的項目');
     if (list.length <= 1) throw new Error('至少須保留 1 個項目，無法刪除最後一項');
+    if (kind === 'ledgers' && hasLedgerTransactions(name)) {
+      throw new Error(`「${name}」尚有歷史明細，請先搬移或刪除明細再刪除帳本`);
+    }
     catalogs[kind] = list.filter((item) => item !== name);
+    if (kind === 'ledgers' && catalogs.legacyLedger === name) {
+      catalogs.legacyLedger = catalogs.ledgers[0] || DEFAULT_LEDGER_NAME;
+    }
     catalogs.updatedAt = clock();
     catalogs.dirty = true;
-    return saveCatalogsState(catalogs);
+    const saved = saveCatalogsState(catalogs);
+    if (kind === 'ledgers' && getPrefs().activeLedger === name) {
+      setActiveLedger(saved.ledgers[0]);
+    }
+    return saved;
   }
 
   function reorderCatalogItem(kind, fromIndex, toIndex) {
@@ -821,7 +969,13 @@ export function createLedgerStore({
     if (!force && local.dirty && (!remoteUpdatedAt || remoteUpdatedAt <= (local.updatedAt || ''))) {
       return local;
     }
+    const ledgers =
+      Array.isArray(remote.ledgers) && remote.ledgers.length > 0
+        ? sanitizeCatalogList(remote.ledgers, DEFAULT_LEDGERS)
+        : local.ledgers;
     const merged = {
+      ledgers,
+      legacyLedger: resolveLegacyLedgerName(remote.legacyLedger, ledgers),
       expenseCategories: Array.isArray(remote.expenseCategories) && remote.expenseCategories.length > 0
         ? sanitizeCatalogList(remote.expenseCategories, EXPENSE_CATEGORIES)
         : local.expenseCategories,
@@ -957,7 +1111,20 @@ export function createLedgerStore({
     return saveCatalogsState(catalogs);
   }
 
-  function getMerchantSuggestions(limit = 12) {
+  function getMerchantSuggestions(limitOrOptions = 12) {
+    const opts = isPlainObject(limitOrOptions)
+      ? limitOrOptions
+      : { limit: limitOrOptions };
+    const rawLimit = opts.limit === undefined ? 12 : Number(opts.limit);
+    const limit =
+      rawLimit === Infinity
+        ? Infinity
+        : Math.max(1, Math.trunc(Number.isFinite(rawLimit) ? rawLimit : 12));
+    const filterLedger = typeof opts.ledger === 'string' ? opts.ledger.trim() : '';
+    const filterType = typeof opts.type === 'string' ? opts.type.trim() : '';
+    const filterCategory = typeof opts.category === 'string' ? opts.category.trim() : '';
+    const onlyUsedInCategory = Boolean(opts.onlyUsedInCategory);
+
     const catalogs = getCatalogs();
     const hidden = new Set(catalogs.hiddenMerchants);
     const stats = new Map();
@@ -970,34 +1137,42 @@ export function createLedgerStore({
       stats.set(clean, cur);
     };
 
-    for (const name of catalogs.merchants) {
-      bump(name, 1, '');
-    }
-    const saved = readJson(storage, STORAGE_KEYS.merchants, {});
-    if (isPlainObject(saved)) {
-      for (const [name, info] of Object.entries(saved)) {
-        if (isPlainObject(info)) bump(name, Number(info.count) || 1, info.lastUsedAt || '');
+    const matchesScope = (tx) => {
+      if (!onlyUsedInCategory) return true;
+      if (filterLedger && tx.ledger !== filterLedger) return false;
+      if (filterType && tx?.type !== filterType) return false;
+      if (filterCategory && String(tx?.category || '').trim() !== filterCategory) return false;
+      return true;
+    };
+
+    if (!onlyUsedInCategory) {
+      for (const name of catalogs.merchants) {
+        bump(name, 1, '');
       }
-    }
-    const cache = readRemoteCache();
-    for (const rows of Object.values(cache)) {
-      if (!Array.isArray(rows)) continue;
-      for (const row of rows) {
-        bump(row?.merchant, 1, row?.createdAt || row?.date || '');
+      const saved = readJson(storage, STORAGE_KEYS.merchants, {});
+      if (isPlainObject(saved)) {
+        for (const [name, info] of Object.entries(saved)) {
+          if (isPlainObject(info)) bump(name, Number(info.count) || 1, info.lastUsedAt || '');
+        }
       }
-    }
-    for (const item of readQueue()) {
-      if (item.op === QUEUE_OP.delete) continue;
-      bump(item.merchant, 2, item.createdAt || item.date || '');
     }
 
-    return Array.from(stats.entries())
+    forEachEffectiveTransaction(
+      (tx, source) => {
+        if (matchesScope(tx)) {
+          bump(tx.merchant, source === 'queue' ? 2 : 1, tx.createdAt || tx.date || '');
+        }
+      },
+      { catalogs },
+    );
+
+    const sorted = Array.from(stats.entries())
       .sort((a, b) => {
         if (b[1].count !== a[1].count) return b[1].count - a[1].count;
         return String(b[1].lastAt).localeCompare(String(a[1].lastAt));
       })
-      .slice(0, limit)
       .map(([name]) => name);
+    return Number.isFinite(limit) ? sorted.slice(0, limit) : sorted;
   }
 
   function getLastPaymentMethod() {
@@ -1039,7 +1214,12 @@ export function createLedgerStore({
       item?.op === QUEUE_OP.update || item?.op === QUEUE_OP.delete
         ? item.op
         : QUEUE_OP.create;
-    return { ...item, merchant: typeof item?.merchant === 'string' ? item.merchant.trim() : '', op };
+    return {
+      ...item,
+      merchant: typeof item?.merchant === 'string' ? item.merchant.trim() : '',
+      ledger: typeof item?.ledger === 'string' ? item.ledger.trim() : '',
+      op,
+    };
   }
 
   function readQueue() {
@@ -1101,6 +1281,7 @@ export function createLedgerStore({
       amount: Math.round(Number(tx.amount) || 0),
       paymentMethod: String(tx.paymentMethod || '現金'),
       note: typeof tx.note === 'string' ? tx.note : '',
+      ledger: resolveTxLedger(tx.ledger),
       syncStatus: SYNC_STATUS.synced,
       lastError: '',
       createdAt: String(tx.createdAt || tx.syncedAt || preservedCreatedAt || clock()),
@@ -1120,6 +1301,7 @@ export function createLedgerStore({
       id: idGenerator(),
       op: QUEUE_OP.create,
       ...valid,
+      ledger: valid.ledger || getActiveLedger(),
       syncStatus: SYNC_STATUS.pending,
       lastError: '',
       createdAt: clock(),
@@ -1149,6 +1331,7 @@ export function createLedgerStore({
       const updated = {
         ...queue[index],
         ...valid,
+        ledger: valid.ledger || resolveTxLedger(queue[index].ledger),
         syncStatus: SYNC_STATUS.pending,
         lastError: '',
       };
@@ -1168,6 +1351,7 @@ export function createLedgerStore({
       id: targetId,
       op: QUEUE_OP.update,
       ...valid,
+      ledger: valid.ledger || resolveTxLedger(cached.ledger),
       syncStatus: SYNC_STATUS.pending,
       lastError: '',
       createdAt: String(cached.createdAt || clock()),
@@ -1327,6 +1511,8 @@ export function createLedgerStore({
 
   function applyRemoteMonth(month, remoteRows) {
     if (!/^\d{4}-\d{2}$/.test(String(month || ''))) return;
+    const catalogs = getCatalogs();
+    const pendingRenames = getPendingRenames();
     const list = Array.isArray(remoteRows) ? remoteRows : [];
     const normalized = [];
     const remoteIds = new Set();
@@ -1344,12 +1530,19 @@ export function createLedgerStore({
         amount: Math.round(Number(row.amount) || 0),
         paymentMethod: String(row.paymentMethod || '現金'),
         note: typeof row.note === 'string' ? row.note : '',
+        ledger: resolveTxLedger(row.ledger, catalogs),
         syncStatus: SYNC_STATUS.synced,
         lastError: '',
         createdAt: String(row.syncedAt || row.createdAt || row.date || ''),
       };
-      for (const rename of getPendingRenames()) {
-        entry = rewriteTxField(entry, rename.kind, rename.oldName, rename.newName);
+      for (const rename of pendingRenames) {
+        entry = rewriteTxField(
+          entry,
+          rename.kind,
+          rename.oldName,
+          rename.newName,
+          catalogs.legacyLedger,
+        );
       }
       normalized.push(entry);
     }
@@ -1366,25 +1559,17 @@ export function createLedgerStore({
     }
   }
 
-  function getMonthView(month) {
-    const cache = readRemoteCache();
-    const remoteRows = Array.isArray(cache[month]) ? cache[month] : [];
-    const allQueue = readQueue();
-    const queueById = new Map(allQueue.map((item) => [item.id, item]));
-
+  function getMonthView(month, ledger = null) {
+    const catalogs = getCatalogs();
+    const targetLedger = typeof ledger === 'string' && ledger.trim() ? ledger.trim() : '';
     const visible = [];
-    for (const row of remoteRows) {
-      if (queueById.has(row.id)) continue;
-      if (String(row.date || '').slice(0, 7) === month) {
-        visible.push({ ...row, syncStatus: SYNC_STATUS.synced, lastError: '' });
-      }
-    }
-    for (const item of allQueue) {
-      if (item.op === QUEUE_OP.delete) continue;
-      if (String(item.date || '').slice(0, 7) === month) {
-        visible.push({ ...item });
-      }
-    }
+    const allQueue = forEachEffectiveTransaction(
+      (tx) => {
+        if (targetLedger && tx.ledger !== targetLedger) return;
+        visible.push(tx);
+      },
+      { month, catalogs },
+    );
 
     const transactions = visible.sort((a, b) => {
       const dateCmp = String(b.date || '').localeCompare(String(a.date || ''));
@@ -1417,6 +1602,7 @@ export function createLedgerStore({
 
     return {
       month,
+      ledger: targetLedger || null,
       totalExpense,
       totalIncome,
       balance: totalIncome - totalExpense,
@@ -1436,6 +1622,9 @@ export function createLedgerStore({
     hasValidConfig,
     saveConfig,
     clearConfig,
+    getActiveLedger,
+    setActiveLedger,
+    hasLedgerTransactions,
     getLastPaymentMethod,
     setLastPaymentMethod,
     getPrivacyPrefs,
@@ -1613,6 +1802,7 @@ export function createSyncEngine({
               amount: item.amount,
               paymentMethod: item.paymentMethod,
               note: item.note,
+              ledger: item.ledger || '',
             },
           }
         : { action: 'delete', id: item.id };
@@ -1662,6 +1852,8 @@ export function createSyncEngine({
       const data = await postGasWithToken({
         action: 'saveSettings',
         catalogs: {
+          ledgers: catalogs.ledgers,
+          legacyLedger: catalogs.legacyLedger,
           expenseCategories: catalogs.expenseCategories,
           incomeCategories: catalogs.incomeCategories,
           paymentMethods: catalogs.paymentMethods,
@@ -1879,10 +2071,38 @@ export function createSyncEngine({
     }
   }
 
+  async function checkLedgerUsage(ledgerName) {
+    const clean = typeof ledgerName === 'string' ? ledgerName.trim() : '';
+    if (!clean) return { ok: false, message: '缺少帳本名稱' };
+    if (!isOnline() || !store.hasValidConfig()) {
+      return { ok: false, skipped: true };
+    }
+    const { gasUrl, token } = store.getConfig();
+    try {
+      const url = buildGetUrl(gasUrl, { action: 'ledgerUsage', ledger: clean, token });
+      const res = await fetchWithTimeout(url, { method: 'GET', redirect: 'follow' });
+      const data = await parseJsonResponse(res);
+      if (!data.ok || data.action !== 'ledgerUsage') {
+        return {
+          ok: false,
+          error: data.error || 'LEDGER_USAGE_UNAVAILABLE',
+          message: data.message || '無法確認雲端帳本使用狀態',
+        };
+      }
+      return {
+        ok: true,
+        count: Math.max(0, Number(data.count) || 0),
+      };
+    } catch {
+      return { ok: false, offline: true, message: '網路連線失敗，無法確認雲端帳本使用狀態' };
+    }
+  }
+
   return {
     testConnection,
     syncPending,
     syncSettings,
+    checkLedgerUsage,
     refreshMonth,
   };
 }
@@ -1921,9 +2141,9 @@ function formatMonthPillLabel(monthKey) {
   return `${y}年 ${m}月`;
 }
 
-function formatLargeMonthTitle(monthKey) {
+function formatMonthSubLabel(monthKey) {
   const [, m] = String(monthKey).split('-').map(Number);
-  return `${m}月帳本`;
+  return `${m}月`;
 }
 
 /**
@@ -2264,36 +2484,42 @@ function initBrowserApp() {
     activeTab: 'ledger', // 'ledger' | 'analytics'
     currentPage: 0,
     selectedMonth: formatLocalDate(new Date()).slice(0, 7),
+    activeLedger: store.getActiveLedger(),
+    ledgerPopoverOpen: false,
     filterCategory: null,
     ledgerFilterCategory: '',
     ledgerFilterPayment: '',
-    catalogTab: 'expenseCategories',
+    catalogTab: 'ledgers',
     editingCatalogName: null,
     settingsTabIndex: 0,
     privacy: store.getPrivacyPrefs(),
     isSyncing: false,
     editingTx: null,
     sheetType: TX_TYPE.expense,
+    sheetLedger: store.getActiveLedger(),
     sheetCategory: EXPENSE_CATEGORIES[0],
     sheetPayment: store.getLastPaymentMethod(),
     sheetDate: formatLocalDate(new Date()),
     toastTimer: null,
     pendingDeleteFlush: null,
     suppressTabClick: false,
+    suppressHeaderClick: false,
     lastDisplayedAmounts: { expense: null, income: null, balance: null },
   };
 
   const els = {
     appStage: document.getElementById('app-stage'),
+    topHeader: document.getElementById('top-header'),
     monthPill: document.getElementById('month-pill'),
-    prevMonthBtn: document.getElementById('prev-month-btn'),
     monthLabel: document.getElementById('month-label'),
     monthPicker: document.getElementById('month-picker'),
-    nextMonthBtn: document.getElementById('next-month-btn'),
     syncNowBtn: document.getElementById('sync-now-btn'),
     syncPillText: document.getElementById('sync-pill-text'),
     openSettingsBtn: document.getElementById('open-settings-btn'),
+    ledgerSwitcherBtn: document.getElementById('ledger-switcher-btn'),
     headerTitle: document.getElementById('header-title'),
+    headerMonthSub: document.getElementById('header-month-sub'),
+    ledgerPopover: document.getElementById('ledger-popover'),
     recordsCount: document.getElementById('records-count'),
     pagerViewport: document.getElementById('pager-viewport'),
     pagerTrack: document.getElementById('pager-track'),
@@ -2341,6 +2567,7 @@ function initBrowserApp() {
     calcValue: document.getElementById('calc-value'),
     sheetCatGrid: document.getElementById('sheet-cat-grid'),
     sheetPaymentPills: document.getElementById('sheet-payment-pills'),
+    sheetLedgerPills: document.getElementById('sheet-ledger-pills'),
     editMerchant: document.getElementById('edit-merchant'),
     merchantChips: document.getElementById('merchant-chips'),
     editDate: document.getElementById('edit-date'),
@@ -2666,7 +2893,7 @@ function initBrowserApp() {
 
   function toggleCategoryFilter(category) {
     state.filterCategory = state.filterCategory === category ? null : category;
-    renderAnalyticsView(store.getMonthView(state.selectedMonth));
+    renderAnalyticsView(store.getMonthView(state.selectedMonth, state.activeLedger));
   }
 
   function renderAnalyticsView(view) {
@@ -2876,8 +3103,54 @@ function initBrowserApp() {
         : `共 ${view.transactions.length} 筆`;
   }
 
+  function closeLedgerPopover() {
+    if (!state.ledgerPopoverOpen) return;
+    state.ledgerPopoverOpen = false;
+    if (els.ledgerPopover) els.ledgerPopover.hidden = true;
+    if (els.ledgerSwitcherBtn) els.ledgerSwitcherBtn.setAttribute('aria-expanded', 'false');
+  }
+
+  function renderLedgerPopover() {
+    if (!els.ledgerPopover) return;
+    const catalogs = store.getCatalogs();
+    els.ledgerPopover.replaceChildren();
+    for (const ledgerName of catalogs.ledgers) {
+      const active = ledgerName === state.activeLedger;
+      const opt = createEl('button', `ledger-option-btn${active ? ' is-active' : ''}`);
+      opt.type = 'button';
+      opt.setAttribute('role', 'option');
+      opt.setAttribute('aria-selected', String(active));
+      opt.appendChild(createEl('span', '', ledgerName));
+      if (active) {
+        const check = createEl('span', '', '✓');
+        check.setAttribute('aria-hidden', 'true');
+        opt.appendChild(check);
+      }
+      opt.addEventListener('click', () => {
+        closeLedgerPopover();
+        if (ledgerName !== state.activeLedger) {
+          state.activeLedger = store.setActiveLedger(ledgerName);
+          state.filterCategory = null;
+          state.ledgerFilterCategory = '';
+          state.ledgerFilterPayment = '';
+          renderAll({ animateCurrency: true });
+        }
+      });
+      els.ledgerPopover.appendChild(opt);
+    }
+    const manageBtn = createEl('button', 'ledger-option-btn is-manage', '管理帳本…');
+    manageBtn.type = 'button';
+    manageBtn.addEventListener('click', () => {
+      closeLedgerPopover();
+      state.catalogTab = 'ledgers';
+      openSettingsSheet(1);
+    });
+    els.ledgerPopover.appendChild(manageBtn);
+  }
+
   function renderAll({ animateDirection = 0, animateCurrency = false, revealDonut = false } = {}) {
-    const view = store.getMonthView(state.selectedMonth);
+    state.activeLedger = store.getActiveLedger();
+    const view = store.getMonthView(state.selectedMonth, state.activeLedger);
     const isLedgerFiltered = Boolean(state.ledgerFilterCategory || state.ledgerFilterPayment);
     const filteredLedgerTxs = isLedgerFiltered
       ? filterTransactions(view.transactions, {
@@ -2888,7 +3161,11 @@ function initBrowserApp() {
 
     els.monthLabel.textContent = formatMonthPillLabel(state.selectedMonth);
     els.monthPicker.value = state.selectedMonth;
-    els.headerTitle.textContent = formatLargeMonthTitle(state.selectedMonth);
+    els.headerTitle.textContent = state.activeLedger;
+    if (els.headerMonthSub) {
+      els.headerMonthSub.textContent = formatMonthSubLabel(state.selectedMonth);
+    }
+    renderLedgerPopover();
     updateRecordsCountLabel(view, filteredLedgerTxs.length, isLedgerFiltered);
 
     renderPrivacyButtons();
@@ -2984,7 +3261,7 @@ function initBrowserApp() {
       btn.classList.toggle('is-active', active);
       btn.setAttribute('aria-selected', String(active));
     }
-    const view = store.getMonthView(state.selectedMonth);
+    const view = store.getMonthView(state.selectedMonth, state.activeLedger);
     const isLedgerFiltered = Boolean(state.ledgerFilterCategory || state.ledgerFilterPayment);
     const filteredCount = isLedgerFiltered
       ? filterTransactions(view.transactions, {
@@ -3033,26 +3310,33 @@ function initBrowserApp() {
   function renderMerchantChips() {
     if (!els.merchantChips) return;
     els.merchantChips.replaceChildren();
-    const allSuggestions = store.getMerchantSuggestions(24);
     const currentVal = String(els.editMerchant?.value || '').trim();
     const queryLower = currentVal.toLowerCase();
-    const filtered = queryLower
+    const scopedSuggestions = store.getMerchantSuggestions({
+      limit: 16,
+      ledger: state.sheetLedger,
+      type: state.sheetType,
+      category: state.sheetCategory,
+      onlyUsedInCategory: true,
+    });
+    const allSuggestions = store.getMerchantSuggestions(Infinity);
+    const displayList = queryLower
       ? allSuggestions.filter((name) => name.toLowerCase().includes(queryLower)).slice(0, 8)
-      : allSuggestions.slice(0, 8);
+      : scopedSuggestions.slice(0, 8);
 
-    if (allSuggestions.length === 0) {
+    if (!queryLower && scopedSuggestions.length === 0) {
       els.merchantChips.appendChild(
-        createEl('span', 'merchant-chip-hint', '輸入店家／對象後將記住常用項目'),
+        createEl('span', 'merchant-chip-hint', '此分類尚無歷史店家，可直接輸入或留白'),
       );
       return;
     }
-    if (filtered.length === 0) {
+    if (displayList.length === 0) {
       els.merchantChips.appendChild(
         createEl('span', 'merchant-chip-hint', `新增店家：「${currentVal}」`),
       );
       return;
     }
-    for (const name of filtered) {
+    for (const name of displayList) {
       const btn = createEl(
         'button',
         `merchant-chip${currentVal === name ? ' is-active' : ''}`,
@@ -3061,7 +3345,7 @@ function initBrowserApp() {
       btn.type = 'button';
       btn.addEventListener('click', () => {
         if (els.editMerchant) {
-          els.editMerchant.value = name;
+          els.editMerchant.value = toggleMerchantChipValue(els.editMerchant.value, name);
           els.editError.hidden = true;
         }
         renderMerchantChips();
@@ -3139,6 +3423,33 @@ function initBrowserApp() {
       els.sheetPaymentPills.appendChild(btn);
     }
 
+    if (els.sheetLedgerPills) {
+      const baseLedgers = catalogs.ledgers;
+      const ledgersList = baseLedgers.slice();
+      if (state.sheetLedger && !ledgersList.includes(state.sheetLedger)) {
+        ledgersList.push(state.sheetLedger);
+      } else if (!ledgersList.includes(state.sheetLedger)) {
+        state.sheetLedger = ledgersList[0] || DEFAULT_LEDGER_NAME;
+      }
+      els.sheetLedgerPills.replaceChildren();
+      for (const ledgerName of ledgersList) {
+        const selected = ledgerName === state.sheetLedger;
+        const btn = createEl(
+          'button',
+          `ios-pill${selected ? ' is-active' : ''}`,
+          `帳本：${ledgerName}`,
+        );
+        btn.type = 'button';
+        btn.setAttribute('role', 'radio');
+        btn.setAttribute('aria-checked', String(selected));
+        btn.addEventListener('click', () => {
+          state.sheetLedger = ledgerName;
+          renderEditorSheet();
+        });
+        els.sheetLedgerPills.appendChild(btn);
+      }
+    }
+
     renderMerchantChips();
     els.editDate.value = state.sheetDate;
 
@@ -3188,9 +3499,11 @@ function initBrowserApp() {
 
   function openCreateSheet() {
     closeAllOpenSwipeRows();
+    closeLedgerPopover();
     const catalogs = store.getCatalogs();
     const lastPay = store.getLastPaymentMethod();
     state.editingTx = null;
+    state.sheetLedger = state.activeLedger;
     state.sheetType = TX_TYPE.expense;
     state.sheetCategory = catalogs.expenseCategories[0] || EXPENSE_CATEGORIES[0];
     state.sheetPayment = catalogs.paymentMethods.includes(lastPay)
@@ -3208,7 +3521,9 @@ function initBrowserApp() {
   }
 
   function openEditSheet(tx) {
+    closeLedgerPopover();
     state.editingTx = tx;
+    state.sheetLedger = tx.ledger || state.activeLedger;
     state.sheetType = tx.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
     state.sheetCategory = tx.category;
     state.sheetPayment = tx.paymentMethod;
@@ -3234,7 +3549,7 @@ function initBrowserApp() {
   function renderCatalogManager() {
     if (!els.catalogSeg || !els.catalogItemsList) return;
     const catalogs = store.getCatalogs();
-    const tabOrder = ['expenseCategories', 'incomeCategories', 'paymentMethods', 'merchants'];
+    const tabOrder = ['ledgers', 'expenseCategories', 'incomeCategories', 'paymentMethods', 'merchants'];
     const idx = Math.max(0, tabOrder.indexOf(state.catalogTab));
     els.catalogSeg.dataset.index = String(idx);
     for (const btn of els.catalogSegBtns) {
@@ -3244,9 +3559,12 @@ function initBrowserApp() {
     }
 
     const isMerchantsTab = state.catalogTab === 'merchants';
+    const isLedgersTab = state.catalogTab === 'ledgers';
     if (els.catalogAddInput) {
       els.catalogAddInput.maxLength = isMerchantsTab ? 60 : 20;
-      els.catalogAddInput.placeholder = isMerchantsTab
+      els.catalogAddInput.placeholder = isLedgersTab
+        ? '新增帳本名稱…'
+        : isMerchantsTab
         ? '新增常用店家名稱…'
         : state.catalogTab === 'paymentMethods'
         ? '新增支付方式名稱…'
@@ -3306,7 +3624,10 @@ function initBrowserApp() {
             } else {
               store.renameCatalogItem(state.catalogTab, name, nextVal);
             }
-            if (state.catalogTab === 'expenseCategories') {
+            if (isLedgersTab) {
+              if (state.activeLedger === name) state.activeLedger = trimmedNext;
+              if (state.sheetLedger === name) state.sheetLedger = trimmedNext;
+            } else if (state.catalogTab === 'expenseCategories') {
               if (state.filterCategory === name) state.filterCategory = trimmedNext;
               if (state.ledgerFilterCategory === name) state.ledgerFilterCategory = trimmedNext;
               if (state.sheetType === TX_TYPE.expense && state.sheetCategory === name) {
@@ -3438,7 +3759,7 @@ function initBrowserApp() {
           });
           left.appendChild(handle);
         }
-        if (!isMerchantsTab && state.catalogTab !== 'paymentMethods') {
+        if (!isMerchantsTab && !isLedgersTab && state.catalogTab !== 'paymentMethods') {
           left.appendChild(createCategoryBadgeEl(name, 22, 6));
         }
         left.appendChild(createEl('span', 'catalog-item-name', name));
@@ -3451,28 +3772,71 @@ function initBrowserApp() {
         });
         const delBtn = createEl('button', 'catalog-mini-btn is-danger', '刪除');
         delBtn.type = 'button';
-        delBtn.disabled = !isMerchantsTab && items.length <= 1;
-        if (delBtn.disabled) delBtn.title = '至少需保留 1 個項目';
-        delBtn.addEventListener('click', () => {
-          try {
-            if (isMerchantsTab) {
-              store.deleteMerchantHistory(name);
-            } else {
-              store.deleteCatalogItem(state.catalogTab, name);
-            }
-            renderCatalogManager();
-            renderAll();
-            if (!els.editModal.hidden) renderEditorSheet();
-            showToast(`已刪除「${name}」`);
-            void runBackgroundSync();
-          } catch (err) {
-            showToast(err.message || '無法刪除項目');
-          }
-        });
+        const isLastLedger = isLedgersTab && items.length <= 1;
+        const hasLocalLedgerTxs = isLedgersTab && store.hasLedgerTransactions(name);
+        delBtn.disabled = (!isMerchantsTab && items.length <= 1) || hasLocalLedgerTxs;
+        if (isLastLedger || (!isMerchantsTab && !isLedgersTab && items.length <= 1)) {
+          delBtn.title = '至少需保留 1 個項目';
+        } else if (hasLocalLedgerTxs) {
+          delBtn.title = '此帳本仍有歷史明細，無法刪除';
+        }
+        delBtn.addEventListener('click', () => void deleteCatalogEntry(name, delBtn));
         actions.append(editBtn, delBtn);
         row.append(left, actions);
       }
       els.catalogItemsList.appendChild(row);
+    }
+  }
+
+  async function deleteCatalogEntry(name, triggerBtn) {
+    const kind = state.catalogTab;
+    const isMerchantsTab = kind === 'merchants';
+    const isLedgersTab = kind === 'ledgers';
+    try {
+      if (isMerchantsTab) {
+        store.deleteMerchantHistory(name);
+      } else {
+        if (isLedgersTab) {
+          if (store.hasLedgerTransactions(name)) {
+            showToast(`「${name}」尚有歷史明細，無法刪除`);
+            return;
+          }
+          if (store.hasValidConfig()) {
+            if (!navigator.onLine) {
+              showToast('離線時無法確認雲端帳本明細，請於連線後再刪除');
+              return;
+            }
+            if (triggerBtn) triggerBtn.disabled = true;
+            try {
+              // 先補傳本機待同步刪除/搬移，避免雲端尚未反映而誤擋刪除
+              await syncEngine.syncPending();
+              const usage = await syncEngine.checkLedgerUsage(name);
+              if (!usage.ok) {
+                showToast(usage.message || '無法確認雲端帳本狀態');
+                return;
+              }
+              if (usage.count > 0) {
+                showToast(`「${name}」雲端尚有 ${usage.count} 筆明細，無法刪除`);
+                return;
+              }
+            } finally {
+              if (triggerBtn) triggerBtn.disabled = false;
+            }
+          }
+        }
+        store.deleteCatalogItem(kind, name);
+        if (isLedgersTab) {
+          state.activeLedger = store.getActiveLedger();
+          if (state.sheetLedger === name) state.sheetLedger = state.activeLedger;
+        }
+      }
+      renderCatalogManager();
+      renderAll();
+      if (!els.editModal.hidden) renderEditorSheet();
+      showToast(`已刪除「${name}」`);
+      void runBackgroundSync();
+    } catch (err) {
+      showToast(err.message || '無法刪除項目');
     }
   }
 
@@ -3585,11 +3949,18 @@ function initBrowserApp() {
     renderCatalogManager();
   }
 
-  function openSettingsSheet() {
+  function openSettingsSheet(forcedTabIndex = null) {
     closeAllOpenSwipeRows();
+    closeLedgerPopover();
     state.editingCatalogName = null;
     renderSettingsSheet();
-    setSettingsTab(store.hasValidConfig() ? 1 : 0, { animate: false });
+    const targetTab =
+      typeof forcedTabIndex === 'number'
+        ? forcedTabIndex
+        : store.hasValidConfig()
+        ? 1
+        : 0;
+    setSettingsTab(targetTab, { animate: false });
     els.connectionResult.hidden = true;
     els.settingsSheetPanel.style.transform = '';
     els.settingsModal.hidden = false;
@@ -3762,26 +4133,90 @@ function initBrowserApp() {
     renderAll({ animateDirection: dir, animateCurrency: true });
   }
 
-  function bindMonthPillSwipe() {
-    if (!els.monthPill) return;
+  function bindTopHeaderSwipe() {
+    if (!els.topHeader) return;
     let startX = 0;
-    let tracking = false;
-    els.monthPill.addEventListener('pointerdown', (e) => {
-      if (e.target.closest('button')) return;
-      startX = e.clientX;
-      tracking = true;
-    });
-    const finish = (e) => {
-      if (!tracking) return;
-      tracking = false;
-      const dx = (e.clientX || startX) - startX;
-      if (dx <= -36) changeMonth(shiftYearMonth(state.selectedMonth, 1));
-      else if (dx >= 36) changeMonth(shiftYearMonth(state.selectedMonth, -1));
+    let startY = 0;
+    let active = false;
+    let lockedHorizontal = false;
+    let aborted = false;
+
+    const resetVisualDrag = () => {
+      els.topHeader.classList.remove('is-swiping');
+      if (els.monthPill) els.monthPill.style.transform = '';
+      if (els.ledgerSwitcherBtn) els.ledgerSwitcherBtn.style.transform = '';
     };
-    els.monthPill.addEventListener('pointerup', finish);
-    els.monthPill.addEventListener('pointercancel', () => {
-      tracking = false;
+
+    els.topHeader.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      if (e.target.closest('#sync-now-btn, #open-settings-btn, #ledger-popover')) return;
+      startX = e.clientX;
+      startY = e.clientY;
+      active = true;
+      lockedHorizontal = false;
+      aborted = false;
     });
+
+    els.topHeader.addEventListener('pointermove', (e) => {
+      if (!active || aborted) return;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      if (!lockedHorizontal) {
+        if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx) * 1.05) {
+          aborted = true;
+          active = false;
+          return;
+        }
+        if (Math.abs(dx) < 10) return;
+        lockedHorizontal = true;
+        closeLedgerPopover();
+        state.suppressHeaderClick = true;
+        els.topHeader.classList.add('is-swiping');
+        if (typeof els.topHeader.setPointerCapture === 'function') {
+          try {
+            els.topHeader.setPointerCapture(e.pointerId);
+          } catch {
+            // 安全忽略
+          }
+        }
+      }
+      const offset = Math.max(-24, Math.min(24, dx * 0.25));
+      if (els.monthPill) els.monthPill.style.transform = `translate3d(${offset.toFixed(1)}px, 0, 0)`;
+      if (els.ledgerSwitcherBtn) {
+        els.ledgerSwitcherBtn.style.transform = `translate3d(${offset.toFixed(1)}px, 0, 0)`;
+      }
+    });
+
+    const finish = (e, cancelled = false) => {
+      if (!active) return;
+      active = false;
+      resetVisualDrag();
+      if (!lockedHorizontal) return;
+      lockedHorizontal = false;
+      if (!cancelled) {
+        const dx = (e.clientX ?? startX) - startX;
+        const dir = resolveHeaderMonthSwipe(dx, 36);
+        if (dir !== 0) {
+          changeMonth(shiftYearMonth(state.selectedMonth, dir));
+        }
+      }
+      window.setTimeout(() => {
+        state.suppressHeaderClick = false;
+      }, 120);
+    };
+
+    els.topHeader.addEventListener('pointerup', (e) => finish(e, false));
+    els.topHeader.addEventListener('pointercancel', (e) => finish(e, true));
+    els.topHeader.addEventListener(
+      'click',
+      (e) => {
+        if (state.suppressHeaderClick) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      },
+      true,
+    );
   }
 
   /* ===== Sync ===== */
@@ -3814,18 +4249,21 @@ function initBrowserApp() {
     });
   }
   els.openCreateBtn.addEventListener('click', openCreateSheet);
-  els.openSettingsBtn.addEventListener('click', openSettingsSheet);
+  els.openSettingsBtn.addEventListener('click', () => openSettingsSheet());
   els.settingsDoneBtn.addEventListener('click', closeSettingsSheet);
   els.settingsModal.addEventListener('click', (e) => {
     if (e.target === els.settingsModal) closeSettingsSheet();
   });
 
-  els.prevMonthBtn.addEventListener('click', () =>
-    changeMonth(shiftYearMonth(state.selectedMonth, -1)),
-  );
-  els.nextMonthBtn.addEventListener('click', () =>
-    changeMonth(shiftYearMonth(state.selectedMonth, 1)),
-  );
+  if (els.ledgerSwitcherBtn) {
+    els.ledgerSwitcherBtn.addEventListener('click', () => {
+      if (state.suppressHeaderClick) return;
+      state.ledgerPopoverOpen = !state.ledgerPopoverOpen;
+      if (els.ledgerPopover) els.ledgerPopover.hidden = !state.ledgerPopoverOpen;
+      els.ledgerSwitcherBtn.setAttribute('aria-expanded', String(state.ledgerPopoverOpen));
+    });
+  }
+
   const syncMonthPicker = () => {
     if (/^\d{4}-\d{2}$/.test(els.monthPicker.value)) {
       changeMonth(els.monthPicker.value);
@@ -3869,10 +4307,14 @@ function initBrowserApp() {
   }
 
   const syncEditDateInput = () => {
-    const fallback = state.editingTx?.date || formatLocalDate(new Date());
-    state.sheetDate = resolveDateInput(els.editDate.value, fallback);
-    renderEditorSheet();
+    const today = formatLocalDate(new Date());
+    const resolved = resolveDateInput(els.editDate.value, today);
+    state.sheetDate = resolved;
+    if (els.editDate.value !== resolved) {
+      els.editDate.value = resolved;
+    }
   };
+  els.editDate.addEventListener('input', syncEditDateInput);
   els.editDate.addEventListener('change', syncEditDateInput);
   els.editDate.addEventListener('blur', syncEditDateInput);
 
@@ -3909,6 +4351,7 @@ function initBrowserApp() {
       amount,
       paymentMethod: state.sheetPayment,
       note: els.editNote.value,
+      ledger: state.sheetLedger,
     };
 
     try {
@@ -3921,7 +4364,9 @@ function initBrowserApp() {
         store.addTransaction(payload);
         store.setLastPaymentMethod(state.sheetPayment);
         state.selectedMonth = payload.date.slice(0, 7);
-        showToast(`已記一筆「${displayLabel} · ${amtText}」`);
+        const targetPrefix =
+          payload.ledger && payload.ledger !== state.activeLedger ? `至「${payload.ledger}」` : '';
+        showToast(`已記一筆${targetPrefix}「${displayLabel} · ${amtText}」`);
       }
     } catch (err) {
       els.editError.hidden = false;
@@ -3954,7 +4399,8 @@ function initBrowserApp() {
 
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
-    if (!els.editModal.hidden) closeEditSheet();
+    if (state.ledgerPopoverOpen) closeLedgerPopover();
+    else if (!els.editModal.hidden) closeEditSheet();
     else if (!els.settingsModal.hidden) closeSettingsSheet();
   });
 
@@ -4032,7 +4478,7 @@ function initBrowserApp() {
 
   for (const btn of els.catalogSegBtns) {
     btn.addEventListener('click', () => {
-      state.catalogTab = btn.dataset.catalogKind || 'expenseCategories';
+      state.catalogTab = btn.dataset.catalogKind || 'ledgers';
       state.editingCatalogName = null;
       renderCatalogManager();
     });
@@ -4069,12 +4515,18 @@ function initBrowserApp() {
   );
   bindGlassTabDrag();
   bindPagerSwipe();
-  bindMonthPillSwipe();
+  bindTopHeaderSwipe();
   bindSettingsPagerSwipe();
 
   document.addEventListener(
     'pointerdown',
     (e) => {
+      if (
+        state.ledgerPopoverOpen &&
+        !e.target.closest('.ledger-switcher-wrap')
+      ) {
+        closeLedgerPopover();
+      }
       if (!document.querySelector('.tx-swipe-wrap.is-open')) return;
       if (e.target.closest('.tx-delete-underlay') || e.target.closest('.tx-swipe-wrap.is-open')) {
         return;

@@ -190,7 +190,7 @@ button:active:not(:disabled) {
   box-shadow: inset 0 1px 0 var(--glass-specular), 0 2px 8px rgba(0, 0, 0, 0.05);
 }
 
-/* Fixed Liquid Glass Top Header (never rubber-bands with scroll area) */
+/* Fixed Liquid Glass Top Header (never rubber-bands with scroll area; swipe horizontally for month) */
 .top-header {
   position: relative;
   z-index: 20;
@@ -201,9 +201,14 @@ button:active:not(:disabled) {
   box-shadow: inset 0 -0.5px 0 var(--glass-edge), 0 4px 18px rgba(0, 0, 0, 0.04);
   padding: calc(10px + env(safe-area-inset-top, 0px)) 16px 10px;
   flex-shrink: 0;
-  touch-action: none;
+  touch-action: pan-y;
   overscroll-behavior: none;
   user-select: none;
+  cursor: grab;
+}
+
+.top-header.is-swiping {
+  cursor: grabbing;
 }
 
 .header-row {
@@ -224,30 +229,15 @@ button:active:not(:disabled) {
 .month-pill {
   display: inline-flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
   gap: 2px;
-  width: 156px;
+  width: 112px;
   flex-shrink: 0;
   border-radius: 999px;
-  padding: 3px 5px;
+  padding: 5px 10px;
   font-size: 13px;
   font-weight: 600;
-  touch-action: none;
-}
-
-.month-nav-btn {
-  width: 26px;
-  height: 26px;
-  flex-shrink: 0;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--blue);
-}
-
-.month-nav-btn:hover {
-  background: var(--blue-tint);
+  transition: transform 220ms var(--spring);
 }
 
 .month-label-wrap {
@@ -340,15 +330,106 @@ button:active:not(:disabled) {
   justify-content: space-between;
   gap: 12px;
   margin-top: 6px;
+  transition: transform 220ms var(--spring);
+}
+
+.ledger-switcher-wrap {
+  position: relative;
+  min-width: 0;
+  max-width: 78%;
+}
+
+.ledger-switcher-btn {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
+  max-width: 100%;
+  padding: 2px 6px 2px 0;
+  border-radius: 10px;
+  text-align: left;
+  transition: opacity 140ms ease;
+}
+
+.ledger-switcher-btn:active {
+  opacity: 0.65;
 }
 
 .large-title {
   margin: 0;
-  font-size: 28px;
+  font-size: 26px;
   font-weight: 700;
   letter-spacing: -0.025em;
   line-height: 1.15;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.header-month-sub {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ledger-chevron {
+  align-self: center;
+  color: var(--blue);
+  flex-shrink: 0;
+  transition: transform 200ms var(--spring);
+}
+
+.ledger-switcher-btn[aria-expanded="true"] .ledger-chevron {
+  transform: rotate(180deg);
+}
+
+.ledger-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 196px;
+  max-width: 260px;
+  padding: 6px;
+  border-radius: 16px;
+  background: var(--bg-surface);
+  z-index: 45;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.22), 0 0 0 0.5px var(--glass-border);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: cardFloatIn 180ms var(--spring);
+}
+
+.ledger-option-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 11px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  text-align: left;
+}
+
+.ledger-option-btn:hover {
+  background: var(--bg-grouped);
+}
+
+.ledger-option-btn.is-active {
+  background: var(--blue-tint);
+  color: var(--blue);
+}
+
+.ledger-option-btn.is-manage {
+  margin-top: 2px;
+  border-top: 0.5px solid var(--separator);
+  border-radius: 0 0 11px 11px;
+  color: var(--blue);
+  font-size: 13px;
 }
 
 .header-count {
@@ -1127,6 +1208,11 @@ button:active:not(:disabled) {
   animation: sheetUp 320ms var(--spring);
 }
 
+.sheet-panel-editor {
+  height: calc(100dvh - max(14px, env(safe-area-inset-top, 0px)));
+  max-height: calc(100dvh - max(14px, env(safe-area-inset-top, 0px)));
+}
+
 .sheet-panel-settings {
   height: min(640px, 86dvh);
   max-height: 88dvh;
@@ -1258,17 +1344,18 @@ button:active:not(:disabled) {
   color: var(--text-primary);
 }
 
-/* Compact Non-Scrolling Create/Edit Sheet Body (6 fields fit in 375x667) */
+/* Tall Single-Screen Create/Edit Sheet Body (fits 375x667 without scroll, large keypad) */
 .sheet-body {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
 }
 
 .sheet-body-compact {
-  padding: 6px 12px calc(8px + env(safe-area-inset-bottom, 0px));
-  gap: 5px;
+  padding: 8px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+  gap: 6px;
 }
 
 .sheet-body-settings {
@@ -1277,19 +1364,20 @@ button:active:not(:disabled) {
 }
 
 .calc-display {
+  flex-shrink: 0;
   background: var(--bg-surface);
-  border-radius: 12px;
-  padding: 6px 12px;
+  border-radius: 14px;
+  padding: 8px 14px;
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
-  min-height: 40px;
+  min-height: 54px;
   box-shadow: var(--shadow-card);
 }
 
 .calc-expr {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text-secondary);
   white-space: nowrap;
@@ -1300,18 +1388,18 @@ button:active:not(:disabled) {
 .calc-amount-wrap {
   display: flex;
   align-items: baseline;
-  gap: 5px;
+  gap: 6px;
   margin-left: auto;
 }
 
 .calc-currency {
-  font-size: 13px;
+  font-size: 16px;
   font-weight: 600;
   color: var(--text-secondary);
 }
 
 .calc-value {
-  font-size: 24px;
+  font-size: 36px;
   font-weight: 700;
   letter-spacing: -0.025em;
   line-height: 1.05;
@@ -1325,6 +1413,7 @@ button:active:not(:disabled) {
 
 /* Merchant Input + Quick-Select Chips */
 .merchant-bar {
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -1336,7 +1425,7 @@ button:active:not(:disabled) {
 
 .merchant-input {
   width: 100%;
-  height: 32px;
+  height: 34px;
   padding: 0 9px;
   border-radius: 9px;
   border: 0.5px solid var(--separator);
@@ -1390,6 +1479,7 @@ button:active:not(:disabled) {
 
 /* Compact 3-Column Horizontal Pill-Tile Category Grid */
 .sheet-cat-grid {
+  flex-shrink: 0;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4px;
@@ -1397,7 +1487,7 @@ button:active:not(:disabled) {
   padding: 5px;
   border-radius: 12px;
   box-shadow: var(--shadow-card);
-  max-height: 114px;
+  max-height: 120px;
   overflow-y: auto;
 }
 
@@ -1406,7 +1496,7 @@ button:active:not(:disabled) {
   flex-direction: row;
   align-items: center;
   gap: 5px;
-  height: 33px;
+  height: 35px;
   padding: 0 6px;
   border-radius: 9px;
   font-size: 12px;
@@ -1433,8 +1523,9 @@ button:active:not(:disabled) {
   font-weight: 700;
 }
 
-/* Single-Row Scrollable Payment Pills */
+/* Single-Row Scrollable Payment & Ledger Pills */
 .pill-row {
+  flex-shrink: 0;
   display: flex;
   flex-wrap: nowrap;
   gap: 5px;
@@ -1452,12 +1543,12 @@ button:active:not(:disabled) {
   justify-content: center;
   padding: 0 10px;
   font-size: 12px;
-  height: 28px;
+  height: 29px;
   white-space: nowrap;
 }
 
 .ios-pill {
-  height: 28px;
+  height: 29px;
   padding: 0 11px;
   border-radius: 999px;
   background: var(--bg-surface);
@@ -1479,6 +1570,7 @@ button:active:not(:disabled) {
 
 /* Meta Bar (Default Today Date + 16px Note Input) */
 .meta-bar {
+  flex-shrink: 0;
   display: grid;
   grid-template-columns: minmax(0, 46%) minmax(0, 1fr);
   gap: 6px;
@@ -1492,7 +1584,7 @@ button:active:not(:disabled) {
 .date-native-input {
   width: 100%;
   min-width: 0;
-  height: 32px;
+  height: 34px;
   padding: 0 7px;
   border-radius: 9px;
   border: 0.5px solid var(--separator);
@@ -1504,7 +1596,7 @@ button:active:not(:disabled) {
 .note-input {
   width: 100%;
   min-width: 0;
-  height: 32px;
+  height: 34px;
   padding: 0 9px;
   border-radius: 9px;
   border: 0.5px solid var(--separator);
@@ -1518,6 +1610,7 @@ button:active:not(:disabled) {
 }
 
 .sheet-error {
+  flex-shrink: 0;
   padding: 6px 10px;
   border-radius: 9px;
   background: var(--red-tint);
@@ -1526,18 +1619,22 @@ button:active:not(:disabled) {
   font-weight: 600;
 }
 
-/* Compact 4-Column iOS Calculator Keypad */
+/* Large Tactile 4-Column iOS Calculator Keypad */
 .calc-keypad {
+  flex: 1;
+  min-height: 184px;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 5px;
+  grid-template-rows: repeat(4, minmax(44px, 1fr));
+  gap: 7px;
 }
 
 .k-btn {
-  height: 38px;
-  border-radius: 10px;
+  height: 100%;
+  min-height: 44px;
+  border-radius: 13px;
   background: var(--bg-surface);
-  font-size: 18px;
+  font-size: 22px;
   font-weight: 500;
   display: inline-flex;
   align-items: center;
@@ -1762,11 +1859,11 @@ button:active:not(:disabled) {
 
 /* Catalog Manager (Settings Sheet) */
 .catalog-seg {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
 .catalog-seg .segmented-thumb {
-  width: calc(25% - 2px);
+  width: calc(20% - 2px);
 }
 
 .catalog-seg[data-index="1"] .segmented-thumb {
@@ -1779,6 +1876,10 @@ button:active:not(:disabled) {
 
 .catalog-seg[data-index="3"] .segmented-thumb {
   transform: translateX(300%);
+}
+
+.catalog-seg[data-index="4"] .segmented-thumb {
+  transform: translateX(400%);
 }
 
 .catalog-empty-hint {

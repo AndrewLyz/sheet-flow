@@ -84,7 +84,14 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="catalog-manager"'));
   assert.ok(html.includes('id="settings-tab-seg"'));
   assert.ok(html.includes('id="settings-pager-track"'));
+  assert.ok(html.includes('id="top-header"'));
+  assert.ok(html.includes('id="ledger-switcher-btn"'));
+  assert.ok(html.includes('id="ledger-popover"'));
+  assert.ok(html.includes('id="sheet-ledger-pills"'));
+  assert.ok(html.includes('data-catalog-kind="ledgers"'));
   assert.ok(html.includes('data-catalog-kind="merchants"'));
+  assert.equal(html.includes('id="prev-month-btn"'), false, 'Month arrows must be removed in favor of header swipe');
+  assert.equal(html.includes('id="next-month-btn"'), false, 'Month arrows must be removed in favor of header swipe');
   assert.ok(html.includes('id="toggle-hide-expense"'));
   assert.ok(html.includes('id="toggle-hide-income"'));
   assert.ok(html.includes('id="toggle-hide-all"'));
@@ -104,6 +111,8 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.match(css, /\.inset-group\s*\{[^}]*flex-shrink:\s*0/s);
   assert.match(css, /\.month-pill\s*\{[^}]*\bwidth:\s*\d+px/s);
   assert.match(css, /\.month-label\s*\{[^}]*white-space:\s*nowrap/s);
+  assert.ok(css.includes('.sheet-panel-editor'));
+  assert.match(css, /\.catalog-seg\s*\{[^}]*repeat\(5,\s*minmax\(0,\s*1fr\)\)/s);
   assert.doesNotMatch(css, /\.tx-swipe-wrap\s*\{[^}]*var\(--red\)/s);
   assert.match(css, /\.tx-delete-underlay\s*\{[^}]*opacity:\s*0/s);
   assert.match(css, /html,\s*body\s*\{[^}]*position:\s*fixed/s);
@@ -150,12 +159,14 @@ test('Slice 6: gas/Code.gs implements setupSheet, LockService, token auth, ping,
   assert.ok(gs.includes('PropertiesService.getScriptProperties'));
   assert.ok(gs.includes('API_TOKEN'));
   assert.ok(gs.includes('Transactions'));
-  for (const col of ['ID', '日期', '類型', '分類', '金額', '付款方式', '備註', '同步時間', '店家／對象']) {
+  for (const col of ['ID', '日期', '類型', '分類', '金額', '付款方式', '備註', '同步時間', '店家／對象', '帳本']) {
     assert.ok(gs.includes(col), `Missing GAS header: ${col}`);
   }
   assert.ok(gs.includes('Settings'));
   assert.ok(gs.includes('saveSettings'));
   assert.ok(gs.includes('bulkRename'));
+  assert.ok(gs.includes('ledgerUsage'));
+  assert.ok(gs.includes('legacyLedger'));
   assert.ok(gs.includes('handleBulkRename_'));
   assert.ok(gs.includes('hiddenMerchants'));
   assert.ok(gs.includes('merchants'));

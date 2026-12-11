@@ -19,20 +19,14 @@
   <div id="app" class="app-shell">
     <!-- 主視窗舞台（開啟 Sheet 時具 iOS 景深縮放過渡） -->
     <div id="app-stage" class="app-stage">
-      <!-- 固定 Liquid Glass 頂部列（Variant A Large Title） -->
-      <header class="top-header">
+      <!-- 固定 Liquid Glass 頂部列（Variant A Large Title · 全頂部橫滑切月＋帳本切換） -->
+      <header id="top-header" class="top-header">
         <div class="header-row">
           <div id="month-pill" class="month-pill glass-pill">
-            <button type="button" id="prev-month-btn" class="month-nav-btn" aria-label="上個月">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
-            </button>
             <label class="month-label-wrap" aria-label="選擇帳務月份">
               <span id="month-label" class="month-label tabular">2026年 12月</span>
               <input id="month-picker" type="month" class="month-picker-overlay" aria-label="切換帳務月份">
             </label>
-            <button type="button" id="next-month-btn" class="month-nav-btn" aria-label="下個月">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
-            </button>
           </div>
 
           <div class="header-actions">
@@ -47,7 +41,14 @@
         </div>
 
         <div class="large-title-row">
-          <h1 id="header-title" class="large-title">12月帳本</h1>
+          <div class="ledger-switcher-wrap">
+            <button type="button" id="ledger-switcher-btn" class="ledger-switcher-btn" aria-haspopup="listbox" aria-expanded="false">
+              <h1 id="header-title" class="large-title">日常帳本</h1>
+              <span id="header-month-sub" class="header-month-sub tabular">12月</span>
+              <svg class="ledger-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
+            <div id="ledger-popover" class="ledger-popover glass-pill" role="listbox" aria-label="切換帳本" hidden></div>
+          </div>
           <span id="records-count" class="header-count tabular">0 筆</span>
         </div>
       </header>
@@ -146,9 +147,9 @@
       </div>
     </div>
 
-    <!-- 零捲動可拖曳新增／編輯 Bottom Sheet -->
+    <!-- 加高單屏可拖曳新增／編輯 Bottom Sheet -->
     <div id="edit-modal" class="sheet-backdrop" role="dialog" aria-modal="true" aria-labelledby="edit-modal-title" hidden>
-      <section id="edit-sheet-panel" class="sheet-panel">
+      <section id="edit-sheet-panel" class="sheet-panel sheet-panel-editor">
         <div id="edit-sheet-grab" class="sheet-grab-area">
           <span class="sheet-grabber" aria-hidden="true"></span>
           <div class="sheet-nav">
@@ -190,6 +191,8 @@
           <div id="sheet-cat-grid" class="sheet-cat-grid" role="radiogroup" aria-label="選擇分類"></div>
 
           <div id="sheet-payment-pills" class="pill-row" role="radiogroup" aria-label="選擇支付方式"></div>
+
+          <div id="sheet-ledger-pills" class="pill-row sheet-ledger-pills" role="radiogroup" aria-label="選擇帳本"></div>
 
           <div class="meta-bar">
             <input id="edit-date" type="date" class="date-native-input" required aria-label="交易日期">
@@ -239,7 +242,7 @@
           <div id="settings-tab-seg" class="segmented settings-tab-seg" data-index="0" role="tablist" aria-label="設定分頁">
             <div class="segmented-thumb"></div>
             <button type="button" class="segmented-btn settings-tab-btn is-active" data-settings-tab="connection" role="tab" aria-selected="true">雲端連線</button>
-            <button type="button" class="segmented-btn settings-tab-btn" data-settings-tab="catalogs" role="tab" aria-selected="false">分類與店家</button>
+            <button type="button" class="segmented-btn settings-tab-btn" data-settings-tab="catalogs" role="tab" aria-selected="false">帳本與分類</button>
             <button type="button" class="segmented-btn settings-tab-btn" data-settings-tab="about" role="tab" aria-selected="false">說明與版本</button>
           </div>
         </div>
@@ -300,12 +303,13 @@
             </div>
 
             <div class="settings-pane" data-settings-pane="catalogs">
-              <section id="catalog-manager" class="inset-group catalog-manager" aria-label="分類、支付與常用店家管理">
+              <section id="catalog-manager" class="inset-group catalog-manager" aria-label="帳本、分類、支付與常用店家管理">
                 <div class="settings-row">
-                  <span class="settings-label">分類、支付與常用店家管理（支援排序；改名同步更新歷史紀錄）</span>
+                  <span class="settings-label">帳本、分類、支付與店家管理（支援拖曳排序；改名同步歷史明細）</span>
                   <div id="catalog-seg" class="segmented catalog-seg" data-index="0" role="tablist" aria-label="選擇管理項目">
                     <div class="segmented-thumb"></div>
-                    <button type="button" class="segmented-btn catalog-seg-btn is-active" data-catalog-kind="expenseCategories" role="tab" aria-selected="true">支出</button>
+                    <button type="button" class="segmented-btn catalog-seg-btn is-active" data-catalog-kind="ledgers" role="tab" aria-selected="true">帳本</button>
+                    <button type="button" class="segmented-btn catalog-seg-btn" data-catalog-kind="expenseCategories" role="tab" aria-selected="false">支出</button>
                     <button type="button" class="segmented-btn catalog-seg-btn" data-catalog-kind="incomeCategories" role="tab" aria-selected="false">收入</button>
                     <button type="button" class="segmented-btn catalog-seg-btn" data-catalog-kind="paymentMethods" role="tab" aria-selected="false">支付</button>
                     <button type="button" class="segmented-btn catalog-seg-btn" data-catalog-kind="merchants" role="tab" aria-selected="false">店家</button>
@@ -332,7 +336,7 @@
               </section>
 
               <div class="version-footer">
-                <p id="app-version" class="app-version">SheetFlow v0.06.0.6</p>
+                <p id="app-version" class="app-version">SheetFlow v0.07.0.0</p>
                 <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
               </div>
             </div>
