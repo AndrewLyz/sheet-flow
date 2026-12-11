@@ -458,6 +458,7 @@ button:active:not(:disabled) {
   min-height: 0;
   width: 100%;
   overflow: hidden;
+  overflow: clip;
   position: relative;
 }
 
@@ -1818,6 +1819,7 @@ button:active:not(:disabled) {
   min-height: 0;
   width: 100%;
   overflow: hidden;
+  overflow: clip;
   position: relative;
 }
 

@@ -136,6 +136,15 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.match(css, /\.tx-delete-underlay\s*\{[^}]*opacity:\s*0/s);
   assert.match(css, /html,\s*body\s*\{[^}]*position:\s*fixed/s);
   assert.ok(css.includes('prefers-reduced-motion'));
+  assert.match(css, /\.pager-viewport\s*\{[^}]*overflow:\s*clip/s);
+  assert.match(css, /\.settings-pager-viewport\s*\{[^}]*overflow:\s*clip/s);
+
+  const appSource = readText('app.js');
+  assert.match(
+    appSource,
+    /function bindGlassTabDrag[\s\S]*?pointermove[\s\S]*?if\s*\(\s*!active\s*\)\s*return/,
+    'bindGlassTabDrag must guard pointermove with active state to prevent hover dragging',
+  );
 });
 
 test('Slice 6: sw.js implements versioned Cache-First with ./ relative precache paths', () => {

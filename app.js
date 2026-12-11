@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.09.0.1';
+export const APP_VERSION = '0.09.0.2';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -3346,6 +3346,9 @@ function initBrowserApp() {
   }
 
   function setPagerProgress(progress, dragging = false) {
+    if (els.pagerViewport && els.pagerViewport.scrollLeft !== 0) {
+      els.pagerViewport.scrollLeft = 0;
+    }
     const clampedLens = Math.max(0, Math.min(1, progress));
     const clampedTrack = Math.max(-0.18, Math.min(1.18, progress));
     if (els.pagerTrack) {
@@ -3362,6 +3365,9 @@ function initBrowserApp() {
 
   function goToPage(pageIndex, { animate = true } = {}) {
     closeAllOpenSwipeRows();
+    if (els.pagerViewport && els.pagerViewport.scrollLeft !== 0) {
+      els.pagerViewport.scrollLeft = 0;
+    }
     const target = pageIndex >= 1 ? 1 : 0;
     const prevPage = state.currentPage;
     state.currentPage = target;
@@ -3970,6 +3976,9 @@ function initBrowserApp() {
   }
 
   function setSettingsPagerProgress(progress, dragging = false) {
+    if (els.settingsPagerViewport && els.settingsPagerViewport.scrollLeft !== 0) {
+      els.settingsPagerViewport.scrollLeft = 0;
+    }
     if (!els.settingsPagerTrack) return;
     const clamped = Math.max(-0.15, Math.min(2.15, progress));
     els.settingsPagerTrack.classList.toggle('is-dragging', dragging);
@@ -3977,6 +3986,9 @@ function initBrowserApp() {
   }
 
   function setSettingsTab(index, { animate = true } = {}) {
+    if (els.settingsPagerViewport && els.settingsPagerViewport.scrollLeft !== 0) {
+      els.settingsPagerViewport.scrollLeft = 0;
+    }
     const target = Math.max(0, Math.min(2, Math.round(Number(index) || 0)));
     state.settingsTabIndex = target;
     if (els.settingsTabSeg) {
@@ -4004,6 +4016,11 @@ function initBrowserApp() {
 
   function bindSettingsPagerSwipe() {
     if (!els.settingsPagerViewport) return;
+    els.settingsPagerViewport.addEventListener('scroll', () => {
+      if (els.settingsPagerViewport.scrollLeft !== 0) {
+        els.settingsPagerViewport.scrollLeft = 0;
+      }
+    });
     let startX = 0;
     let startY = 0;
     let lastX = 0;
@@ -4109,6 +4126,7 @@ function initBrowserApp() {
     let lastX = 0;
     let lastTime = 0;
     let vx = 0;
+    let active = false;
     let dragging = false;
 
     els.glassTabs.addEventListener('pointerdown', (e) => {
@@ -4118,10 +4136,12 @@ function initBrowserApp() {
       lastTime = performance.now();
       startPage = state.currentPage;
       vx = 0;
+      active = true;
       dragging = false;
     });
 
     els.glassTabs.addEventListener('pointermove', (e) => {
+      if (!active) return;
       const dx = e.clientX - startX;
       if (!dragging && Math.abs(dx) < 7) return;
       if (!dragging) {
@@ -4147,6 +4167,8 @@ function initBrowserApp() {
     });
 
     const finish = () => {
+      if (!active && !dragging) return;
+      active = false;
       if (!dragging) return;
       dragging = false;
       const halfW = Math.max(48, els.glassTabs.clientWidth / 2);
@@ -4166,6 +4188,11 @@ function initBrowserApp() {
 
   function bindPagerSwipe() {
     if (!els.pagerViewport) return;
+    els.pagerViewport.addEventListener('scroll', () => {
+      if (els.pagerViewport.scrollLeft !== 0) {
+        els.pagerViewport.scrollLeft = 0;
+      }
+    });
     let startX = 0;
     let startY = 0;
     let lastX = 0;
