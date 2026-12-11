@@ -26,5 +26,5 @@ When the user asks to push the project, complete all three steps in order:
 
 ## Browser verification
 
-- Use **iPhone 15 Pro (`393×852`)** as the primary viewport for UI verification, previews, and final screenshots, with `375×667` as the secondary compact check.
-- Settle the preview tab at `393×852` on the main Ledger view unless the user asks for another state.
+- Use **`393×759`** (iPhone 15 Pro `393×852` minus its real Standalone PWA safe areas: `59px` top Dynamic Island + `34px` bottom Home Indicator) as the primary viewport for UI verification, previews, and final screenshots, with `375×667` as the secondary compact check.
+- Settle the preview tab at `393×759` on the main Ledger view unless the user asks for another state.
