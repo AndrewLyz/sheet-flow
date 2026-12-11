@@ -210,25 +210,29 @@
           <div id="edit-error" class="sheet-error" role="alert" hidden></div>
 
           <div id="calc-keypad" class="calc-keypad" role="group" aria-label="計算機數字鍵盤">
-            <button type="button" class="k-btn" data-k="7">7</button>
-            <button type="button" class="k-btn" data-k="8">8</button>
-            <button type="button" class="k-btn" data-k="9">9</button>
-            <button type="button" class="k-btn is-muted" data-action="backspace" aria-label="退格">⌫</button>
+            <button type="button" class="k-btn is-num" data-k="7">7</button>
+            <button type="button" class="k-btn is-num" data-k="8">8</button>
+            <button type="button" class="k-btn is-num" data-k="9">9</button>
+            <button type="button" class="k-btn is-op" data-op="/" aria-label="除以">÷</button>
+            <button type="button" class="k-btn is-func" data-action="backspace" aria-label="退格">⌫</button>
 
-            <button type="button" class="k-btn" data-k="4">4</button>
-            <button type="button" class="k-btn" data-k="5">5</button>
-            <button type="button" class="k-btn" data-k="6">6</button>
-            <button type="button" class="k-btn is-op" data-op="+">+</button>
+            <button type="button" class="k-btn is-num" data-k="4">4</button>
+            <button type="button" class="k-btn is-num" data-k="5">5</button>
+            <button type="button" class="k-btn is-num" data-k="6">6</button>
+            <button type="button" class="k-btn is-op" data-op="*" aria-label="乘以">×</button>
+            <button type="button" class="k-btn is-func" data-action="clear">C</button>
 
-            <button type="button" class="k-btn" data-k="1">1</button>
-            <button type="button" class="k-btn" data-k="2">2</button>
-            <button type="button" class="k-btn" data-k="3">3</button>
-            <button type="button" class="k-btn is-op" data-op="-">−</button>
+            <button type="button" class="k-btn is-num" data-k="1">1</button>
+            <button type="button" class="k-btn is-num" data-k="2">2</button>
+            <button type="button" class="k-btn is-num" data-k="3">3</button>
+            <button type="button" class="k-btn is-op" data-op="-" aria-label="減去">−</button>
+            <button type="button" class="k-btn is-op" data-action="evaluate" aria-label="等於">=</button>
 
-            <button type="button" class="k-btn is-muted" data-action="clear">C</button>
-            <button type="button" class="k-btn" data-k="0">0</button>
-            <button type="button" class="k-btn" data-k="00">00</button>
-            <button type="submit" id="calc-submit-btn" class="k-btn is-submit" disabled>✓</button>
+            <button type="button" class="k-btn is-num" data-k="0">0</button>
+            <button type="button" class="k-btn is-num is-multi-zero" data-k="00">00</button>
+            <button type="button" class="k-btn is-num is-multi-zero" data-k="000">000</button>
+            <button type="button" class="k-btn is-op" data-op="+" aria-label="加上">+</button>
+            <button type="submit" id="calc-submit-btn" class="k-btn is-submit" aria-label="送出" disabled>✓</button>
           </div>
         </form>
       </section>
@@ -344,11 +348,23 @@
               </section>
 
               <div class="version-footer">
-                <p id="app-version" class="app-version">SheetFlow v0.08.0.0</p>
+                <p id="app-version" class="app-version">SheetFlow v0.09.0.0</p>
                 <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
               </div>
             </div>
           </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- iOS 風格二次確認 Alert Dialog -->
+    <div id="confirm-modal" class="alert-backdrop" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-message" hidden>
+      <section class="ios-alert">
+        <h3 id="confirm-title" class="ios-alert-title"></h3>
+        <p id="confirm-message" class="ios-alert-message"></p>
+        <div class="ios-alert-actions">
+          <button type="button" id="confirm-cancel-btn" class="ios-alert-btn">取消</button>
+          <button type="button" id="confirm-ok-btn" class="ios-alert-btn is-danger">確認</button>
         </div>
       </section>
     </div>

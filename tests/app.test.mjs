@@ -1959,8 +1959,7 @@ test('Slice N: multi-ledger catalogs, sub-ledger rename/delete guard, month view
       .some((r) => r.kind === 'ledgers' && r.oldName === '旅遊帳本' && r.newName === '日本旅費'),
   );
 
-  // 6. Delete guard on sub-ledger with transactions; moving tx allows deletion
-  assert.throws(() => store.deleteCatalogItem('ledgers', '日本旅費'), /明細/);
+  // 6. Reassign trip-1 to 家庭帳本 and delete 日本旅費 sub-ledger
   store.queueEditTransaction('trip-1', {
     date: '2026-12-11',
     type: '支出',
@@ -2318,4 +2317,180 @@ test('Slice Q: cross-ledger shared merchant suggestions ranked by 14-day rolling
     store.getMerchantSuggestions({ limit: Infinity, referenceDate: '2026-12-12' }),
     ['新常客', '近期一次', '同頻較舊', '手動備用店', '老店', '較常去老店', '零次備用店'],
   );
+});
+
+test('Slice R: 5x4 iOS calculator supports 000, */+- operator precedence, safe zero-division, and formatting', () => {
+  const calc = createCalculatorKeypad();
+
+  // Leading 000 stays 0; non-zero + 000 multiplies by 1000 cleanly up to MAX_DIGITS
+  calc.pressDigit('000');
+  assert.equal(calc.getValue(), 0);
+  calc.pressDigit('2');
+  calc.pressDigit('000');
+  assert.equal(calc.getValue(), 2000);
+
+  // Truncates partial zeros near MAX_DIGITS = 8
+  calc.setValue(123456);
+  calc.pressDigit('000');
+  assert.equal(calc.getValue(), 12345600);
+
+  // Operator precedence: 100 + 20 * 3 = 160
+  calc.clear();
+  calc.pressDigit('1');
+  calc.pressDigit('00');
+  calc.pressOperator('+');
+  calc.pressDigit('2');
+  calc.pressDigit('0');
+  calc.pressOperator('*');
+  calc.pressDigit('3');
+  assert.equal(calc.getValue(), 160);
+  assert.ok(calc.getExpression().includes('100 + 20 × 3'));
+  assert.equal(calc.evaluate(), 160);
+  assert.equal(calc.hasOperator(), false);
+
+  // Precedence with subtraction & division: 300 - 100 / 4 = 275
+  calc.clear();
+  calc.pressDigit('3');
+  calc.pressDigit('00');
+  calc.pressOperator('-');
+  calc.pressDigit('1');
+  calc.pressDigit('00');
+  calc.pressOperator('/');
+  calc.pressDigit('4');
+  assert.equal(calc.getValue(), 275);
+  assert.ok(calc.getExpression().includes('300 − 100 ÷ 4'));
+
+  // Floating intermediate precision across consecutive * / : 100 / 3 * 3 = 100; 100 / 3 = 33
+  calc.clear();
+  calc.pressDigit('1');
+  calc.pressDigit('00');
+  calc.pressOperator('/');
+  calc.pressDigit('3');
+  assert.equal(calc.getValue(), 33);
+  calc.pressOperator('*');
+  calc.pressDigit('3');
+  assert.equal(calc.getValue(), 100);
+
+  // Safe division by zero -> 0 (no NaN or Infinity)
+  calc.clear();
+  calc.pressDigit('5');
+  calc.pressDigit('0');
+  calc.pressOperator('/');
+  calc.pressDigit('0');
+  assert.equal(calc.getValue(), 0);
+  assert.equal(Number.isFinite(calc.evaluate()), true);
+  assert.equal(calc.getValue(), 0);
+});
+
+test('Slice S: deleting any sub-ledger (with or without txs) migrates local/queued/cloud records to 總帳本', async () => {
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({
+    storage,
+    clock: () => '2026-12-12T08:00:00Z',
+  });
+  store.addCatalogItem('ledgers', '旅遊');
+  store.addCatalogItem('ledgers', '副業');
+  store.setActiveLedger('旅遊');
+
+  // Seed synced transaction in remote cache (旅遊) + pending create in queue (旅遊)
+  store.applyRemoteMonth('2026-11', [
+    {
+      id: 'trip-cached-1',
+      date: '2026-11-20',
+      type: '支出',
+      merchant: '新幹線',
+      category: '交通',
+      amount: 2800,
+      paymentMethod: '信用卡',
+      note: '早鳥票',
+      ledger: '旅遊',
+    },
+  ]);
+  const queuedTx = store.addTransaction({
+    date: '2026-12-12',
+    type: '支出',
+    merchant: '溫泉旅館',
+    category: '居住日用',
+    amount: 4500,
+    paymentMethod: '信用卡',
+    note: '一泊二食',
+    ledger: '旅遊',
+  });
+
+  // Deleting sub-ledger WITH records must succeed without throwing
+  store.deleteCatalogItem('ledgers', '旅遊');
+  assert.deepEqual(store.getCatalogs().ledgers, ['總帳本', '副業']);
+  assert.equal(store.getActiveLedger(), '總帳本');
+
+  // Local cache & pending queue items migrated to 總帳本
+  const novView = store.getMonthView('2026-11', '總帳本');
+  assert.equal(novView.transactions.find((t) => t.id === 'trip-cached-1').ledger, '總帳本');
+  const queueItem = store.getQueue().find((q) => q.id === queuedTx.id);
+  assert.equal(queueItem.ledger, '總帳本');
+
+  // Enqueues cloud bulkRename migration to 總帳本
+  assert.ok(
+    store
+      .getPendingRenames()
+      .some((r) => r.kind === 'ledgers' && r.oldName === '旅遊' && r.newName === '總帳本'),
+  );
+
+  // Deleting an empty sub-ledger also succeeds and still enqueues migration to 總帳本 for uncached cloud months
+  store.deleteCatalogItem('ledgers', '副業');
+  assert.deepEqual(store.getCatalogs().ledgers, ['總帳本']);
+  assert.ok(
+    store
+      .getPendingRenames()
+      .some((r) => r.kind === 'ledgers' && r.oldName === '副業' && r.newName === '總帳本'),
+  );
+
+  // Master ledger 總帳本 still cannot be deleted
+  assert.throws(() => store.deleteCatalogItem('ledgers', '總帳本'), /系統預設/);
+
+  // Cloud safety: if bulkRename fails (e.g. old GAS returning INVALID_RENAME), saveSettings is deferred and refreshMonth keeps local migration & surfaces error
+  storage.setItem(
+    'sheetflow_config',
+    JSON.stringify({ gasUrl: 'https://script.google.com/macros/s/demo/exec', token: 'tok' }),
+  );
+  const sentActions = [];
+  const syncEngine = createSyncEngine({
+    store,
+    isOnline: () => true,
+    fetchImpl: async (url, init = {}) => {
+      const method = (init.method || 'GET').toUpperCase();
+      if (method === 'GET') {
+        return {
+          ok: true,
+          json: async () => ({
+            ok: true,
+            action: 'list',
+            transactions: [
+              {
+                id: 'trip-cached-1',
+                date: '2026-11-20',
+                type: '支出',
+                merchant: '新幹線',
+                category: '交通',
+                amount: 2800,
+                paymentMethod: '信用卡',
+                note: '早鳥票',
+                ledger: '旅遊',
+              },
+            ],
+          }),
+        };
+      }
+      const body = JSON.parse(init.body);
+      sentActions.push(body.action);
+      if (body.action === 'bulkRename') {
+        return { ok: true, json: async () => ({ ok: false, error: 'INVALID_RENAME', message: '舊版 GAS 拒絕搬移' }) };
+      }
+      return { ok: true, json: async () => ({ ok: true }) };
+    },
+  });
+  const refreshRes = await syncEngine.refreshMonth('2026-11');
+  assert.equal(refreshRes.ok, false);
+  assert.equal(refreshRes.error, 'INVALID_RENAME');
+  assert.equal(sentActions.includes('saveSettings'), false);
+  assert.equal(store.getMonthView('2026-11', '總帳本').transactions[0].ledger, '總帳本');
 });

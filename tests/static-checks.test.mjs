@@ -98,6 +98,16 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="toggle-hide-expense"'));
   assert.ok(html.includes('id="toggle-hide-income"'));
   assert.ok(html.includes('id="toggle-hide-all"'));
+  assert.ok(html.includes('data-op="*"'));
+  assert.ok(html.includes('data-op="/"'));
+  assert.ok(html.includes('data-k="000"'));
+  assert.ok(html.includes('data-action="evaluate"'));
+  const keypadMatch = html.match(/<div id="calc-keypad"[\s\S]*?<\/div>/);
+  assert.ok(keypadMatch);
+  assert.equal((keypadMatch[0].match(/class="k-btn\b/g) || []).length, 20, 'Keypad must contain 20 keys (5x4)');
+  assert.ok(html.includes('id="confirm-modal"'));
+  assert.ok(html.includes('id="confirm-cancel-btn"'));
+  assert.ok(html.includes('id="confirm-ok-btn"'));
   assert.doesNotMatch(html, /id="edit-merchant"[^>]*\brequired\b/);
 
   assert.equal(/\b(?:href|src)\s*=\s*["']\/(?!\/)/i.test(html), false, 'Root-relative path forbidden in index.html');
@@ -115,8 +125,11 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.match(css, /\.month-pill\s*\{[^}]*\bwidth:\s*\d+px/s);
   assert.match(css, /\.month-label\s*\{[^}]*white-space:\s*nowrap/s);
   assert.ok(css.includes('.sheet-panel-editor'));
+  assert.match(css, /\.calc-keypad\s*\{[^}]*grid-template-columns:\s*repeat\(5,\s*minmax\(0,\s*1fr\)\)/s);
   assert.match(css, /\.calc-keypad\s*\{[^}]*grid-template-rows:\s*repeat\(4,\s*44px\)/s);
-  assert.match(css, /\.sheet-cat-grid\s*\{[^}]*flex:\s*1\s+1\s+auto/s);
+  assert.match(css, /\.sheet-cat-grid\s*\{[^}]*flex:\s*0\s+0\s+auto/s);
+  assert.match(css, /\.sheet-cat-grid\s*\{[^}]*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/s);
+  assert.match(css, /\.note-bar\s*\{[^}]*flex:\s*1\s+1\s+auto/s);
   assert.match(css, /\.catalog-seg\s*\{[^}]*repeat\(5,\s*minmax\(0,\s*1fr\)\)/s);
   assert.doesNotMatch(css, /\.tx-swipe-wrap\s*\{[^}]*var\(--red\)/s);
   assert.match(css, /\.tx-delete-underlay\s*\{[^}]*opacity:\s*0/s);
@@ -173,6 +186,11 @@ test('Slice 6: gas/Code.gs implements setupSheet, LockService, token auth, ping,
   assert.ok(gs.includes('ledgerUsage'));
   assert.ok(gs.includes('legacyLedger'));
   assert.ok(gs.includes('handleBulkRename_'));
+  assert.match(
+    gs,
+    /oldName === DEFAULT_LEDGER_NAME\s*\|\|\s*oldName === LEGACY_DAILY_LEDGER_NAME\s*\|\|\s*newName === LEGACY_DAILY_LEDGER_NAME/,
+    'handleBulkRename_ must allow migrating sub-ledgers to DEFAULT_LEDGER_NAME while protecting reserved names',
+  );
   assert.ok(gs.includes('hiddenMerchants'));
   assert.ok(gs.includes('merchants'));
   assert.ok(gs.includes('ping'));

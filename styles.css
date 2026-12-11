@@ -24,6 +24,12 @@
   --red-tint: rgba(255, 59, 48, 0.13);
   --orange: #FF9500;
   --orange-tint: rgba(255, 149, 0, 0.15);
+  --calc-num-bg: #E5E5EA;
+  --calc-num-fg: #1C1C1E;
+  --calc-func-bg: #D1D1D6;
+  --calc-func-fg: #1C1C1E;
+  --calc-op-bg: #FF9F0A;
+  --calc-op-fg: #FFFFFF;
   --shadow-glass: 0 12px 34px rgba(15, 23, 42, 0.12),
     0 2px 6px rgba(15, 23, 42, 0.05),
     inset 0 1px 0 var(--glass-specular),
@@ -66,6 +72,12 @@
     --red-tint: rgba(255, 69, 58, 0.20);
     --orange: #FF9F0A;
     --orange-tint: rgba(255, 159, 10, 0.20);
+    --calc-num-bg: #333333;
+    --calc-num-fg: #FFFFFF;
+    --calc-func-bg: #A5A5A5;
+    --calc-func-fg: #000000;
+    --calc-op-bg: #FF9F0A;
+    --calc-op-fg: #FFFFFF;
     --shadow-glass: 0 14px 36px rgba(0, 0, 0, 0.58),
       inset 0 1px 0 var(--glass-specular),
       inset 0 -0.5px 0 rgba(255, 255, 255, 0.06);
@@ -1482,45 +1494,64 @@ button:active:not(:disabled) {
   white-space: nowrap;
 }
 
-/* Flex-Expanding 3-Column Pill-Tile Category Grid (fills remaining tall sheet space) */
+/* Fixed 4x3 Icon-Above-Text Category Grid (scrolls beyond 12 items) */
 .sheet-cat-grid {
-  flex: 1 1 auto;
-  min-height: 82px;
+  --cat-row-h: 60px;
+  --cat-gap: 6px;
+  --cat-pad: 6px;
+  flex: 0 0 auto;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-rows: var(--cat-row-h);
+  height: calc(var(--cat-row-h) * 3 + var(--cat-gap) * 2 + var(--cat-pad) * 2);
   align-content: start;
-  gap: 5px;
+  gap: var(--cat-gap);
   background: var(--bg-surface);
-  padding: 6px;
+  padding: var(--cat-pad);
   border-radius: 12px;
   box-shadow: var(--shadow-card);
   overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.sheet-cat-grid::-webkit-scrollbar {
+  display: none;
 }
 
 .sheet-cat-btn {
   display: flex;
-  flex-direction: row;
+  flex-direction: column;
   align-items: center;
-  gap: 5px;
-  height: 35px;
-  padding: 0 6px;
-  border-radius: 9px;
-  font-size: 12px;
+  justify-content: center;
+  gap: 4px;
+  height: 100%;
+  padding: 4px 2px;
+  border-radius: 10px;
+  font-size: 11.5px;
+  line-height: 1.15;
   font-weight: 500;
   color: var(--text-secondary);
   min-width: 0;
 }
 
 .sheet-cat-btn span:last-child {
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  text-align: center;
 }
 
 .sheet-cat-btn .sf-badge {
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  flex-shrink: 0;
+}
+
+.sheet-cat-btn .sf-badge svg {
+  width: 58%;
+  height: 58%;
 }
 
 .sheet-cat-btn.is-active {
@@ -1657,7 +1688,10 @@ button:active:not(:disabled) {
 }
 
 .note-bar {
-  flex-shrink: 0;
+  flex: 1 1 auto;
+  min-height: 54px;
+  display: flex;
+  flex-direction: column;
   background: var(--bg-surface);
   padding: 5px 8px;
   border-radius: 12px;
@@ -1665,11 +1699,13 @@ button:active:not(:disabled) {
 }
 
 .note-textarea {
+  flex: 1 1 auto;
   display: block;
   width: 100%;
+  height: 100%;
   min-width: 0;
-  min-height: 54px;
-  max-height: 68px;
+  min-height: 44px;
+  max-height: none;
   padding: 7px 9px;
   border-radius: 9px;
   border: 0.5px solid var(--separator);
@@ -1695,52 +1731,58 @@ button:active:not(:disabled) {
   font-weight: 600;
 }
 
-/* Fixed-Height Compact 4-Column iOS Calculator Keypad (never resizes) */
+/* Fixed-Height 5x4 iPhone Calculator Keypad (never resizes) */
 .calc-keypad {
   flex: 0 0 auto;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   grid-template-rows: repeat(4, 44px);
-  gap: 6px;
+  gap: 7px;
 }
 
 .k-btn {
   height: 44px;
-  border-radius: 11px;
-  background: var(--bg-surface);
+  border-radius: 999px;
+  background: var(--calc-num-bg);
+  color: var(--calc-num-fg);
   font-size: 20px;
   font-weight: 500;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  box-shadow: none;
+  transition: transform 100ms ease, filter 100ms ease;
 }
 
 .k-btn:active:not(:disabled) {
-  transform: scale(0.93);
-  filter: brightness(0.94);
+  transform: scale(0.92);
+  filter: brightness(1.15);
+}
+
+.k-btn.is-multi-zero {
+  font-size: 16px;
 }
 
 .k-btn.is-op {
-  background: var(--bg-tertiary);
-  font-size: 18px;
+  background: var(--calc-op-bg);
+  color: var(--calc-op-fg);
+  font-size: 22px;
   font-weight: 600;
-  color: var(--blue);
 }
 
-.k-btn.is-muted {
-  background: var(--bg-tertiary);
-  font-size: 15px;
+.k-btn.is-func {
+  background: var(--calc-func-bg);
+  color: var(--calc-func-fg);
+  font-size: 16px;
   font-weight: 600;
-  color: var(--text-secondary);
 }
 
 .k-btn.is-submit {
   background: linear-gradient(160deg, #3294FF 0%, var(--blue) 75%);
   color: #FFFFFF;
-  font-size: 17px;
+  font-size: 18px;
   font-weight: 700;
-  box-shadow: 0 4px 12px rgba(0, 122, 255, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.4);
+  box-shadow: 0 4px 12px rgba(0, 122, 255, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.35);
 }
 
 .k-btn.is-submit:disabled {
@@ -2164,6 +2206,150 @@ button:active:not(:disabled) {
 
 .version-update-btn:disabled {
   opacity: 0.5;
+}
+
+/* Short Viewport Responsive Polish (iPhone SE 375x667) */
+@media (max-height: 700px) {
+  .sheet-body-compact {
+    padding: 4px 14px calc(8px + env(safe-area-inset-bottom, 0px));
+    gap: 4px;
+  }
+
+  .calc-display {
+    min-height: 52px;
+    padding: 4px 12px;
+  }
+
+  .calc-value {
+    font-size: 38px;
+  }
+
+  .merchant-bar {
+    padding: 4px 8px;
+    gap: 3px;
+  }
+
+  .merchant-input {
+    height: 30px;
+  }
+
+  .sheet-cat-grid {
+    --cat-row-h: 46px;
+    --cat-gap: 4px;
+    --cat-pad: 4px;
+  }
+
+  .sheet-cat-btn {
+    gap: 2px;
+    padding: 2px;
+    font-size: 11px;
+  }
+
+  .sheet-cat-btn .sf-badge {
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
+  }
+
+  .pill-row .ios-pill {
+    height: 26px;
+  }
+
+  .date-native-input,
+  .sheet-ledger-btn {
+    height: 30px;
+  }
+
+  .calc-keypad {
+    grid-template-rows: repeat(4, 38px);
+    gap: 5px;
+  }
+
+  .k-btn {
+    height: 38px;
+    font-size: 18px;
+  }
+
+  .k-btn.is-op {
+    font-size: 20px;
+  }
+
+  .k-btn.is-func,
+  .k-btn.is-multi-zero {
+    font-size: 14px;
+  }
+}
+
+/* iOS Confirm Alert Dialog */
+.alert-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(0, 0, 0, 0.42);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  animation: fadeIn 180ms ease;
+}
+
+.ios-alert {
+  width: min(296px, 100%);
+  border-radius: 16px;
+  background: var(--bg-glass-pill);
+  backdrop-filter: saturate(200%) blur(28px);
+  -webkit-backdrop-filter: saturate(200%) blur(28px);
+  border: 0.5px solid var(--glass-border);
+  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.34);
+  overflow: hidden;
+  text-align: center;
+  animation: toastIn 200ms var(--spring);
+}
+
+.ios-alert-title {
+  margin: 18px 18px 6px;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--text-primary);
+}
+
+.ios-alert-message {
+  margin: 0 18px 18px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.ios-alert-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-top: 0.5px solid var(--separator);
+}
+
+.ios-alert-btn {
+  height: 44px;
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--blue);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ios-alert-btn + .ios-alert-btn {
+  border-left: 0.5px solid var(--separator);
+}
+
+.ios-alert-btn.is-danger {
+  color: var(--red);
+  font-weight: 700;
+}
+
+.ios-alert-btn.is-primary {
+  font-weight: 700;
 }
 
 @media (prefers-reduced-motion: reduce) {

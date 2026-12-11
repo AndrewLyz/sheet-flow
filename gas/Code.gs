@@ -329,7 +329,7 @@ function handleBulkRename_(sheet, payload, syncTime) {
   if (
     kind === 'ledgers' &&
     (oldName === DEFAULT_LEDGER_NAME ||
-      newName === DEFAULT_LEDGER_NAME ||
+      oldName === LEGACY_DAILY_LEDGER_NAME ||
       newName === LEGACY_DAILY_LEDGER_NAME)
   ) {
     return {

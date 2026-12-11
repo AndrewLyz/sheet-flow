@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.08.0.0';
+export const APP_VERSION = '0.09.0.0';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -447,44 +447,61 @@ export function validateGasUrl(rawUrl) {
 }
 
 /**
- * 支援加減運算的 iOS 4 欄計算機數字鍵盤狀態機（上限 8 位數、新台幣整數）。
+ * 支援四則運算的 iOS 5 欄計算機數字鍵盤狀態機（先乘除後加減、除以 0 安全防呆、上限 8 位數、新台幣整數）。
  */
 export function createCalculatorKeypad() {
   const MAX_DIGITS = 8;
+  const MAX_VALUE = 10 ** MAX_DIGITS - 1;
+  const ALLOWED_OPS = new Set(['+', '-', '*', '/']);
+  const OP_DISPLAY_MAP = { '+': '+', '-': '−', '*': '×', '/': '÷' };
   let tokens = [];
   let currentInput = '0';
 
+  function getAllTokens() {
+    return currentInput !== '' ? [...tokens, currentInput] : [...tokens];
+  }
+
   function computeRawValue() {
-    const all = currentInput !== '' ? [...tokens, currentInput] : [...tokens];
+    const all = getAllTokens();
     if (all.length === 0) return 0;
-    let acc = Number.parseInt(all[0], 10) || 0;
+    const first = Number.parseInt(all[0], 10);
+    const addSub = [Number.isFinite(first) ? first : 0];
     for (let i = 1; i < all.length; i += 2) {
       const op = all[i];
       const rhs = all[i + 1];
       if (rhs === undefined) break;
       const val = Number.parseInt(rhs, 10) || 0;
+      if (op === '*') {
+        addSub[addSub.length - 1] *= val;
+      } else if (op === '/') {
+        addSub[addSub.length - 1] = val === 0 ? 0 : addSub[addSub.length - 1] / val;
+      } else if (op === '+' || op === '-') {
+        addSub.push(op, val);
+      }
+    }
+    let acc = addSub[0];
+    for (let i = 1; i < addSub.length; i += 2) {
+      const op = addSub[i];
+      const val = addSub[i + 1];
       if (op === '+') acc += val;
       else if (op === '-') acc -= val;
     }
-    return Math.round(acc);
+    return Number.isFinite(acc) ? Math.round(acc) : 0;
   }
 
   return {
     pressDigit(ch) {
-      if (typeof ch !== 'string' || !/^(?:[0-9]|00)$/.test(ch)) return;
+      if (typeof ch !== 'string' || !/^(?:[0-9]|00|000)$/.test(ch)) return;
       if (currentInput === '0' || currentInput === '') {
-        currentInput = ch === '00' ? '0' : ch;
+        currentInput = /^0+$/.test(ch) ? '0' : ch;
         return;
       }
-      const next = currentInput + ch;
-      if (next.length <= MAX_DIGITS) {
-        currentInput = next;
-      } else if (ch === '00' && currentInput.length === MAX_DIGITS - 1) {
-        currentInput = `${currentInput}0`;
-      }
+      const remaining = MAX_DIGITS - currentInput.length;
+      if (remaining <= 0) return;
+      currentInput += ch.length <= remaining ? ch : ch.slice(0, remaining);
     },
     pressOperator(op) {
-      if (op !== '+' && op !== '-') return;
+      if (!ALLOWED_OPS.has(op)) return;
       if (currentInput !== '') {
         tokens.push(currentInput, op);
         currentInput = '';
@@ -514,7 +531,7 @@ export function createCalculatorKeypad() {
       currentInput = String(n).slice(0, MAX_DIGITS);
     },
     evaluate() {
-      const result = Math.max(0, Math.min(99999999, computeRawValue()));
+      const result = Math.max(0, Math.min(MAX_VALUE, computeRawValue()));
       tokens = [];
       currentInput = String(result);
       return result;
@@ -527,8 +544,7 @@ export function createCalculatorKeypad() {
     },
     getExpression() {
       if (tokens.length === 0) return '';
-      const all = currentInput !== '' ? [...tokens, currentInput] : [...tokens];
-      return `${all.map((t) => (t === '-' ? '−' : t)).join(' ')} =`;
+      return `${getAllTokens().map((t) => OP_DISPLAY_MAP[t] || t).join(' ')} =`;
     },
     formatDisplay() {
       return formatCurrency(computeRawValue());
@@ -972,15 +988,16 @@ export function createLedgerStore({
     const list = catalogs[kind];
     if (!list.includes(name)) throw new Error('找不到要刪除的項目');
     if (list.length <= 1) throw new Error('至少須保留 1 個項目，無法刪除最後一項');
-    if (kind === 'ledgers' && hasLedgerTransactions(name)) {
-      throw new Error(`「${name}」尚有歷史明細，請先搬移或刪除明細再刪除帳本`);
-    }
     catalogs[kind] = list.filter((item) => item !== name);
     catalogs.updatedAt = clock();
     catalogs.dirty = true;
     const saved = saveCatalogsState(catalogs);
-    if (kind === 'ledgers' && getPrefs().activeLedger === name) {
-      setActiveLedger(MASTER_LEDGER_NAME);
+    if (kind === 'ledgers') {
+      applyLocalCascadeRename('ledgers', name, MASTER_LEDGER_NAME);
+      enqueuePendingRename('ledgers', name, MASTER_LEDGER_NAME);
+      if (getPrefs().activeLedger === name) {
+        setActiveLedger(MASTER_LEDGER_NAME);
+      }
     }
     return saved;
   }
@@ -2037,7 +2054,7 @@ export function createSyncEngine({
         }
       }
 
-      if (store.getCatalogs().dirty) {
+      if (store.getCatalogs().dirty && store.getPendingRenames().length === 0) {
         const settingsRes = await syncSettings();
         if (!settingsRes.ok && !settingsRes.skipped) {
           if (settingsRes.offline) {
@@ -2104,9 +2121,13 @@ export function createSyncEngine({
       if (
         !syncRes.ok &&
         !syncRes.skipped &&
-        ['OUTDATED_GAS', 'RENAME_SYNC_FAILED', 'SETTINGS_SYNC_FAILED', 'UNAUTHORIZED'].includes(
-          syncRes.error,
-        )
+        [
+          'OUTDATED_GAS',
+          'INVALID_RENAME',
+          'RENAME_SYNC_FAILED',
+          'SETTINGS_SYNC_FAILED',
+          'UNAUTHORIZED',
+        ].includes(syncRes.error)
       ) {
         return {
           ok: false,
@@ -2180,14 +2201,19 @@ function createEl(tag, className, text) {
   return el;
 }
 
-function createCategoryBadgeEl(category, sizePx = 36, radiusPx = 10) {
+function createCssCategoryBadgeEl(category) {
   const vis = getCategoryVisual(category);
   const badge = createEl('span', 'sf-badge');
   badge.style.backgroundColor = vis.color;
+  badge.innerHTML = vis.svg;
+  return badge;
+}
+
+function createCategoryBadgeEl(category, sizePx = 36, radiusPx = 10) {
+  const badge = createCssCategoryBadgeEl(category);
   badge.style.width = `${sizePx}px`;
   badge.style.height = `${sizePx}px`;
   badge.style.borderRadius = `${radiusPx}px`;
-  badge.innerHTML = vis.svg;
   return badge;
 }
 
@@ -2657,7 +2683,40 @@ function initBrowserApp() {
     catalogItemsList: document.getElementById('catalog-items-list'),
     checkUpdateBtn: document.getElementById('check-update-btn'),
     appVersion: document.getElementById('app-version'),
+    confirmModal: document.getElementById('confirm-modal'),
+    confirmTitle: document.getElementById('confirm-title'),
+    confirmMessage: document.getElementById('confirm-message'),
+    confirmCancelBtn: document.getElementById('confirm-cancel-btn'),
+    confirmOkBtn: document.getElementById('confirm-ok-btn'),
   };
+
+  let activeConfirmResolver = null;
+
+  function resolveConfirmDialog(confirmed) {
+    if (els.confirmModal) {
+      els.confirmModal.hidden = true;
+    }
+    const resolve = activeConfirmResolver;
+    activeConfirmResolver = null;
+    if (resolve) resolve(Boolean(confirmed));
+  }
+
+  function openConfirmDialog({ title, message, confirmLabel = '確認', danger = false }) {
+    if (!els.confirmModal || !els.confirmTitle || !els.confirmMessage || !els.confirmOkBtn) {
+      return Promise.resolve(true);
+    }
+    if (activeConfirmResolver) {
+      resolveConfirmDialog(false);
+    }
+    els.confirmTitle.textContent = title;
+    els.confirmMessage.textContent = message;
+    els.confirmOkBtn.textContent = confirmLabel;
+    els.confirmOkBtn.className = `ios-alert-btn${danger ? ' is-danger' : ' is-primary'}`;
+    els.confirmModal.hidden = false;
+    return new Promise((resolve) => {
+      activeConfirmResolver = resolve;
+    });
+  }
 
   const EYE_OPEN_SVG =
     '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>';
@@ -3460,7 +3519,7 @@ function initBrowserApp() {
       btn.type = 'button';
       btn.setAttribute('role', 'radio');
       btn.setAttribute('aria-checked', String(cat === state.sheetCategory));
-      btn.appendChild(createCategoryBadgeEl(cat, 24, 7));
+      btn.appendChild(createCssCategoryBadgeEl(cat));
       btn.appendChild(createEl('span', '', isLegacy ? `${cat} (舊)` : cat));
       btn.addEventListener('click', () => {
         state.sheetCategory = cat;
@@ -3541,13 +3600,8 @@ function initBrowserApp() {
       triggerTransientClass(els.calcValue, 'is-pop', 160);
     }
 
-    if (calc.hasOperator()) {
-      els.calcSubmitBtn.textContent = '=';
-      els.calcSubmitBtn.disabled = false;
-    } else {
-      els.calcSubmitBtn.textContent = '✓';
-      els.calcSubmitBtn.disabled = calc.getValue() <= 0;
-    }
+    els.calcSubmitBtn.textContent = '✓';
+    els.calcSubmitBtn.disabled = !calc.hasOperator() && calc.getValue() <= 0;
   }
 
   function setStageDepth(open) {
@@ -3862,14 +3916,11 @@ function initBrowserApp() {
           });
           const delBtn = createEl('button', 'catalog-mini-btn is-danger', '刪除');
           delBtn.type = 'button';
-          const hasLocalLedgerTxs = isLedgersTab && store.hasLedgerTransactions(name);
-          delBtn.disabled = (!isMerchantsTab && items.length <= 1) || hasLocalLedgerTxs;
-          if (!isMerchantsTab && !isLedgersTab && items.length <= 1) {
+          delBtn.disabled = !isMerchantsTab && items.length <= 1;
+          if (!isMerchantsTab && items.length <= 1) {
             delBtn.title = '至少需保留 1 個項目';
-          } else if (hasLocalLedgerTxs) {
-            delBtn.title = '此帳本仍有歷史明細，無法刪除';
           }
-          delBtn.addEventListener('click', () => void deleteCatalogEntry(name, delBtn));
+          delBtn.addEventListener('click', () => void deleteCatalogEntry(name));
           actions.append(editBtn, delBtn);
         }
         row.append(left, actions);
@@ -3878,7 +3929,7 @@ function initBrowserApp() {
     }
   }
 
-  async function deleteCatalogEntry(name, triggerBtn) {
+  async function deleteCatalogEntry(name) {
     const kind = state.catalogTab;
     const isMerchantsTab = kind === 'merchants';
     const isLedgersTab = kind === 'ledgers';
@@ -3887,32 +3938,16 @@ function initBrowserApp() {
         store.deleteMerchantHistory(name);
       } else {
         if (isLedgersTab) {
-          if (store.hasLedgerTransactions(name)) {
-            showToast(`「${name}」尚有歷史明細，無法刪除`);
-            return;
-          }
-          if (store.hasValidConfig()) {
-            if (!navigator.onLine) {
-              showToast('離線時無法確認雲端帳本明細，請於連線後再刪除');
-              return;
-            }
-            if (triggerBtn) triggerBtn.disabled = true;
-            try {
-              // 先補傳本機待同步刪除/搬移，避免雲端尚未反映而誤擋刪除
-              await syncEngine.syncPending();
-              const usage = await syncEngine.checkLedgerUsage(name);
-              if (!usage.ok) {
-                showToast(usage.message || '無法確認雲端帳本狀態');
-                return;
-              }
-              if (usage.count > 0) {
-                showToast(`「${name}」雲端尚有 ${usage.count} 筆明細，無法刪除`);
-                return;
-              }
-            } finally {
-              if (triggerBtn) triggerBtn.disabled = false;
-            }
-          }
+          const hasLocalTxs = store.hasLedgerTransactions(name);
+          const confirmed = await openConfirmDialog({
+            title: `刪除帳本「${name}」？`,
+            message: hasLocalTxs
+              ? `刪除後，「${name}」原本的紀錄將一併搬移至「${MASTER_LEDGER_NAME}」，確定要刪除嗎？`
+              : `確定要刪除帳本「${name}」嗎？若其他月份尚有紀錄，將一併搬移至「${MASTER_LEDGER_NAME}」。`,
+            confirmLabel: '刪除並搬移',
+            danger: true,
+          });
+          if (!confirmed) return;
         }
         store.deleteCatalogItem(kind, name);
         if (isLedgersTab) {
@@ -3923,7 +3958,11 @@ function initBrowserApp() {
       renderCatalogManager();
       renderAll();
       if (!els.editModal.hidden) renderEditorSheet();
-      showToast(`已刪除「${name}」`);
+      showToast(
+        isLedgersTab
+          ? `已刪除「${name}」，相關紀錄已搬移至「${MASTER_LEDGER_NAME}」`
+          : `已刪除「${name}」`,
+      );
       void runBackgroundSync();
     } catch (err) {
       showToast(err.message || '無法刪除項目');
@@ -4415,6 +4454,8 @@ function initBrowserApp() {
       calc.pressDigit(btn.dataset.k);
     } else if (btn.dataset.op) {
       calc.pressOperator(btn.dataset.op);
+    } else if (btn.dataset.action === 'evaluate') {
+      calc.evaluate();
     } else if (btn.dataset.action === 'backspace') {
       calc.backspace();
     } else if (btn.dataset.action === 'clear') {
@@ -4493,9 +4534,18 @@ function initBrowserApp() {
     if (e.target === els.editModal) closeEditSheet();
   });
 
+  if (els.confirmCancelBtn && els.confirmOkBtn && els.confirmModal) {
+    els.confirmCancelBtn.addEventListener('click', () => resolveConfirmDialog(false));
+    els.confirmOkBtn.addEventListener('click', () => resolveConfirmDialog(true));
+    els.confirmModal.addEventListener('click', (e) => {
+      if (e.target === els.confirmModal) resolveConfirmDialog(false);
+    });
+  }
+
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
-    if (state.sheetLedgerMenuOpen) closeSheetLedgerMenu();
+    if (els.confirmModal && !els.confirmModal.hidden) resolveConfirmDialog(false);
+    else if (state.sheetLedgerMenuOpen) closeSheetLedgerMenu();
     else if (state.ledgerPopoverOpen) closeLedgerPopover();
     else if (!els.editModal.hidden) closeEditSheet();
     else if (!els.settingsModal.hidden) closeSettingsSheet();
