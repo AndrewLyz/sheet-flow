@@ -9,7 +9,8 @@
 
 const SHEET_NAME = 'Transactions';
 const SETTINGS_SHEET_NAME = 'Settings';
-const DEFAULT_LEDGER_NAME = '日常帳本';
+const DEFAULT_LEDGER_NAME = '總帳本';
+const LEGACY_DAILY_LEDGER_NAME = '日常帳本';
 const HEADERS = ['ID', '日期', '類型', '分類', '金額', '付款方式', '備註', '同步時間', '店家／對象', '帳本'];
 const SETTINGS_HEADERS = ['Key', 'Value', 'UpdatedAt'];
 const DEFAULT_TOKEN_PLACEHOLDER = 'REPLACE_WITH_YOUR_SECRET_TOKEN';
@@ -64,8 +65,7 @@ function doGet(e) {
         });
       }
       const catalogs = readSettingsCatalogs_();
-      const fallbackLedger = (catalogs && catalogs.legacyLedger) || DEFAULT_LEDGER_NAME;
-      const transactions = readMonthTransactions_(sheet, month, fallbackLedger);
+      const transactions = readMonthTransactions_(sheet, month);
       return jsonResponse_({
         ok: true,
         action: 'list',
@@ -84,9 +84,7 @@ function doGet(e) {
           message: '缺少帳本名稱參數',
         });
       }
-      const catalogs = readSettingsCatalogs_();
-      const fallbackLedger = (catalogs && catalogs.legacyLedger) || DEFAULT_LEDGER_NAME;
-      const count = countLedgerTransactions_(sheet, targetLedger, fallbackLedger);
+      const count = countLedgerTransactions_(sheet, targetLedger);
       return jsonResponse_({
         ok: true,
         action: 'ledgerUsage',
@@ -278,7 +276,7 @@ function buildTransactionRowCells_(tx, amount, syncTime) {
     sanitizeCell_(String(tx.note || '')),
     syncTime,
     sanitizeCell_(String(tx.merchant || '').trim()),
-    sanitizeCell_(String(tx.ledger || '').trim() || DEFAULT_LEDGER_NAME),
+    sanitizeCell_(normalizeLedgerValue_(tx.ledger)),
   ];
 }
 
@@ -286,6 +284,26 @@ function normalizeCellValue_(cell) {
   return String(cell || '')
     .replace(/^'(?=[=+\-@])/, '')
     .trim();
+}
+
+function normalizeLedgerValue_(raw) {
+  const clean = normalizeCellValue_(raw).slice(0, 30);
+  if (!clean || clean === LEGACY_DAILY_LEDGER_NAME) return DEFAULT_LEDGER_NAME;
+  return clean;
+}
+
+function sanitizeLedgersList_(list) {
+  const result = [DEFAULT_LEDGER_NAME];
+  const seen = {};
+  seen[DEFAULT_LEDGER_NAME] = true;
+  if (!Array.isArray(list)) return result;
+  for (var i = 0; i < list.length; i++) {
+    const clean = normalizeLedgerValue_(list[i]);
+    if (!clean || seen[clean]) continue;
+    seen[clean] = true;
+    result.push(clean);
+  }
+  return result;
 }
 
 function handleBulkRename_(sheet, payload, syncTime) {
@@ -308,6 +326,18 @@ function handleBulkRename_(sheet, payload, syncTime) {
       message: '缺少有效的更名項目類型或名稱',
     };
   }
+  if (
+    kind === 'ledgers' &&
+    (oldName === DEFAULT_LEDGER_NAME ||
+      newName === DEFAULT_LEDGER_NAME ||
+      newName === LEGACY_DAILY_LEDGER_NAME)
+  ) {
+    return {
+      ok: false,
+      error: 'INVALID_RENAME',
+      message: '系統保留帳本名稱不可更名或衝突',
+    };
+  }
   if (oldName === newName) {
     return {
       ok: true,
@@ -319,9 +349,6 @@ function handleBulkRename_(sheet, payload, syncTime) {
       syncTime: syncTime,
     };
   }
-
-  const catalogs = kind === 'ledgers' ? readSettingsCatalogs_() : null;
-  const legacyLedger = (catalogs && catalogs.legacyLedger) || DEFAULT_LEDGER_NAME;
 
   const lastRow = sheet.getLastRow();
   let updatedCount = 0;
@@ -336,18 +363,18 @@ function handleBulkRename_(sheet, payload, syncTime) {
     for (var i = 0; i < rows.length; i++) {
       const row = rows[i];
       const txType = normalizeCellValue_(row[2]);
-      const currentVal = normalizeCellValue_(row[colIdx]);
+      const currentVal =
+        kind === 'ledgers'
+          ? normalizeLedgerValue_(row[colIdx])
+          : normalizeCellValue_(row[colIdx]);
       const typeMatches =
         kind === 'expenseCategories'
           ? txType !== '收入'
           : kind === 'incomeCategories'
           ? txType === '收入'
           : true;
-      const valueMatches =
-        currentVal === oldName ||
-        (kind === 'ledgers' && !currentVal && oldName === legacyLedger);
 
-      if (typeMatches && valueMatches) {
+      if (typeMatches && currentVal === oldName) {
         colOut.push([safeNewName]);
         syncOut.push([syncTime]);
         updatedCount++;
@@ -363,36 +390,6 @@ function handleBulkRename_(sheet, payload, syncTime) {
       sheet.getRange(2, targetCol, numRows, 1).setValues(colOut);
       sheet.getRange(2, 8, numRows, 1).setValues(syncOut);
     }
-  }
-
-  if (kind === 'ledgers' && oldName === legacyLedger) {
-    const currentCatalogs = catalogs || {
-      ledgers: [oldName],
-      legacyLedger: oldName,
-      expenseCategories: ['飲食', '交通', '居住日用', '運動娛樂', '個人打理', '固定與其他'],
-      incomeCategories: ['薪資', '獎金', '投資', '副業', '其他'],
-      paymentMethods: ['現金', '信用卡', '數位扣款'],
-      merchants: [],
-      hiddenMerchants: [],
-    };
-    const updatedLedgers = (currentCatalogs.ledgers || [oldName]).map(function (item) {
-      return item === oldName ? newName : item;
-    });
-    handleSaveSettings_(
-      {
-        catalogs: {
-          ledgers: updatedLedgers,
-          legacyLedger: newName,
-          expenseCategories: currentCatalogs.expenseCategories,
-          incomeCategories: currentCatalogs.incomeCategories,
-          paymentMethods: currentCatalogs.paymentMethods,
-          merchants: currentCatalogs.merchants,
-          hiddenMerchants: currentCatalogs.hiddenMerchants,
-          updatedAt: new Date().toISOString(),
-        },
-      },
-      syncTime,
-    );
   }
 
   return {
@@ -516,13 +513,6 @@ function sanitizeMerchantList_(list) {
   return result;
 }
 
-function resolveLegacyLedger_(rawLegacy, ledgers) {
-  const clean = String(rawLegacy || '').trim().slice(0, 30);
-  if (clean && ledgers.indexOf(clean) !== -1) return clean;
-  if (ledgers.indexOf(DEFAULT_LEDGER_NAME) !== -1) return DEFAULT_LEDGER_NAME;
-  return ledgers[0];
-}
-
 function readSettingsCatalogs_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = ss.getSheetByName(SETTINGS_SHEET_NAME);
@@ -534,11 +524,10 @@ function readSettingsCatalogs_() {
     try {
       const parsed = JSON.parse(String(rows[i][1] || ''));
       if (!parsed || typeof parsed !== 'object') return null;
-      const ledgers = sanitizeCatalogList_(parsed.ledgers) || [DEFAULT_LEDGER_NAME];
-      const legacyLedger = resolveLegacyLedger_(parsed.legacyLedger, ledgers);
+      const ledgers = sanitizeLedgersList_(parsed.ledgers);
       return {
         ledgers: ledgers,
-        legacyLedger: legacyLedger,
+        legacyLedger: DEFAULT_LEDGER_NAME,
         expenseCategories: sanitizeCatalogList_(parsed.expenseCategories),
         incomeCategories: sanitizeCatalogList_(parsed.incomeCategories),
         paymentMethods: sanitizeCatalogList_(parsed.paymentMethods),
@@ -555,8 +544,8 @@ function readSettingsCatalogs_() {
 
 function handleSaveSettings_(payload, syncTime) {
   const incoming = (payload && payload.catalogs) || {};
-  const ledgers = sanitizeCatalogList_(incoming.ledgers) || [DEFAULT_LEDGER_NAME];
-  const legacyLedger = resolveLegacyLedger_(incoming.legacyLedger, ledgers);
+  const ledgers = sanitizeLedgersList_(incoming.ledgers);
+  const legacyLedger = DEFAULT_LEDGER_NAME;
   const expenseCategories = sanitizeCatalogList_(incoming.expenseCategories);
   const incomeCategories = sanitizeCatalogList_(incoming.incomeCategories);
   const paymentMethods = sanitizeCatalogList_(incoming.paymentMethods);
@@ -654,14 +643,13 @@ function getExistingIds_(sheet) {
 /**
  * 依指定月份（YYYY-MM）讀取試算表明細。
  */
-function readMonthTransactions_(sheet, month, legacyLedger) {
+function readMonthTransactions_(sheet, month) {
   const lastRow = sheet.getLastRow();
   if (lastRow <= 1) return [];
 
   const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone() || 'Asia/Taipei';
   const rows = sheet.getRange(2, 1, lastRow - 1, HEADERS.length).getValues();
   const result = [];
-  const defaultLedger = String(legacyLedger || '').trim() || DEFAULT_LEDGER_NAME;
 
   for (var i = 0; i < rows.length; i++) {
     const row = rows[i];
@@ -681,26 +669,25 @@ function readMonthTransactions_(sheet, month, legacyLedger) {
       note: normalizeCellValue_(row[6] || ''),
       syncedAt: normalizeTimestampCell_(row[7], tz),
       merchant: normalizeCellValue_(row[8] || ''),
-      ledger: normalizeCellValue_(row[9]) || defaultLedger,
+      ledger: normalizeLedgerValue_(row[9]),
     });
   }
 
   return result;
 }
 
-function countLedgerTransactions_(sheet, targetLedger, legacyLedger) {
+function countLedgerTransactions_(sheet, targetLedger) {
   const lastRow = sheet.getLastRow();
   if (lastRow <= 1) return 0;
 
-  const target = String(targetLedger || '').trim();
-  const defaultLedger = String(legacyLedger || '').trim() || DEFAULT_LEDGER_NAME;
+  const target = normalizeLedgerValue_(targetLedger);
   const rows = sheet.getRange(2, 1, lastRow - 1, HEADERS.length).getValues();
   let count = 0;
 
   for (var i = 0; i < rows.length; i++) {
     const id = String(rows[i][0] || '').trim();
     if (!id) continue;
-    const rowLedger = normalizeCellValue_(rows[i][9]) || defaultLedger;
+    const rowLedger = normalizeLedgerValue_(rows[i][9]);
     if (rowLedger === target) count++;
   }
 

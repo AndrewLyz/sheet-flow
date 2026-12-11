@@ -87,7 +87,10 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="top-header"'));
   assert.ok(html.includes('id="ledger-switcher-btn"'));
   assert.ok(html.includes('id="ledger-popover"'));
-  assert.ok(html.includes('id="sheet-ledger-pills"'));
+  assert.ok(html.includes('id="sheet-ledger-dropdown"'));
+  assert.ok(html.includes('id="sheet-ledger-btn"'));
+  assert.ok(html.includes('id="sheet-ledger-menu"'));
+  assert.ok(html.includes('<textarea id="edit-note"'));
   assert.ok(html.includes('data-catalog-kind="ledgers"'));
   assert.ok(html.includes('data-catalog-kind="merchants"'));
   assert.equal(html.includes('id="prev-month-btn"'), false, 'Month arrows must be removed in favor of header swipe');
@@ -112,6 +115,8 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.match(css, /\.month-pill\s*\{[^}]*\bwidth:\s*\d+px/s);
   assert.match(css, /\.month-label\s*\{[^}]*white-space:\s*nowrap/s);
   assert.ok(css.includes('.sheet-panel-editor'));
+  assert.match(css, /\.calc-keypad\s*\{[^}]*grid-template-rows:\s*repeat\(4,\s*44px\)/s);
+  assert.match(css, /\.sheet-cat-grid\s*\{[^}]*flex:\s*1\s+1\s+auto/s);
   assert.match(css, /\.catalog-seg\s*\{[^}]*repeat\(5,\s*minmax\(0,\s*1fr\)\)/s);
   assert.doesNotMatch(css, /\.tx-swipe-wrap\s*\{[^}]*var\(--red\)/s);
   assert.match(css, /\.tx-delete-underlay\s*\{[^}]*opacity:\s*0/s);

@@ -5,8 +5,10 @@ import {
   EXPENSE_CATEGORIES,
   INCOME_CATEGORIES,
   PAYMENT_METHODS,
+  MASTER_LEDGER_NAME,
   DEFAULT_LEDGER_NAME,
   DEFAULT_LEDGERS,
+  MERCHANT_FREQ_WINDOW_DAYS,
   toggleMerchantChipValue,
   resolveHeaderMonthSwipe,
   formatLocalDate,
@@ -1868,9 +1870,9 @@ test('Slice M: toggleAmountPrivacy toggles expense, income, and all visibility a
   });
 });
 
-test('Slice N: multi-ledger catalogs, legacyLedger protection, month view isolation, delete guard, and sync', async () => {
-  assert.equal(DEFAULT_LEDGER_NAME, '日常帳本');
-  assert.deepEqual(DEFAULT_LEDGERS, ['日常帳本']);
+test('Slice N: multi-ledger catalogs, sub-ledger rename/delete guard, month view isolation, and sync', async () => {
+  assert.equal(DEFAULT_LEDGER_NAME, '總帳本');
+  assert.deepEqual(DEFAULT_LEDGERS, ['總帳本']);
 
   const storage = createMemoryStorage();
   let seq = 0;
@@ -1884,18 +1886,19 @@ test('Slice N: multi-ledger catalogs, legacyLedger protection, month view isolat
     token: 'secret',
   });
 
-  // 1. Default ledger & legacyLedger
-  assert.deepEqual(store.getCatalogs().ledgers, ['日常帳本']);
-  assert.equal(store.getCatalogs().legacyLedger, '日常帳本');
-  assert.equal(store.getActiveLedger(), '日常帳本');
+  // 1. Default master ledger
+  assert.deepEqual(store.getCatalogs().ledgers, ['總帳本']);
+  assert.equal(store.getCatalogs().legacyLedger, '總帳本');
+  assert.equal(store.getActiveLedger(), '總帳本');
 
-  // 2. Add and switch ledger (persists across store reload)
+  // 2. Add and switch custom sub-ledger (persists across store reload)
   store.addCatalogItem('ledgers', '旅遊帳本');
-  assert.deepEqual(store.getCatalogs().ledgers, ['日常帳本', '旅遊帳本']);
+  store.addCatalogItem('ledgers', '家庭帳本');
+  assert.deepEqual(store.getCatalogs().ledgers, ['總帳本', '旅遊帳本', '家庭帳本']);
   store.setActiveLedger('旅遊帳本');
   assert.equal(createLedgerStore({ storage }).getActiveLedger(), '旅遊帳本');
 
-  // 3. Apply remote rows (blank ledger maps to legacyLedger; explicit ledger stays isolated)
+  // 3. Apply remote rows: 總帳本 aggregates all, sub-ledgers stay isolated
   store.applyRemoteMonth('2026-12', [
     {
       id: 'legacy-1',
@@ -1921,12 +1924,12 @@ test('Slice N: multi-ledger catalogs, legacyLedger protection, month view isolat
     },
   ]);
 
-  const dailyView = store.getMonthView('2026-12', '日常帳本');
+  const masterView = store.getMonthView('2026-12', '總帳本');
   assert.deepEqual(
-    dailyView.transactions.map((t) => t.id),
-    ['legacy-1'],
+    masterView.transactions.map((t) => t.id),
+    ['trip-1', 'legacy-1'],
   );
-  assert.equal(dailyView.totalExpense, 80);
+  assert.equal(masterView.totalExpense, 3280);
 
   const tripView = store.getMonthView('2026-12', '旅遊帳本');
   assert.deepEqual(
@@ -1938,56 +1941,26 @@ test('Slice N: multi-ledger catalogs, legacyLedger protection, month view isolat
   // Backward-compatible global view when ledger is omitted
   assert.equal(store.getMonthView('2026-12').transactions.length, 2);
 
-  // 4. Reordering ledgers does NOT break legacyLedger attribution for blank rows
-  store.reorderCatalogItem('ledgers', 1, 0);
-  assert.deepEqual(store.getCatalogs().ledgers, ['旅遊帳本', '日常帳本']);
-  assert.equal(store.getCatalogs().legacyLedger, '日常帳本');
-  store.applyRemoteMonth('2026-12', [
-    {
-      id: 'legacy-1',
-      date: '2026-12-10',
-      type: '支出',
-      merchant: '早餐店',
-      category: '飲食',
-      amount: 80,
-      paymentMethod: '現金',
-      note: '',
-      ledger: '',
-    },
-    {
-      id: 'trip-1',
-      date: '2026-12-11',
-      type: '支出',
-      merchant: '新幹線',
-      category: '交通',
-      amount: 3200,
-      paymentMethod: '信用卡',
-      note: '東京',
-      ledger: '旅遊帳本',
-    },
-  ]);
-  assert.deepEqual(
-    store.getMonthView('2026-12', '日常帳本').transactions.map((t) => t.id),
-    ['legacy-1'],
-  );
+  // 4. Reordering custom sub-ledgers (1 <-> 2) keeps 總帳本 at index 0
+  store.reorderCatalogItem('ledgers', 1, 2);
+  assert.deepEqual(store.getCatalogs().ledgers, ['總帳本', '家庭帳本', '旅遊帳本']);
 
-  // 5. Renaming ledger updates legacyLedger, activeLedger, local rows, and enqueues bulkRename
-  store.setActiveLedger('日常帳本');
-  store.renameCatalogItem('ledgers', '日常帳本', '個人帳本');
-  assert.deepEqual(store.getCatalogs().ledgers, ['旅遊帳本', '個人帳本']);
-  assert.equal(store.getCatalogs().legacyLedger, '個人帳本');
-  assert.equal(store.getActiveLedger(), '個人帳本');
+  // 5. Renaming custom sub-ledger cascades locally, updates activeLedger, and enqueues bulkRename
+  store.renameCatalogItem('ledgers', '旅遊帳本', '日本旅費');
+  assert.deepEqual(store.getCatalogs().ledgers, ['總帳本', '家庭帳本', '日本旅費']);
+  assert.equal(store.getActiveLedger(), '日本旅費');
   assert.deepEqual(
-    store.getMonthView('2026-12', '個人帳本').transactions.map((t) => t.id),
-    ['legacy-1'],
+    store.getMonthView('2026-12', '日本旅費').transactions.map((t) => t.id),
+    ['trip-1'],
   );
   assert.ok(
     store
       .getPendingRenames()
-      .some((r) => r.kind === 'ledgers' && r.oldName === '日常帳本' && r.newName === '個人帳本'),
+      .some((r) => r.kind === 'ledgers' && r.oldName === '旅遊帳本' && r.newName === '日本旅費'),
   );
 
-  // 6. Moving a transaction between ledgers via edit + delete guard
+  // 6. Delete guard on sub-ledger with transactions; moving tx allows deletion
+  assert.throws(() => store.deleteCatalogItem('ledgers', '日本旅費'), /明細/);
   store.queueEditTransaction('trip-1', {
     date: '2026-12-11',
     type: '支出',
@@ -1996,16 +1969,13 @@ test('Slice N: multi-ledger catalogs, legacyLedger protection, month view isolat
     amount: 3200,
     paymentMethod: '信用卡',
     note: '東京',
-    ledger: '個人帳本',
+    ledger: '家庭帳本',
   });
-  assert.equal(store.getMonthView('2026-12', '旅遊帳本').transactions.length, 0);
-  assert.equal(store.getMonthView('2026-12', '個人帳本').transactions.length, 2);
+  assert.equal(store.getMonthView('2026-12', '日本旅費').transactions.length, 0);
+  assert.equal(store.getMonthView('2026-12', '家庭帳本').transactions.length, 1);
 
-  // Local delete guard: 個人帳本 has transactions -> blocked; 旅遊帳本 now empty -> allowed
-  assert.throws(() => store.deleteCatalogItem('ledgers', '個人帳本'), /明細/);
-  store.deleteCatalogItem('ledgers', '旅遊帳本');
-  assert.deepEqual(store.getCatalogs().ledgers, ['個人帳本']);
-  assert.throws(() => store.deleteCatalogItem('ledgers', '個人帳本'), /至少須保留 1 個項目/);
+  store.deleteCatalogItem('ledgers', '日本旅費');
+  assert.deepEqual(store.getCatalogs().ledgers, ['總帳本', '家庭帳本']);
 
   // 7. Sync engine sends ledger in update, kind:'ledgers' in bulkRename, ledgers+legacyLedger in saveSettings, and checkLedgerUsage
   const requests = [];
@@ -2017,7 +1987,7 @@ test('Slice N: multi-ledger catalogs, legacyLedger protection, month view isolat
       if (method === 'GET') {
         requests.push({ method, url });
         if (url.includes('action=ledgerUsage')) {
-          return { ok: true, json: async () => ({ ok: true, action: 'ledgerUsage', ledger: '個人帳本', count: 2 }) };
+          return { ok: true, json: async () => ({ ok: true, action: 'ledgerUsage', ledger: '家庭帳本', count: 1 }) };
         }
         return { ok: true, json: async () => ({ ok: true, action: 'list', transactions: [] }) };
       }
@@ -2036,22 +2006,22 @@ test('Slice N: multi-ledger catalogs, legacyLedger protection, month view isolat
     },
   });
 
-  const usageRes = await syncEngine.checkLedgerUsage('個人帳本');
+  const usageRes = await syncEngine.checkLedgerUsage('家庭帳本');
   assert.equal(usageRes.ok, true);
-  assert.equal(usageRes.count, 2);
+  assert.equal(usageRes.count, 1);
   assert.ok(requests.some((r) => r.method === 'GET' && r.url.includes('action=ledgerUsage')));
 
   const syncRes = await syncEngine.syncPending();
   assert.equal(syncRes.ok, true);
   const renamePost = requests.find((r) => r.method === 'POST' && r.body.action === 'bulkRename');
   assert.equal(renamePost.body.kind, 'ledgers');
-  assert.equal(renamePost.body.oldName, '日常帳本');
-  assert.equal(renamePost.body.newName, '個人帳本');
+  assert.equal(renamePost.body.oldName, '旅遊帳本');
+  assert.equal(renamePost.body.newName, '日本旅費');
   const updatePost = requests.find((r) => r.method === 'POST' && r.body.action === 'update');
-  assert.equal(updatePost.body.transaction.ledger, '個人帳本');
+  assert.equal(updatePost.body.transaction.ledger, '家庭帳本');
   const settingsPost = requests.find((r) => r.method === 'POST' && r.body.action === 'saveSettings');
-  assert.deepEqual(settingsPost.body.catalogs.ledgers, ['個人帳本']);
-  assert.equal(settingsPost.body.catalogs.legacyLedger, '個人帳本');
+  assert.deepEqual(settingsPost.body.catalogs.ledgers, ['總帳本', '家庭帳本']);
+  assert.equal(settingsPost.body.catalogs.legacyLedger, '總帳本');
 });
 
 test('Slice O: category-ledger merchant suggestions, tap-to-clear, header swipe, and date reset helper', () => {
@@ -2067,7 +2037,10 @@ test('Slice O: category-ledger merchant suggestions, tap-to-clear, header swipe,
   assert.equal(resolveDateInput('', '2026-12-11'), '2026-12-11');
 
   const storage = createMemoryStorage();
-  const store = createLedgerStore({ storage });
+  const store = createLedgerStore({
+    storage,
+    clock: () => '2026-12-12T00:00:00Z',
+  });
   store.addCatalogItem('ledgers', '旅遊帳本');
   store.addMerchantHistory('僅手動加入店家');
 
@@ -2080,7 +2053,7 @@ test('Slice O: category-ledger merchant suggestions, tap-to-clear, header swipe,
       category: '飲食',
       amount: 165,
       paymentMethod: '現金',
-      ledger: '日常帳本',
+      ledger: '總帳本',
     },
     {
       id: 'm2',
@@ -2090,7 +2063,7 @@ test('Slice O: category-ledger merchant suggestions, tap-to-clear, header swipe,
       category: '交通',
       amount: 30,
       paymentMethod: '數位扣款',
-      ledger: '日常帳本',
+      ledger: '總帳本',
     },
     {
       id: 'm3',
@@ -2100,11 +2073,11 @@ test('Slice O: category-ledger merchant suggestions, tap-to-clear, header swipe,
       category: '獎金',
       amount: 5000,
       paymentMethod: '數位扣款',
-      ledger: '日常帳本',
+      ledger: '總帳本',
     },
     {
       id: 'm4',
-      date: '2026-12-10',
+      date: '2026-12-11',
       type: '支出',
       merchant: '一蘭拉麵',
       category: '飲食',
@@ -2114,35 +2087,21 @@ test('Slice O: category-ledger merchant suggestions, tap-to-clear, header swipe,
     },
   ]);
 
-  // Same ledger + same type + same category + onlyUsedInCategory: true
+  // Same type + same category + onlyUsedInCategory: true shares across ALL ledgers (newest on tie)
   assert.deepEqual(
     store.getMerchantSuggestions({
       limit: 8,
-      ledger: '日常帳本',
       type: '支出',
       category: '飲食',
       onlyUsedInCategory: true,
     }),
-    ['麥當勞'],
-  );
-
-  // Switching ledger to 旅遊帳本 shows 旅遊帳本's 飲食 merchant only
-  assert.deepEqual(
-    store.getMerchantSuggestions({
-      limit: 8,
-      ledger: '旅遊帳本',
-      type: '支出',
-      category: '飲食',
-      onlyUsedInCategory: true,
-    }),
-    ['一蘭拉麵'],
+    ['一蘭拉麵', '麥當勞'],
   );
 
   // Income category scoping works identically
   assert.deepEqual(
     store.getMerchantSuggestions({
       limit: 8,
-      ledger: '日常帳本',
       type: '收入',
       category: '獎金',
       onlyUsedInCategory: true,
@@ -2150,17 +2109,16 @@ test('Slice O: category-ledger merchant suggestions, tap-to-clear, header swipe,
     ['公司獎金'],
   );
 
-  // Deleted/hidden merchant is also excluded from category-scoped suggestions
+  // Deleted/hidden merchant is excluded across all ledgers
   store.deleteMerchantHistory('麥當勞');
   assert.deepEqual(
     store.getMerchantSuggestions({
       limit: 8,
-      ledger: '日常帳本',
       type: '支出',
       category: '飲食',
       onlyUsedInCategory: true,
     }),
-    [],
+    ['一蘭拉麵'],
   );
 
   // Global numeric & Infinity calls return Settings + remaining merchants beyond 50
@@ -2172,4 +2130,192 @@ test('Slice O: category-ledger merchant suggestions, tap-to-clear, header swipe,
   assert.ok(unlimitedSuggestions.includes('台北捷運'));
   assert.ok(unlimitedSuggestions.length >= 56);
   assert.equal(unlimitedSuggestions.includes('麥當勞'), false);
+});
+
+test('Slice P: master ledger (總帳本) aggregation, legacy 日常帳本 migration, pin/rename/delete guards', () => {
+  assert.equal(MASTER_LEDGER_NAME, '總帳本');
+
+  const storage = createMemoryStorage({
+    sheetflow_catalogs: JSON.stringify({
+      ledgers: ['旅遊帳本', '日常帳本', '家庭帳本'],
+      legacyLedger: '日常帳本',
+    }),
+    sheetflow_prefs: JSON.stringify({ activeLedger: '日常帳本' }),
+  });
+  const store = createLedgerStore({ storage });
+
+  // 1. Legacy '日常帳本' migrates to '總帳本' pinned at index 0
+  assert.deepEqual(store.getCatalogs().ledgers, ['總帳本', '旅遊帳本', '家庭帳本']);
+  assert.equal(store.getActiveLedger(), '總帳本');
+
+  // 2. Pin & reserved-name guards: cannot rename, delete, reorder index 0, or reuse reserved '日常帳本'
+  assert.throws(() => store.renameCatalogItem('ledgers', '總帳本', '總賬'), /系統預設/);
+  assert.throws(() => store.deleteCatalogItem('ledgers', '總帳本'), /系統預設/);
+  assert.throws(() => store.addCatalogItem('ledgers', '日常帳本'), /保留名稱/);
+  assert.throws(() => store.renameCatalogItem('ledgers', '旅遊帳本', '日常帳本'), /保留名稱/);
+  store.reorderCatalogItem('ledgers', 0, 2);
+  store.reorderCatalogItem('ledgers', 1, 0);
+  assert.deepEqual(store.getCatalogs().ledgers, ['總帳本', '旅遊帳本', '家庭帳本']);
+
+  // 3. Legacy blank & '日常帳本' rows resolve to 總帳本; 總帳本 aggregates all sub-ledgers
+  store.applyRemoteMonth('2026-12', [
+    {
+      id: 'legacy-blank',
+      date: '2026-12-09',
+      type: '支出',
+      merchant: '早餐',
+      category: '飲食',
+      amount: 60,
+      paymentMethod: '現金',
+      ledger: '',
+    },
+    {
+      id: 'legacy-daily',
+      date: '2026-12-10',
+      type: '支出',
+      merchant: '咖啡',
+      category: '飲食',
+      amount: 120,
+      paymentMethod: '現金',
+      ledger: '日常帳本',
+    },
+    {
+      id: 'sub-trip',
+      date: '2026-12-11',
+      type: '支出',
+      merchant: '飯店',
+      category: '居住日用',
+      amount: 4000,
+      paymentMethod: '信用卡',
+      ledger: '旅遊帳本',
+    },
+  ]);
+
+  const masterView = store.getMonthView('2026-12', '總帳本');
+  assert.deepEqual(
+    masterView.transactions.map((t) => t.id),
+    ['sub-trip', 'legacy-daily', 'legacy-blank'],
+  );
+  assert.equal(masterView.transactions[1].ledger, '總帳本');
+  assert.equal(masterView.transactions[2].ledger, '總帳本');
+  assert.equal(masterView.totalExpense, 4180);
+
+  const tripOnly = store.getMonthView('2026-12', '旅遊帳本');
+  assert.deepEqual(
+    tripOnly.transactions.map((t) => t.id),
+    ['sub-trip'],
+  );
+  assert.equal(tripOnly.totalExpense, 4000);
+});
+
+test('Slice Q: cross-ledger shared merchant suggestions ranked by 14-day rolling frequency', () => {
+  assert.equal(MERCHANT_FREQ_WINDOW_DAYS, 14);
+
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({
+    storage,
+    clock: () => '2026-12-12T10:00:00Z',
+  });
+  store.addCatalogItem('ledgers', '旅遊帳本');
+
+  // 10 uses in Nov (older than 14 days before 2026-12-12 -> cutoff 2026-11-29)
+  const novRows = [];
+  for (let i = 1; i <= 10; i += 1) {
+    novRows.push({
+      id: `old-${i}`,
+      date: `2026-11-${String(i).padStart(2, '0')}`,
+      type: '支出',
+      merchant: '老店',
+      category: '飲食',
+      amount: 100,
+      paymentMethod: '現金',
+      ledger: '總帳本',
+    });
+  }
+  store.applyRemoteMonth('2026-11', novRows);
+
+  // Within last 14 days across BOTH 總帳本 & 旅遊帳本
+  store.applyRemoteMonth('2026-12', [
+    {
+      id: 'new-1',
+      date: '2026-12-10',
+      type: '支出',
+      merchant: '新常客',
+      category: '飲食',
+      amount: 150,
+      paymentMethod: '現金',
+      ledger: '旅遊帳本',
+    },
+    {
+      id: 'new-2',
+      date: '2026-12-11',
+      type: '支出',
+      merchant: '新常客',
+      category: '飲食',
+      amount: 180,
+      paymentMethod: '信用卡',
+      ledger: '旅遊帳本',
+    },
+    {
+      id: 'mid-1',
+      date: '2026-12-12',
+      type: '支出',
+      merchant: '近期一次',
+      category: '飲食',
+      amount: 90,
+      paymentMethod: '現金',
+      ledger: '總帳本',
+    },
+    {
+      id: 'mid-old-cutoff-outside',
+      date: '2026-11-28',
+      type: '支出',
+      merchant: '老店',
+      category: '飲食',
+      amount: 100,
+      paymentMethod: '現金',
+      ledger: '總帳本',
+    },
+  ]);
+
+  // Also test offline queued item does NOT double-weight over synced items (1 queued + 1 synced = 2, equal to 2 synced -> tie breaks by date)
+  store.addTransaction({
+    date: '2026-12-05',
+    type: '支出',
+    merchant: '同頻較舊',
+    category: '飲食',
+    amount: 70,
+    paymentMethod: '現金',
+    ledger: '總帳本',
+  });
+
+  // Reference 2026-12-12 (window 2026-11-29 ~ 2026-12-12):
+  // 新常客: 2 in window (latest 12-11)
+  // 近期一次: 1 in window (12-12)
+  // 同頻較舊: 1 in window (12-05)
+  // 老店: 0 in window (11 total old uses)
+  assert.deepEqual(
+    store.getMerchantSuggestions({
+      limit: 8,
+      type: '支出',
+      category: '飲食',
+      onlyUsedInCategory: true,
+      referenceDate: '2026-12-12',
+    }),
+    ['新常客', '近期一次', '同頻較舊', '老店'],
+  );
+
+  // Global suggestion list uses same 14-day ranking, deduplicates manual entries, and preserves uncached count tie-breaker
+  storage.setItem(
+    'sheetflow_merchants',
+    JSON.stringify({
+      較常去老店: { count: 3, lastUsedAt: '2026-11-01T00:00:00Z' },
+      零次備用店: { count: 1, lastUsedAt: '2026-11-01T00:00:00Z' },
+    }),
+  );
+  store.addMerchantHistory('手動備用店');
+  assert.deepEqual(
+    store.getMerchantSuggestions({ limit: Infinity, referenceDate: '2026-12-12' }),
+    ['新常客', '近期一次', '同頻較舊', '手動備用店', '老店', '較常去老店', '零次備用店'],
+  );
 });

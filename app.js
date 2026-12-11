@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.07.0.0';
+export const APP_VERSION = '0.08.0.0';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -29,8 +29,10 @@ export const PAYMENT_METHODS = Object.freeze([
   '數位扣款',
 ]);
 
-export const DEFAULT_LEDGER_NAME = '日常帳本';
-export const DEFAULT_LEDGERS = Object.freeze([DEFAULT_LEDGER_NAME]);
+export const MASTER_LEDGER_NAME = '總帳本';
+export const LEGACY_DAILY_LEDGER_NAME = '日常帳本';
+export const DEFAULT_LEDGER_NAME = MASTER_LEDGER_NAME;
+export const DEFAULT_LEDGERS = Object.freeze([MASTER_LEDGER_NAME]);
 
 export const CATEGORY_ICONS = Object.freeze({
   飲食: '🍜',
@@ -295,6 +297,23 @@ export function resolveDateInput(rawValue, fallbackDate) {
     return rawValue;
   }
   return fallbackDate;
+}
+
+export const MERCHANT_FREQ_WINDOW_DAYS = 14;
+
+/**
+ * 計算含參考日在內的近 N 天起始日期（YYYY-MM-DD）。
+ */
+function computeRollingWindowCutoff(referenceDate, windowDays = MERCHANT_FREQ_WINDOW_DAYS) {
+  const cleanRef =
+    typeof referenceDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(referenceDate)
+      ? referenceDate
+      : formatLocalDate(new Date());
+  const [y, m, d] = cleanRef.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  const daysBack = Math.max(0, Math.trunc(Number(windowDays) || MERCHANT_FREQ_WINDOW_DAYS) - 1);
+  dt.setDate(dt.getDate() - daysBack);
+  return formatLocalDate(dt);
 }
 
 /**
@@ -572,6 +591,27 @@ function sanitizeOptionalList(list, maxLen = 60) {
   return res;
 }
 
+/**
+ * 將帳本名稱正規化，空白與舊版「日常帳本」統一對應至「總帳本」。
+ */
+export function normalizeLedgerName(rawLedger) {
+  const clean = typeof rawLedger === 'string' ? rawLedger.trim().slice(0, 30) : '';
+  if (!clean || clean === LEGACY_DAILY_LEDGER_NAME) return MASTER_LEDGER_NAME;
+  return clean;
+}
+
+function sanitizeLedgersList(list) {
+  const result = [MASTER_LEDGER_NAME];
+  const seen = new Set(result);
+  if (!Array.isArray(list)) return result;
+  for (const raw of list) {
+    const clean = normalizeLedgerName(raw);
+    if (seen.has(clean)) continue;
+    seen.add(clean);
+    result.push(clean);
+  }
+  return result;
+}
 function sanitizeCatalogList(list, fallback) {
   if (!Array.isArray(list)) return [...fallback];
   const seen = new Set();
@@ -647,19 +687,12 @@ export function createLedgerStore({
     return isPlainObject(raw) ? raw : {};
   }
 
-  function resolveLegacyLedgerName(rawLegacy, ledgers) {
-    const clean = typeof rawLegacy === 'string' ? rawLegacy.trim().slice(0, 30) : '';
-    if (clean && ledgers.includes(clean)) return clean;
-    if (ledgers.includes(DEFAULT_LEDGER_NAME)) return DEFAULT_LEDGER_NAME;
-    return ledgers[0];
-  }
-
   function getCatalogs() {
     const raw = readJson(storage, STORAGE_KEYS.catalogs, null);
     if (!isPlainObject(raw)) {
       return {
         ledgers: [...DEFAULT_LEDGERS],
-        legacyLedger: DEFAULT_LEDGER_NAME,
+        legacyLedger: MASTER_LEDGER_NAME,
         expenseCategories: [...EXPENSE_CATEGORIES],
         incomeCategories: [...INCOME_CATEGORIES],
         paymentMethods: [...PAYMENT_METHODS],
@@ -669,10 +702,10 @@ export function createLedgerStore({
         dirty: false,
       };
     }
-    const ledgers = sanitizeCatalogList(raw.ledgers, DEFAULT_LEDGERS);
+    const ledgers = sanitizeLedgersList(raw.ledgers);
     return {
       ledgers,
-      legacyLedger: resolveLegacyLedgerName(raw.legacyLedger, ledgers),
+      legacyLedger: MASTER_LEDGER_NAME,
       expenseCategories: sanitizeCatalogList(raw.expenseCategories, EXPENSE_CATEGORIES),
       incomeCategories: sanitizeCatalogList(raw.incomeCategories, INCOME_CATEGORIES),
       paymentMethods: sanitizeCatalogList(raw.paymentMethods, PAYMENT_METHODS),
@@ -684,10 +717,10 @@ export function createLedgerStore({
   }
 
   function saveCatalogsState(next) {
-    const ledgers = sanitizeCatalogList(next.ledgers, DEFAULT_LEDGERS);
+    const ledgers = sanitizeLedgersList(next.ledgers);
     const normalized = {
       ledgers,
-      legacyLedger: resolveLegacyLedgerName(next.legacyLedger, ledgers),
+      legacyLedger: MASTER_LEDGER_NAME,
       expenseCategories: [...next.expenseCategories],
       incomeCategories: [...next.incomeCategories],
       paymentMethods: [...next.paymentMethods],
@@ -742,31 +775,26 @@ export function createLedgerStore({
     writePendingRenames(next);
   }
 
-  function resolveTxLedger(rawLedger, catalogs = getCatalogs()) {
-    const clean = typeof rawLedger === 'string' ? rawLedger.trim().slice(0, 30) : '';
-    return clean || catalogs.legacyLedger || DEFAULT_LEDGER_NAME;
-  }
-
   function getActiveLedger() {
     const prefs = getPrefs();
     const catalogs = getCatalogs();
-    const candidate = typeof prefs.activeLedger === 'string' ? prefs.activeLedger.trim() : '';
-    if (candidate && catalogs.ledgers.includes(candidate)) {
+    const candidate = normalizeLedgerName(prefs.activeLedger);
+    if (catalogs.ledgers.includes(candidate)) {
       return candidate;
     }
-    return catalogs.ledgers[0] || DEFAULT_LEDGER_NAME;
+    return MASTER_LEDGER_NAME;
   }
 
   function setActiveLedger(name) {
     const catalogs = getCatalogs();
-    const clean = typeof name === 'string' ? name.trim().slice(0, 30) : '';
-    const resolved = clean && catalogs.ledgers.includes(clean) ? clean : catalogs.ledgers[0] || DEFAULT_LEDGER_NAME;
+    const clean = normalizeLedgerName(name);
+    const resolved = catalogs.ledgers.includes(clean) ? clean : MASTER_LEDGER_NAME;
     const prefs = getPrefs();
     writeJson(storage, STORAGE_KEYS.prefs, { ...prefs, activeLedger: resolved });
     return resolved;
   }
 
-  function forEachEffectiveTransaction(visitor, { month = '', catalogs = getCatalogs() } = {}) {
+  function forEachEffectiveTransaction(visitor, { month = '' } = {}) {
     const queue = readQueue();
     const queueById = new Map(queue.map((item) => [item.id, item]));
     const cache = readRemoteCache();
@@ -783,7 +811,7 @@ export function createLedgerStore({
           visitor(
             {
               ...row,
-              ledger: resolveTxLedger(row.ledger, catalogs),
+              ledger: normalizeLedgerName(row.ledger),
               syncStatus: SYNC_STATUS.synced,
               lastError: '',
             },
@@ -802,7 +830,7 @@ export function createLedgerStore({
         visitor(
           {
             ...item,
-            ledger: resolveTxLedger(item.ledger, catalogs),
+            ledger: normalizeLedgerName(item.ledger),
           },
           'queue',
         ) === false
@@ -826,7 +854,7 @@ export function createLedgerStore({
     return found;
   }
 
-  function rewriteTxField(tx, kind, oldName, newName, legacyLedgerName = '') {
+  function rewriteTxField(tx, kind, oldName, newName) {
     if (!isPlainObject(tx)) return tx;
     if (kind === 'expenseCategories') {
       if (tx.type !== TX_TYPE.income && tx.category === oldName) {
@@ -845,15 +873,14 @@ export function createLedgerStore({
         return { ...tx, merchant: newName };
       }
     } else if (kind === 'ledgers') {
-      const current = typeof tx.ledger === 'string' ? tx.ledger.trim() : '';
-      if (current === oldName || (!current && legacyLedgerName && oldName === legacyLedgerName)) {
+      if (normalizeLedgerName(tx.ledger) === oldName) {
         return { ...tx, ledger: newName };
       }
     }
     return tx;
   }
 
-  function applyLocalCascadeRename(kind, oldName, newName, legacyLedgerName = '') {
+  function applyLocalCascadeRename(kind, oldName, newName) {
     if (!oldName || !newName || oldName === newName) return;
 
     const cache = readRemoteCache();
@@ -865,7 +892,7 @@ export function createLedgerStore({
         continue;
       }
       nextCache[month] = rows.map((row) => {
-        const updated = rewriteTxField(row, kind, oldName, newName, legacyLedgerName);
+        const updated = rewriteTxField(row, kind, oldName, newName);
         if (updated !== row) cacheChanged = true;
         return updated;
       });
@@ -875,7 +902,7 @@ export function createLedgerStore({
     const queue = readQueue();
     let queueChanged = false;
     const nextQueue = queue.map((item) => {
-      const updated = rewriteTxField(item, kind, oldName, newName, legacyLedgerName);
+      const updated = rewriteTxField(item, kind, oldName, newName);
       if (updated !== item) queueChanged = true;
       return updated;
     });
@@ -884,10 +911,17 @@ export function createLedgerStore({
 
   const CATALOG_KEYS = new Set(['ledgers', 'expenseCategories', 'incomeCategories', 'paymentMethods']);
 
+  function isReservedLedgerName(name) {
+    return name === MASTER_LEDGER_NAME || name === LEGACY_DAILY_LEDGER_NAME;
+  }
+
   function addCatalogItem(kind, rawName) {
     if (!CATALOG_KEYS.has(kind)) throw new Error('不支援的管理類型');
     const name = typeof rawName === 'string' ? rawName.trim().slice(0, 30) : '';
     if (!name) throw new Error('項目名稱不可為空白');
+    if (kind === 'ledgers' && isReservedLedgerName(name)) {
+      throw new Error(`「${name}」為系統保留名稱，請使用其他名稱`);
+    }
     const catalogs = getCatalogs();
     if (catalogs[kind].includes(name)) throw new Error(`「${name}」已存在`);
     catalogs[kind] = [...catalogs[kind], name];
@@ -898,21 +932,23 @@ export function createLedgerStore({
 
   function renameCatalogItem(kind, oldName, rawNewName) {
     if (!CATALOG_KEYS.has(kind)) throw new Error('不支援的管理類型');
+    if (kind === 'ledgers' && isReservedLedgerName(oldName)) {
+      throw new Error(`系統預設「${MASTER_LEDGER_NAME}」不可更名`);
+    }
     const nextName = typeof rawNewName === 'string' ? rawNewName.trim().slice(0, 30) : '';
     if (!nextName) throw new Error('項目名稱不可為空白');
+    if (kind === 'ledgers' && isReservedLedgerName(nextName)) {
+      throw new Error(`「${nextName}」為系統保留名稱，請使用其他名稱`);
+    }
     const catalogs = getCatalogs();
     const list = catalogs[kind];
     const idx = list.indexOf(oldName);
     if (idx === -1) throw new Error('找不到要編輯的項目');
     if (oldName === nextName) return catalogs;
     if (list.includes(nextName)) throw new Error(`「${nextName}」已存在`);
-    const prevLegacyLedger = catalogs.legacyLedger;
     const nextList = [...list];
     nextList[idx] = nextName;
     catalogs[kind] = nextList;
-    if (kind === 'ledgers' && catalogs.legacyLedger === oldName) {
-      catalogs.legacyLedger = nextName;
-    }
     catalogs.updatedAt = clock();
     catalogs.dirty = true;
     const saved = saveCatalogsState(catalogs);
@@ -922,13 +958,16 @@ export function createLedgerStore({
     if (kind === 'ledgers' && getPrefs().activeLedger === oldName) {
       setActiveLedger(nextName);
     }
-    applyLocalCascadeRename(kind, oldName, nextName, prevLegacyLedger);
+    applyLocalCascadeRename(kind, oldName, nextName);
     enqueuePendingRename(kind, oldName, nextName);
     return saved;
   }
 
   function deleteCatalogItem(kind, name) {
     if (!CATALOG_KEYS.has(kind)) throw new Error('不支援的管理類型');
+    if (kind === 'ledgers' && name === MASTER_LEDGER_NAME) {
+      throw new Error(`系統預設「${MASTER_LEDGER_NAME}」不可刪除`);
+    }
     const catalogs = getCatalogs();
     const list = catalogs[kind];
     if (!list.includes(name)) throw new Error('找不到要刪除的項目');
@@ -937,14 +976,11 @@ export function createLedgerStore({
       throw new Error(`「${name}」尚有歷史明細，請先搬移或刪除明細再刪除帳本`);
     }
     catalogs[kind] = list.filter((item) => item !== name);
-    if (kind === 'ledgers' && catalogs.legacyLedger === name) {
-      catalogs.legacyLedger = catalogs.ledgers[0] || DEFAULT_LEDGER_NAME;
-    }
     catalogs.updatedAt = clock();
     catalogs.dirty = true;
     const saved = saveCatalogsState(catalogs);
     if (kind === 'ledgers' && getPrefs().activeLedger === name) {
-      setActiveLedger(saved.ledgers[0]);
+      setActiveLedger(MASTER_LEDGER_NAME);
     }
     return saved;
   }
@@ -952,6 +988,9 @@ export function createLedgerStore({
   function reorderCatalogItem(kind, fromIndex, toIndex) {
     if (!CATALOG_KEYS.has(kind)) throw new Error('不支援的排序類型');
     const catalogs = getCatalogs();
+    if (kind === 'ledgers' && (fromIndex === 0 || toIndex === 0)) {
+      return catalogs;
+    }
     const reordered = reorderListItem(catalogs[kind], fromIndex, toIndex);
     if (reordered.every((item, idx) => item === catalogs[kind][idx])) {
       return catalogs;
@@ -971,11 +1010,11 @@ export function createLedgerStore({
     }
     const ledgers =
       Array.isArray(remote.ledgers) && remote.ledgers.length > 0
-        ? sanitizeCatalogList(remote.ledgers, DEFAULT_LEDGERS)
+        ? sanitizeLedgersList(remote.ledgers)
         : local.ledgers;
     const merged = {
       ledgers,
-      legacyLedger: resolveLegacyLedgerName(remote.legacyLedger, ledgers),
+      legacyLedger: MASTER_LEDGER_NAME,
       expenseCategories: Array.isArray(remote.expenseCategories) && remote.expenseCategories.length > 0
         ? sanitizeCatalogList(remote.expenseCategories, EXPENSE_CATEGORIES)
         : local.expenseCategories,
@@ -1120,56 +1159,77 @@ export function createLedgerStore({
       rawLimit === Infinity
         ? Infinity
         : Math.max(1, Math.trunc(Number.isFinite(rawLimit) ? rawLimit : 12));
-    const filterLedger = typeof opts.ledger === 'string' ? opts.ledger.trim() : '';
     const filterType = typeof opts.type === 'string' ? opts.type.trim() : '';
     const filterCategory = typeof opts.category === 'string' ? opts.category.trim() : '';
     const onlyUsedInCategory = Boolean(opts.onlyUsedInCategory);
+    const refDate =
+      typeof opts.referenceDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(opts.referenceDate)
+        ? opts.referenceDate
+        : formatLocalDate(new Date(clock()));
+    const cutoffDate = computeRollingWindowCutoff(refDate, MERCHANT_FREQ_WINDOW_DAYS);
 
     const catalogs = getCatalogs();
     const hidden = new Set(catalogs.hiddenMerchants);
     const stats = new Map();
-    const bump = (name, weight, ts) => {
-      const clean = typeof name === 'string' ? name.trim() : '';
+
+    const recordTxMerchant = (tx) => {
+      const clean = typeof tx?.merchant === 'string' ? tx.merchant.trim() : '';
       if (!clean || hidden.has(clean)) return;
-      const cur = stats.get(clean) || { count: 0, lastAt: '' };
-      cur.count += weight;
-      if (ts && ts > cur.lastAt) cur.lastAt = String(ts);
+      const cur = stats.get(clean) || { recentCount: 0, totalCount: 0, lastAt: '' };
+      const txDate = typeof tx.date === 'string' ? tx.date.slice(0, 10) : '';
+      const recencyKey = txDate ? `${txDate}|${tx.createdAt || ''}` : String(tx.createdAt || '');
+      cur.totalCount += 1;
+      if (txDate && txDate >= cutoffDate) {
+        cur.recentCount += 1;
+      }
+      if (recencyKey && recencyKey > cur.lastAt) {
+        cur.lastAt = recencyKey;
+      }
       stats.set(clean, cur);
     };
 
     const matchesScope = (tx) => {
       if (!onlyUsedInCategory) return true;
-      if (filterLedger && tx.ledger !== filterLedger) return false;
       if (filterType && tx?.type !== filterType) return false;
       if (filterCategory && String(tx?.category || '').trim() !== filterCategory) return false;
       return true;
     };
 
-    if (!onlyUsedInCategory) {
-      for (const name of catalogs.merchants) {
-        bump(name, 1, '');
+    forEachEffectiveTransaction((tx) => {
+      if (matchesScope(tx)) {
+        recordTxMerchant(tx);
       }
+    });
+
+    if (!onlyUsedInCategory) {
+      const ensureManualMerchant = (name, totalCount = 0, lastUsedAt = '') => {
+        const clean = typeof name === 'string' ? name.trim() : '';
+        if (!clean || hidden.has(clean) || stats.has(clean)) return;
+        stats.set(clean, {
+          recentCount: 0,
+          totalCount,
+          lastAt: lastUsedAt ? String(lastUsedAt).slice(0, 10) : '',
+        });
+      };
       const saved = readJson(storage, STORAGE_KEYS.merchants, {});
       if (isPlainObject(saved)) {
         for (const [name, info] of Object.entries(saved)) {
-          if (isPlainObject(info)) bump(name, Number(info.count) || 1, info.lastUsedAt || '');
+          if (isPlainObject(info)) {
+            ensureManualMerchant(name, Number(info.count) || 0, info.lastUsedAt || '');
+          }
         }
+      }
+      for (const name of catalogs.merchants) {
+        ensureManualMerchant(name, 0, '');
       }
     }
 
-    forEachEffectiveTransaction(
-      (tx, source) => {
-        if (matchesScope(tx)) {
-          bump(tx.merchant, source === 'queue' ? 2 : 1, tx.createdAt || tx.date || '');
-        }
-      },
-      { catalogs },
-    );
-
     const sorted = Array.from(stats.entries())
       .sort((a, b) => {
-        if (b[1].count !== a[1].count) return b[1].count - a[1].count;
-        return String(b[1].lastAt).localeCompare(String(a[1].lastAt));
+        if (b[1].recentCount !== a[1].recentCount) return b[1].recentCount - a[1].recentCount;
+        const lastCmp = String(b[1].lastAt).localeCompare(String(a[1].lastAt));
+        if (lastCmp !== 0) return lastCmp;
+        return b[1].totalCount - a[1].totalCount;
       })
       .map(([name]) => name);
     return Number.isFinite(limit) ? sorted.slice(0, limit) : sorted;
@@ -1281,7 +1341,7 @@ export function createLedgerStore({
       amount: Math.round(Number(tx.amount) || 0),
       paymentMethod: String(tx.paymentMethod || '現金'),
       note: typeof tx.note === 'string' ? tx.note : '',
-      ledger: resolveTxLedger(tx.ledger),
+      ledger: normalizeLedgerName(tx.ledger),
       syncStatus: SYNC_STATUS.synced,
       lastError: '',
       createdAt: String(tx.createdAt || tx.syncedAt || preservedCreatedAt || clock()),
@@ -1331,7 +1391,7 @@ export function createLedgerStore({
       const updated = {
         ...queue[index],
         ...valid,
-        ledger: valid.ledger || resolveTxLedger(queue[index].ledger),
+        ledger: valid.ledger || normalizeLedgerName(queue[index].ledger),
         syncStatus: SYNC_STATUS.pending,
         lastError: '',
       };
@@ -1351,7 +1411,7 @@ export function createLedgerStore({
       id: targetId,
       op: QUEUE_OP.update,
       ...valid,
-      ledger: valid.ledger || resolveTxLedger(cached.ledger),
+      ledger: valid.ledger || normalizeLedgerName(cached.ledger),
       syncStatus: SYNC_STATUS.pending,
       lastError: '',
       createdAt: String(cached.createdAt || clock()),
@@ -1530,19 +1590,13 @@ export function createLedgerStore({
         amount: Math.round(Number(row.amount) || 0),
         paymentMethod: String(row.paymentMethod || '現金'),
         note: typeof row.note === 'string' ? row.note : '',
-        ledger: resolveTxLedger(row.ledger, catalogs),
+        ledger: normalizeLedgerName(row.ledger),
         syncStatus: SYNC_STATUS.synced,
         lastError: '',
         createdAt: String(row.syncedAt || row.createdAt || row.date || ''),
       };
       for (const rename of pendingRenames) {
-        entry = rewriteTxField(
-          entry,
-          rename.kind,
-          rename.oldName,
-          rename.newName,
-          catalogs.legacyLedger,
-        );
+        entry = rewriteTxField(entry, rename.kind, rename.oldName, rename.newName);
       }
       normalized.push(entry);
     }
@@ -1560,15 +1614,16 @@ export function createLedgerStore({
   }
 
   function getMonthView(month, ledger = null) {
-    const catalogs = getCatalogs();
-    const targetLedger = typeof ledger === 'string' && ledger.trim() ? ledger.trim() : '';
+    const rawTarget = typeof ledger === 'string' && ledger.trim() ? ledger.trim() : '';
+    const targetLedger = rawTarget ? normalizeLedgerName(rawTarget) : '';
+    const filterBySubLedger = Boolean(targetLedger && targetLedger !== MASTER_LEDGER_NAME);
     const visible = [];
     const allQueue = forEachEffectiveTransaction(
       (tx) => {
-        if (targetLedger && tx.ledger !== targetLedger) return;
+        if (filterBySubLedger && tx.ledger !== targetLedger) return;
         visible.push(tx);
       },
-      { month, catalogs },
+      { month },
     );
 
     const transactions = visible.sort((a, b) => {
@@ -2497,6 +2552,7 @@ function initBrowserApp() {
     editingTx: null,
     sheetType: TX_TYPE.expense,
     sheetLedger: store.getActiveLedger(),
+    sheetLedgerMenuOpen: false,
     sheetCategory: EXPENSE_CATEGORIES[0],
     sheetPayment: store.getLastPaymentMethod(),
     sheetDate: formatLocalDate(new Date()),
@@ -2567,7 +2623,10 @@ function initBrowserApp() {
     calcValue: document.getElementById('calc-value'),
     sheetCatGrid: document.getElementById('sheet-cat-grid'),
     sheetPaymentPills: document.getElementById('sheet-payment-pills'),
-    sheetLedgerPills: document.getElementById('sheet-ledger-pills'),
+    sheetLedgerDropdown: document.getElementById('sheet-ledger-dropdown'),
+    sheetLedgerBtn: document.getElementById('sheet-ledger-btn'),
+    sheetLedgerLabel: document.getElementById('sheet-ledger-label'),
+    sheetLedgerMenu: document.getElementById('sheet-ledger-menu'),
     editMerchant: document.getElementById('edit-merchant'),
     merchantChips: document.getElementById('merchant-chips'),
     editDate: document.getElementById('edit-date'),
@@ -2847,6 +2906,9 @@ function initBrowserApp() {
           titleLine.appendChild(createEl('span', 'tx-merchant', tx.category));
         }
         titleLine.appendChild(createEl('span', 'tx-pay-chip', tx.paymentMethod));
+        if (state.activeLedger === MASTER_LEDGER_NAME && tx.ledger && tx.ledger !== MASTER_LEDGER_NAME) {
+          titleLine.appendChild(createEl('span', 'tx-ledger-chip', tx.ledger));
+        }
         main.appendChild(titleLine);
         if (tx.note) {
           main.appendChild(createEl('span', 'tx-note', tx.note));
@@ -3314,7 +3376,6 @@ function initBrowserApp() {
     const queryLower = currentVal.toLowerCase();
     const scopedSuggestions = store.getMerchantSuggestions({
       limit: 16,
-      ledger: state.sheetLedger,
       type: state.sheetType,
       category: state.sheetCategory,
       onlyUsedInCategory: true,
@@ -3354,6 +3415,18 @@ function initBrowserApp() {
     }
   }
 
+  function setSheetLedgerMenuOpen(open) {
+    state.sheetLedgerMenuOpen = Boolean(open);
+    if (els.sheetLedgerMenu) els.sheetLedgerMenu.hidden = !state.sheetLedgerMenuOpen;
+    if (els.sheetLedgerBtn) {
+      els.sheetLedgerBtn.setAttribute('aria-expanded', String(state.sheetLedgerMenuOpen));
+    }
+  }
+
+  function closeSheetLedgerMenu() {
+    if (!state.sheetLedgerMenuOpen) return;
+    setSheetLedgerMenuOpen(false);
+  }
   function renderEditorSheet() {
     const isEdit = Boolean(state.editingTx);
     els.editModalTitle.textContent = isEdit ? '編輯記帳紀錄' : '記一筆';
@@ -3423,30 +3496,37 @@ function initBrowserApp() {
       els.sheetPaymentPills.appendChild(btn);
     }
 
-    if (els.sheetLedgerPills) {
+    if (els.sheetLedgerBtn && els.sheetLedgerMenu) {
       const baseLedgers = catalogs.ledgers;
       const ledgersList = baseLedgers.slice();
       if (state.sheetLedger && !ledgersList.includes(state.sheetLedger)) {
         ledgersList.push(state.sheetLedger);
       } else if (!ledgersList.includes(state.sheetLedger)) {
-        state.sheetLedger = ledgersList[0] || DEFAULT_LEDGER_NAME;
+        state.sheetLedger = ledgersList[0] || MASTER_LEDGER_NAME;
       }
-      els.sheetLedgerPills.replaceChildren();
+      if (els.sheetLedgerLabel) {
+        els.sheetLedgerLabel.textContent = state.sheetLedger;
+      }
+      setSheetLedgerMenuOpen(state.sheetLedgerMenuOpen);
+      els.sheetLedgerMenu.replaceChildren();
       for (const ledgerName of ledgersList) {
         const selected = ledgerName === state.sheetLedger;
-        const btn = createEl(
-          'button',
-          `ios-pill${selected ? ' is-active' : ''}`,
-          `帳本：${ledgerName}`,
-        );
-        btn.type = 'button';
-        btn.setAttribute('role', 'radio');
-        btn.setAttribute('aria-checked', String(selected));
-        btn.addEventListener('click', () => {
+        const opt = createEl('button', `ledger-option-btn${selected ? ' is-active' : ''}`);
+        opt.type = 'button';
+        opt.setAttribute('role', 'option');
+        opt.setAttribute('aria-selected', String(selected));
+        opt.appendChild(createEl('span', '', ledgerName));
+        if (selected) {
+          const check = createEl('span', '', '✓');
+          check.setAttribute('aria-hidden', 'true');
+          opt.appendChild(check);
+        }
+        opt.addEventListener('click', () => {
           state.sheetLedger = ledgerName;
+          closeSheetLedgerMenu();
           renderEditorSheet();
         });
-        els.sheetLedgerPills.appendChild(btn);
+        els.sheetLedgerMenu.appendChild(opt);
       }
     }
 
@@ -3500,6 +3580,7 @@ function initBrowserApp() {
   function openCreateSheet() {
     closeAllOpenSwipeRows();
     closeLedgerPopover();
+    closeSheetLedgerMenu();
     const catalogs = store.getCatalogs();
     const lastPay = store.getLastPaymentMethod();
     state.editingTx = null;
@@ -3522,8 +3603,9 @@ function initBrowserApp() {
 
   function openEditSheet(tx) {
     closeLedgerPopover();
+    closeSheetLedgerMenu();
     state.editingTx = tx;
-    state.sheetLedger = tx.ledger || state.activeLedger;
+    state.sheetLedger = tx.ledger ? normalizeLedgerName(tx.ledger) : state.activeLedger;
     state.sheetType = tx.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
     state.sheetCategory = tx.category;
     state.sheetPayment = tx.paymentMethod;
@@ -3539,6 +3621,7 @@ function initBrowserApp() {
   }
 
   function closeEditSheet() {
+    closeSheetLedgerMenu();
     state.editingTx = null;
     els.editModal.hidden = true;
     els.editError.hidden = true;
@@ -3572,7 +3655,7 @@ function initBrowserApp() {
     }
 
     const items = isMerchantsTab
-      ? store.getMerchantSuggestions(100)
+      ? store.getMerchantSuggestions(Infinity)
       : catalogs[state.catalogTab] || [];
     els.catalogItemsList.replaceChildren();
     if (items.length === 0) {
@@ -3597,8 +3680,9 @@ function initBrowserApp() {
 
     for (let i = 0; i < items.length; i += 1) {
       const name = items[i];
+      const isPinnedMaster = isLedgersTab && name === MASTER_LEDGER_NAME;
       const row = createEl('div', 'catalog-item-row');
-      if (!isMerchantsTab) row.dataset.catalogIdx = String(i);
+      if (!isMerchantsTab && !isPinnedMaster) row.dataset.catalogIdx = String(i);
       if (state.editingCatalogName === name) {
         const renameForm = createEl('form', 'catalog-item-left');
         const input = createEl('input', 'catalog-rename-input');
@@ -3658,7 +3742,7 @@ function initBrowserApp() {
         row.appendChild(renameForm);
       } else {
         const left = createEl('div', 'catalog-item-left');
-        if (!isMerchantsTab) {
+        if (!isMerchantsTab && !isPinnedMaster) {
           const handle = createEl('button', 'catalog-drag-handle');
           handle.type = 'button';
           handle.setAttribute('aria-label', `拖曳排序 ${name}`);
@@ -3673,23 +3757,24 @@ function initBrowserApp() {
             const allRows = Array.from(
               els.catalogItemsList.querySelectorAll('.catalog-item-row[data-catalog-idx]'),
             );
-            const fromIdx = i;
-            if (!allRows[fromIdx]) return;
+            const dragPos = allRows.indexOf(row);
+            const fromCatalogIdx = i;
+            if (dragPos === -1 || !allRows[dragPos]) return;
 
             const rowRects = allRows.map((el) => {
               const r = el.getBoundingClientRect();
               return { top: r.top, bottom: r.bottom, height: r.height, midY: r.top + r.height / 2 };
             });
-            const fromRect = rowRects[fromIdx];
+            const fromRect = rowRects[dragPos];
             const draggedHeight = fromRect.height;
             const minDy = rowRects[0].top - fromRect.top - 10;
             const maxDy = rowRects[rowRects.length - 1].bottom - fromRect.bottom + 10;
             const startY = e.clientY;
-            let targetIdx = fromIdx;
+            let targetPos = dragPos;
 
             els.catalogItemsList.classList.add('is-reordering');
             for (let k = 0; k < allRows.length; k += 1) {
-              if (k === fromIdx) allRows[k].classList.add('is-dragging-item');
+              if (k === dragPos) allRows[k].classList.add('is-dragging-item');
               else allRows[k].classList.add('is-reorder-sibling');
             }
             row.style.transform = 'translate3d(0, 0, 0) scale(1.025)';
@@ -3697,17 +3782,17 @@ function initBrowserApp() {
             const onMove = (ev) => {
               const dy = Math.max(minDy, Math.min(maxDy, ev.clientY - startY));
               row.style.transform = `translate3d(0, ${dy.toFixed(1)}px, 0) scale(1.025)`;
-              targetIdx = computeDragTargetIndex({
-                fromIndex: fromIdx,
+              targetPos = computeDragTargetIndex({
+                fromIndex: dragPos,
                 draggedCenterY: fromRect.midY + dy,
                 rowRects,
               });
               for (let k = 0; k < allRows.length; k += 1) {
-                if (k === fromIdx) continue;
+                if (k === dragPos) continue;
                 let shiftY = 0;
-                if (targetIdx > fromIdx && k > fromIdx && k <= targetIdx) {
+                if (targetPos > dragPos && k > dragPos && k <= targetPos) {
                   shiftY = -draggedHeight;
-                } else if (targetIdx < fromIdx && k >= targetIdx && k < fromIdx) {
+                } else if (targetPos < dragPos && k >= targetPos && k < dragPos) {
                   shiftY = draggedHeight;
                 }
                 allRows[k].style.transform = `translate3d(0, ${shiftY}px, 0)`;
@@ -3719,13 +3804,14 @@ function initBrowserApp() {
               window.removeEventListener('pointerup', onUp);
               window.removeEventListener('pointercancel', onCancel);
 
-              const finalTarget = cancelled ? fromIdx : targetIdx;
+              const finalPos = cancelled ? dragPos : targetPos;
+              const finalCatalogIdx = Number(allRows[finalPos]?.dataset.catalogIdx ?? fromCatalogIdx);
               const settleDy =
-                finalTarget === fromIdx
+                finalPos === dragPos
                   ? 0
-                  : finalTarget > fromIdx
-                  ? rowRects[finalTarget].bottom - fromRect.bottom
-                  : rowRects[finalTarget].top - fromRect.top;
+                  : finalPos > dragPos
+                  ? rowRects[finalPos].bottom - fromRect.bottom
+                  : rowRects[finalPos].top - fromRect.top;
 
               row.classList.remove('is-dragging-item');
               row.classList.add('is-settling-item');
@@ -3733,7 +3819,7 @@ function initBrowserApp() {
 
               if (cancelled) {
                 for (let k = 0; k < allRows.length; k += 1) {
-                  if (k !== fromIdx) allRows[k].style.transform = 'translate3d(0, 0, 0)';
+                  if (k !== dragPos) allRows[k].style.transform = 'translate3d(0, 0, 0)';
                 }
               }
 
@@ -3744,8 +3830,8 @@ function initBrowserApp() {
                   r.classList.remove('is-dragging-item', 'is-settling-item', 'is-reorder-sibling');
                   r.style.transform = '';
                 }
-                if (finalTarget !== fromIdx) {
-                  applyCatalogReorder(fromIdx, finalTarget);
+                if (finalCatalogIdx !== fromCatalogIdx) {
+                  applyCatalogReorder(fromCatalogIdx, finalCatalogIdx);
                 }
               }, settleMs);
             };
@@ -3764,24 +3850,28 @@ function initBrowserApp() {
         }
         left.appendChild(createEl('span', 'catalog-item-name', name));
         const actions = createEl('div', 'catalog-item-actions');
-        const editBtn = createEl('button', 'catalog-mini-btn', '改名');
-        editBtn.type = 'button';
-        editBtn.addEventListener('click', () => {
-          state.editingCatalogName = name;
-          renderCatalogManager();
-        });
-        const delBtn = createEl('button', 'catalog-mini-btn is-danger', '刪除');
-        delBtn.type = 'button';
-        const isLastLedger = isLedgersTab && items.length <= 1;
-        const hasLocalLedgerTxs = isLedgersTab && store.hasLedgerTransactions(name);
-        delBtn.disabled = (!isMerchantsTab && items.length <= 1) || hasLocalLedgerTxs;
-        if (isLastLedger || (!isMerchantsTab && !isLedgersTab && items.length <= 1)) {
-          delBtn.title = '至少需保留 1 個項目';
-        } else if (hasLocalLedgerTxs) {
-          delBtn.title = '此帳本仍有歷史明細，無法刪除';
+        if (isPinnedMaster) {
+          const badge = createEl('span', 'catalog-builtin-badge', '內建彙總');
+          actions.appendChild(badge);
+        } else {
+          const editBtn = createEl('button', 'catalog-mini-btn', '改名');
+          editBtn.type = 'button';
+          editBtn.addEventListener('click', () => {
+            state.editingCatalogName = name;
+            renderCatalogManager();
+          });
+          const delBtn = createEl('button', 'catalog-mini-btn is-danger', '刪除');
+          delBtn.type = 'button';
+          const hasLocalLedgerTxs = isLedgersTab && store.hasLedgerTransactions(name);
+          delBtn.disabled = (!isMerchantsTab && items.length <= 1) || hasLocalLedgerTxs;
+          if (!isMerchantsTab && !isLedgersTab && items.length <= 1) {
+            delBtn.title = '至少需保留 1 個項目';
+          } else if (hasLocalLedgerTxs) {
+            delBtn.title = '此帳本仍有歷史明細，無法刪除';
+          }
+          delBtn.addEventListener('click', () => void deleteCatalogEntry(name, delBtn));
+          actions.append(editBtn, delBtn);
         }
-        delBtn.addEventListener('click', () => void deleteCatalogEntry(name, delBtn));
-        actions.append(editBtn, delBtn);
         row.append(left, actions);
       }
       els.catalogItemsList.appendChild(row);
@@ -4379,6 +4469,12 @@ function initBrowserApp() {
     void runBackgroundSync();
   });
 
+  if (els.sheetLedgerBtn) {
+    els.sheetLedgerBtn.addEventListener('click', () => {
+      setSheetLedgerMenuOpen(!state.sheetLedgerMenuOpen);
+    });
+  }
+
   els.editCancelBtn.addEventListener('click', closeEditSheet);
   els.editDeleteBtn.addEventListener('click', () => {
     if (!state.editingTx) return;
@@ -4399,7 +4495,8 @@ function initBrowserApp() {
 
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
-    if (state.ledgerPopoverOpen) closeLedgerPopover();
+    if (state.sheetLedgerMenuOpen) closeSheetLedgerMenu();
+    else if (state.ledgerPopoverOpen) closeLedgerPopover();
     else if (!els.editModal.hidden) closeEditSheet();
     else if (!els.settingsModal.hidden) closeSettingsSheet();
   });
@@ -4521,6 +4618,12 @@ function initBrowserApp() {
   document.addEventListener(
     'pointerdown',
     (e) => {
+      if (
+        state.sheetLedgerMenuOpen &&
+        !e.target.closest('#sheet-ledger-dropdown')
+      ) {
+        closeSheetLedgerMenu();
+      }
       if (
         state.ledgerPopoverOpen &&
         !e.target.closest('.ledger-switcher-wrap')
