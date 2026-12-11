@@ -126,9 +126,10 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.match(css, /\.month-label\s*\{[^}]*white-space:\s*nowrap/s);
   assert.ok(css.includes('.sheet-panel-editor'));
   assert.match(css, /\.calc-keypad\s*\{[^}]*grid-template-columns:\s*repeat\(5,\s*minmax\(0,\s*1fr\)\)/s);
-  assert.match(css, /\.calc-keypad\s*\{[^}]*grid-template-rows:\s*repeat\(4,\s*44px\)/s);
+  assert.match(css, /\.calc-keypad\s*\{[^}]*grid-template-rows:\s*repeat\(4,\s*58px\)/s);
   assert.match(css, /\.sheet-cat-grid\s*\{[^}]*flex:\s*0\s+0\s+auto/s);
   assert.match(css, /\.sheet-cat-grid\s*\{[^}]*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/s);
+  assert.match(css, /\.sheet-cat-grid\s*\{[^}]*var\(--cat-row-h\)\s*\*\s*2/s);
   assert.match(css, /\.note-bar\s*\{[^}]*flex:\s*1\s+1\s+auto/s);
   assert.match(css, /\.catalog-seg\s*\{[^}]*repeat\(5,\s*minmax\(0,\s*1fr\)\)/s);
   assert.doesNotMatch(css, /\.tx-swipe-wrap\s*\{[^}]*var\(--red\)/s);
