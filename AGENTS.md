@@ -23,3 +23,8 @@ When the user asks to push the project, complete all three steps in order:
    - Find the active versioned Web App deployment ID (the non-`@HEAD` entry) via `clasp list-deployments` — keep script and deployment IDs out of tracked files.
    - Redeploy in place with `clasp deploy -i <deploymentId> -d "SheetFlow v<APP_VERSION>"` so the `/exec` URL stays unchanged.
    - Otherwise skip Apps Script deployment so pure frontend changes do not consume Apps Script versions.
+
+## Browser verification
+
+- Use **iPhone 15 Pro (`393×852`)** as the primary viewport for UI verification, previews, and final screenshots, with `375×667` as the secondary compact check.
+- Settle the preview tab at `393×852` on the main Ledger view unless the user asks for another state.
