@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.09.0.2';
+export const APP_VERSION = '0.09.0.3';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -2557,6 +2557,12 @@ function initServiceWorker() {
  * 瀏覽器端 PWA UI 控制器（Variant A 純淨 Apple 原生體驗，Node 測試環境不會執行）。
  */
 function initBrowserApp() {
+  if (
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('safeArea') === 'iphone15pro'
+  ) {
+    document.documentElement.classList.add('preview-iphone15pro');
+  }
   const store = createLedgerStore({ storage: window.localStorage });
   const syncEngine = createSyncEngine({ store });
   const calc = createCalculatorKeypad();

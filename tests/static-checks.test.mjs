@@ -145,6 +145,18 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
     /function bindGlassTabDrag[\s\S]*?pointermove[\s\S]*?if\s*\(\s*!active\s*\)\s*return/,
     'bindGlassTabDrag must guard pointermove with active state to prevent hover dragging',
   );
+  assert.match(
+    css,
+    /:root\.preview-iphone15pro\s*\{[^}]*--safe-top:\s*59px[^}]*--safe-bottom:\s*34px/s,
+    'styles.css must define --safe-top and --safe-bottom overrides for iPhone 15 Pro preview',
+  );
+  assert.match(appSource, /safeArea[\s\S]*iphone15pro[\s\S]*preview-iphone15pro/);
+
+  assert.equal(fs.existsSync(path.join(ROOT, 'preview.html')), true, 'preview.html must exist');
+  const previewHtml = readText('preview.html');
+  assert.ok(previewHtml.includes('./index.html?safeArea=iphone15pro'));
+  assert.equal(/\b(?:href|src)\s*=\s*["']\/(?!\/)/i.test(previewHtml), false, 'Root-relative path forbidden in preview.html');
+  assert.equal(/https?:\/\/cdn\./i.test(previewHtml), false, 'External CDN forbidden in preview.html');
 });
 
 test('Slice 6: sw.js implements versioned Cache-First with ./ relative precache paths', () => {
@@ -171,7 +183,7 @@ test('Slice 6: sw.js implements versioned Cache-First with ./ relative precache 
 });
 
 test('Slice 6: frontend contains zero hardcoded GAS URLs, Sheet IDs, or real tokens', () => {
-  for (const file of ['index.html', 'styles.css', 'app.js', 'sw.js', 'manifest.json']) {
+  for (const file of ['index.html', 'styles.css', 'app.js', 'sw.js', 'manifest.json', 'preview.html']) {
     const content = readText(file);
     assert.equal(/script\.google\.com\/macros\/s\/AKfy/i.test(content), false, `Hardcoded GAS URL in ${file}`);
     assert.equal(/docs\.google\.com\/spreadsheets\/d\//i.test(content), false, `Hardcoded Sheet URL in ${file}`);

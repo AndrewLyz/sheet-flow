@@ -44,6 +44,13 @@
   --spring: cubic-bezier(0.32, 0.72, 0, 1);
   --spring-glass: cubic-bezier(0.22, 1, 0.36, 1);
   --spring-lens: cubic-bezier(0.28, 1.18, 0.42, 1);
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+:root.preview-iphone15pro {
+  --safe-top: 59px;
+  --safe-bottom: 34px;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -211,7 +218,7 @@ button:active:not(:disabled) {
   -webkit-backdrop-filter: saturate(210%) blur(28px);
   border-bottom: 0.5px solid var(--glass-border);
   box-shadow: inset 0 -0.5px 0 var(--glass-edge), 0 4px 18px rgba(0, 0, 0, 0.04);
-  padding: calc(10px + env(safe-area-inset-top, 0px)) 16px 10px;
+  padding: calc(10px + var(--safe-top)) 16px 10px;
   flex-shrink: 0;
   touch-action: pan-y;
   overscroll-behavior: none;
@@ -485,7 +492,7 @@ button:active:not(:disabled) {
   overscroll-behavior-y: contain;
   touch-action: pan-y;
   -webkit-overflow-scrolling: touch;
-  padding: 12px 16px calc(92px + env(safe-area-inset-bottom, 0px));
+  padding: 12px 16px calc(92px + var(--safe-bottom));
 }
 
 .pager-page.scroll-area::-webkit-scrollbar,
@@ -1040,7 +1047,7 @@ button:active:not(:disabled) {
   position: fixed;
   left: max(16px, calc(50% - 244px));
   right: max(16px, calc(50% - 244px));
-  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(14px + var(--safe-bottom));
   z-index: 30;
   pointer-events: none;
   display: flex;
@@ -1147,7 +1154,7 @@ button:active:not(:disabled) {
   position: fixed;
   left: 16px;
   right: 16px;
-  bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(80px + var(--safe-bottom));
   z-index: 45;
   display: flex;
   justify-content: center;
@@ -1222,8 +1229,8 @@ button:active:not(:disabled) {
 }
 
 .sheet-panel-editor {
-  height: calc(100dvh - max(14px, env(safe-area-inset-top, 0px)));
-  max-height: calc(100dvh - max(14px, env(safe-area-inset-top, 0px)));
+  height: calc(100dvh - max(14px, var(--safe-top)));
+  max-height: calc(100dvh - max(14px, var(--safe-top)));
 }
 
 .sheet-panel-settings {
@@ -1372,12 +1379,12 @@ button:active:not(:disabled) {
 }
 
 .sheet-body-compact {
-  padding: 6px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+  padding: 6px 14px calc(10px + var(--safe-bottom));
   gap: 5px;
 }
 
 .sheet-body-settings {
-  padding: 14px 16px calc(24px + env(safe-area-inset-bottom, 0px));
+  padding: 14px 16px calc(24px + var(--safe-bottom));
   gap: 14px;
 }
 
@@ -1847,7 +1854,7 @@ button:active:not(:disabled) {
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-y: contain;
   touch-action: pan-y;
-  padding: 14px 16px calc(24px + env(safe-area-inset-bottom, 0px));
+  padding: 14px 16px calc(24px + var(--safe-bottom));
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -2213,7 +2220,7 @@ button:active:not(:disabled) {
 /* Short Viewport Responsive Polish (iPhone SE 375x667) */
 @media (max-height: 700px) {
   .sheet-body-compact {
-    padding: 4px 14px calc(8px + env(safe-area-inset-bottom, 0px));
+    padding: 4px 14px calc(8px + var(--safe-bottom));
     gap: 4px;
   }
 
