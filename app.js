@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.11.0.1';
+export const APP_VERSION = '0.11.0.2';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -2282,11 +2282,6 @@ function formatMonthPillLabel(monthKey) {
   return `${y}年 ${m}月`;
 }
 
-function formatMonthSubLabel(monthKey) {
-  const [, m] = String(monthKey).split('-').map(Number);
-  return `${m}月`;
-}
-
 /**
  * 依水平拖曳距離、視窗寬度與手勢速度判定橫向分頁目標（鉗制於 0 與 1）。
  */
@@ -2768,7 +2763,6 @@ function initBrowserApp() {
     openSettingsBtn: document.getElementById('open-settings-btn'),
     ledgerSwitcherBtn: document.getElementById('ledger-switcher-btn'),
     headerTitle: document.getElementById('header-title'),
-    headerMonthSub: document.getElementById('header-month-sub'),
     ledgerPopover: document.getElementById('ledger-popover'),
     recordsCount: document.getElementById('records-count'),
     pagerViewport: document.getElementById('pager-viewport'),
@@ -3466,9 +3460,6 @@ function initBrowserApp() {
     els.monthLabel.textContent = formatMonthPillLabel(state.selectedMonth);
     els.monthPicker.value = state.selectedMonth;
     els.headerTitle.textContent = state.activeLedger;
-    if (els.headerMonthSub) {
-      els.headerMonthSub.textContent = formatMonthSubLabel(state.selectedMonth);
-    }
     renderLedgerPopover();
     updateRecordsCountLabel(view, filteredLedgerTxs.length, isLedgerFiltered);
 

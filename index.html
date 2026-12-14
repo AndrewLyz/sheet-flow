@@ -6,7 +6,7 @@
   <title>SheetFlow — 個人極速記帳</title>
   <meta name="description" content="SheetFlow 個人單手記帳 PWA，即時同步 Google Sheets">
   <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#070709" media="(prefers-color-scheme: dark)">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="SheetFlow">
@@ -17,6 +17,28 @@
 </head>
 <body>
   <div id="app" class="app-shell">
+    <!-- 黑曜石絲綢銀灰流動背景（Obsidian Titanium-Silver Silk） -->
+    <div class="living-canvas" aria-hidden="true">
+      <svg class="canvas-wave-svg" viewBox="0 0 420 900" preserveAspectRatio="none">
+        <defs>
+          <linearGradient id="sf-silver-a" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#e5e7eb" stop-opacity="0.46"/>
+            <stop offset="48%" stop-color="#9ca3af" stop-opacity="0.28"/>
+            <stop offset="100%" stop-color="#3f3f46" stop-opacity="0.14"/>
+          </linearGradient>
+          <linearGradient id="sf-silver-b" x1="100%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stop-color="#f3f4f6" stop-opacity="0.42"/>
+            <stop offset="55%" stop-color="#71717a" stop-opacity="0.24"/>
+            <stop offset="100%" stop-color="#27272a" stop-opacity="0.14"/>
+          </linearGradient>
+        </defs>
+        <path d="M-40,120 C80,35 230,210 460,95 L460,290 C250,360 110,190 -40,300 Z" fill="url(#sf-silver-a)"/>
+        <path d="M-40,420 C110,330 270,515 460,385 L460,550 C260,650 100,480 -40,595 Z" fill="url(#sf-silver-b)"/>
+        <path d="M-40,680 C120,610 265,780 460,660 L460,880 C250,910 80,780 -40,860 Z" fill="url(#sf-silver-a)" opacity="0.68"/>
+      </svg>
+      <div class="obsidian-silk-grain"></div>
+    </div>
+
     <!-- 主視窗舞台（開啟 Sheet 時具 iOS 景深縮放過渡） -->
     <div id="app-stage" class="app-stage">
       <!-- 頂部狀態列柔光安全遮罩（保持 iOS 狀態列清晰易讀） -->
@@ -47,7 +69,6 @@
           <div class="ledger-switcher-wrap">
             <button type="button" id="ledger-switcher-btn" class="ledger-switcher-btn" aria-haspopup="listbox" aria-expanded="false">
               <h1 id="header-title" class="large-title">總帳本</h1>
-              <span id="header-month-sub" class="header-month-sub tabular">12月</span>
               <svg class="ledger-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
             </button>
             <div id="ledger-popover" class="ledger-popover glass-pill" role="listbox" aria-label="切換帳本" hidden></div>
@@ -367,7 +388,7 @@
               </section>
 
               <div class="version-footer">
-                <p id="app-version" class="app-version">SheetFlow v0.11.0.1</p>
+                <p id="app-version" class="app-version">SheetFlow v0.11.0.2</p>
                 <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
               </div>
             </div>

@@ -25,7 +25,13 @@
   --droplet-shadow: 0 10px 24px rgba(46, 56, 118, 0.20),
     inset 0 1px 0 rgba(255, 255, 255, 0.92),
     inset 0 -1px 0 rgba(48, 60, 122, 0.22);
+  --ambient-top: radial-gradient(64% 48% at 16% 10%, rgba(255, 255, 255, 0.56), transparent 72%),
+    radial-gradient(56% 44% at 88% 18%, rgba(205, 210, 224, 0.36), transparent 72%);
+  --ambient-bottom: radial-gradient(68% 48% at 74% 64%, rgba(212, 216, 228, 0.34), transparent 72%),
+    radial-gradient(60% 45% at 18% 84%, rgba(255, 255, 255, 0.42), transparent 72%);
   --status-fade-top: rgba(242, 242, 247, 0.90);
+  --wave-opacity: 0.16;
+  --grain-opacity: 0.018;
   --text-primary: #141B36;
   --text-secondary: rgba(28, 36, 72, 0.70);
   --text-tertiary: rgba(28, 36, 72, 0.44);
@@ -66,32 +72,38 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    /* Pure OLED Black + Neutral Smoked Crystal Liquid Glass */
-    --bg-grouped: #000000;
-    --bg-surface: rgba(255, 255, 255, 0.08);
-    --bg-swipe-cover: #121214;
+    /* Obsidian Silver-Gray Silk + Neutral Smoked Crystal Liquid Glass */
+    --bg-grouped: #070709;
+    --bg-surface: rgba(255, 255, 255, 0.075);
+    --bg-swipe-cover: #131316;
     --bg-tertiary: rgba(255, 255, 255, 0.14);
-    --bg-glass: rgba(28, 28, 32, 0.56);
-    --bg-glass-pill: rgba(34, 34, 38, 0.78);
-    --glass-clear-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.13) 0%, rgba(255, 255, 255, 0.05) 55%, rgba(255, 255, 255, 0.08) 100%);
-    --glass-island-bg: rgba(255, 255, 255, 0.07);
+    --bg-glass: rgba(28, 28, 32, 0.50);
+    --bg-glass-pill: rgba(32, 32, 36, 0.78);
+    --glass-clear-bg: linear-gradient(152deg, rgba(255, 255, 255, 0.15) 0%, rgba(255, 255, 255, 0.04) 52%, rgba(255, 255, 255, 0.09) 100%);
+    --glass-island-bg: rgba(255, 255, 255, 0.062);
     --glass-sheet-bg: linear-gradient(175deg, rgba(28, 28, 32, 0.92) 0%, rgba(14, 14, 16, 0.96) 100%);
     --input-tray-bg: rgba(255, 255, 255, 0.08);
-    --glass-specular: rgba(255, 255, 255, 0.84);
+    --glass-specular: rgba(255, 255, 255, 0.88);
     --glass-edge: rgba(255, 255, 255, 0.16);
     --glass-border: rgba(255, 255, 255, 0.14);
-    --rim-specular: rgba(255, 255, 255, 0.82);
-    --rim-mid: rgba(255, 255, 255, 0.12);
-    --rim-bounce: rgba(255, 255, 255, 0.34);
-    --tab-track-bg: rgba(28, 28, 32, 0.56);
+    --rim-specular: rgba(255, 255, 255, 0.92);
+    --rim-mid: rgba(255, 255, 255, 0.15);
+    --rim-bounce: rgba(255, 255, 255, 0.38);
+    --tab-track-bg: rgba(28, 28, 32, 0.50);
     --tab-rest-bg: rgba(255, 255, 255, 0.12);
     --tab-inactive-fg: rgba(255, 255, 255, 0.90);
     --tab-active-fg: #32ADE6;
     --droplet-fill: radial-gradient(ellipse 88% 82% at 50% 48%, rgba(255, 255, 255, 0.02) 0%, rgba(255, 255, 255, 0.06) 68%, rgba(255, 255, 255, 0.14) 100%);
-    --droplet-shadow: 0 10px 24px rgba(0, 0, 0, 0.48),
-      inset 0 1px 0 rgba(255, 255, 255, 0.72),
-      inset 0 -1px 0 rgba(255, 255, 255, 0.28);
-    --status-fade-top: rgba(0, 0, 0, 0.90);
+    --droplet-shadow: 0 10px 24px rgba(0, 0, 0, 0.44),
+      inset 0 1px 0 rgba(255, 255, 255, 0.78),
+      inset 0 -1px 0 rgba(255, 255, 255, 0.34);
+    --ambient-top: radial-gradient(64% 46% at 14% 8%, rgba(235, 238, 245, 0.16), transparent 72%),
+      radial-gradient(54% 44% at 88% 16%, rgba(190, 196, 206, 0.12), transparent 72%);
+    --ambient-bottom: radial-gradient(68% 48% at 74% 62%, rgba(175, 180, 192, 0.11), transparent 72%),
+      radial-gradient(60% 45% at 18% 86%, rgba(210, 214, 224, 0.08), transparent 72%);
+    --status-fade-top: rgba(7, 7, 9, 0.84);
+    --wave-opacity: 0.44;
+    --grain-opacity: 0.032;
     --text-primary: #FFFFFF;
     --text-secondary: rgba(240, 246, 255, 0.72);
     --text-tertiary: rgba(224, 234, 255, 0.44);
@@ -184,7 +196,7 @@ button:active:not(:disabled) {
   font-variant-numeric: tabular-nums;
 }
 
-/* App Shell */
+/* App Shell & Obsidian Silver-Gray Silk Canvas */
 .app-shell {
   width: 100%;
   height: 100%;
@@ -193,6 +205,44 @@ button:active:not(:disabled) {
   background: var(--bg-grouped);
   position: relative;
   overflow: hidden;
+}
+
+.app-shell::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--ambient-top), var(--ambient-bottom);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.living-canvas {
+  position: absolute;
+  inset: -28px;
+  pointer-events: none;
+  z-index: 0;
+  overflow: hidden;
+}
+
+.canvas-wave-svg {
+  width: 100%;
+  height: 100%;
+  opacity: var(--wave-opacity);
+  animation: waveDrift 18s ease-in-out infinite alternate;
+}
+
+.obsidian-silk-grain {
+  position: absolute;
+  inset: 0;
+  opacity: var(--grain-opacity);
+  pointer-events: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
+  background-size: 120px 120px;
+}
+
+@keyframes waveDrift {
+  0% { transform: translate3d(-8px, 0, 0) scale(1.02); }
+  100% { transform: translate3d(12px, -16px, 0) scale(1.06); }
 }
 
 /* Status-Bar Safe Luminance Curtain (softens scrolled content under Dynamic Island without obscuring header pills) */
@@ -415,7 +465,7 @@ button:active:not(:disabled) {
 
 .ledger-switcher-btn {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 7px;
   max-width: 100%;
   padding: 2px 6px 2px 0;
@@ -437,14 +487,6 @@ button:active:not(:disabled) {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.header-month-sub {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--text-secondary);
-  white-space: nowrap;
-  flex-shrink: 0;
 }
 
 .ledger-chevron {

@@ -47,3 +47,10 @@
 1. **純黑 OLED 底色**：移除 `.living-canvas` 絲綢曲線與彩色極光漸層，深色主題 `--bg-grouped` 改為純黑 `#000000` 搭配中性燻煙玻璃表面，淺色主題回復中性系統灰 `#F2F2F7`。
 2. **分段滑塊寬度公式修正**：`.segmented-thumb` 改為 `width: calc((100% - 4px) / var(--seg-count, 2))`，使 2 欄（`支出｜收入`）、3 欄（設定分頁）與 5 欄（`帳本｜支出｜收入｜支付｜店家`）滑塊在所有索引位置與按鍵格線精準對齊。
 3. **全方位拖曳與滑動切換**：新增 `computeSegmentedDragTarget()` 與統一手勢控制器 `bindSegmentedDrag()`、`bindEditorTypeSwipe()`，支援在分段膠囊上拖曳滑塊、在記帳編輯器分類網格左右滑動切換「支出／收入」，以及在設定目錄清單左右滑動切換子分頁（邊界自動銜接外層設定頁切換）。
+
+---
+
+## v0.11.0.2 修訂補充（黑曜石絲綢銀灰背景與移除重複月份副標）
+
+1. **黑曜石絲綢銀灰（Obsidian Titanium-Silver Silk）**：依使用者選擇將深色畫布定案為純單色黑曜石 `#070709`（淺色主題則配對中性微光 `--ambient-top` / `--ambient-bottom`、`--wave-opacity: 0.16` 與 `--grain-opacity: 0.018`），保留 `.living-canvas` 三道流動絲綢曲線（`waveDrift` 動畫）並轉為鈦銀／冷灰漸層（`#sf-silver-a`、`#sf-silver-b`），搭配 `.obsidian-silk-grain` 微細顆粒消弭暗部漸層色帶，同時襯托 Liquid Glass 高光描邊與彩色分類圖示對比。
+2. **簡化頂部帳本標題列**：移除 `#ledger-switcher-btn` 內 `總帳本` 旁的冗餘月份標籤 `#header-month-sub`（上方已有月份膠囊 `#month-pill`），使大標題切換鈕維持精簡俐落。

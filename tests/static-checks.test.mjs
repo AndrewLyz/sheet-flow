@@ -79,9 +79,13 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-lens"'));
   assert.ok(html.includes('id="glass-tabs-track"'));
   assert.ok(html.includes('id="glass-tab-rest"'));
-  assert.equal(html.includes('living-canvas'), false, 'Decorative living-canvas removed for pure black background');
-  assert.equal(html.includes('canvas-wave-svg'), false, 'Decorative canvas-wave-svg removed for pure black background');
-  assert.match(html, /meta name="theme-color" content="#000000" media="\(prefers-color-scheme: dark\)"/i);
+  assert.ok(html.includes('class="living-canvas"'), 'Obsidian Silver-Gray Silk living-canvas must be present');
+  assert.ok(html.includes('class="canvas-wave-svg"'), 'SVG silk waves must be present');
+  assert.ok(html.includes('id="sf-silver-a"'), 'Silver silk SVG gradients must be present');
+  assert.ok(html.includes('class="obsidian-silk-grain"'), 'Obsidian silk grain overlay must be present');
+  assert.equal(html.includes('sf-ribbon-a'), false, 'Old sapphire ribbon gradients must not be present');
+  assert.equal(html.includes('id="header-month-sub"'), false, 'Duplicate month sublabel next to ledger title must be removed');
+  assert.match(html, /meta name="theme-color" content="#070709" media="\(prefers-color-scheme: dark\)"/i);
   assert.ok(html.includes('class="status-safe-curtain"'));
   assert.ok(html.includes('class="summary-subpills"'));
   assert.equal(/feDisplacementMap/i.test(html), false, 'SVG feDisplacementMap forbidden in production HTML');
@@ -159,9 +163,11 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(css.includes('prefers-reduced-motion'));
   assert.match(css, /\.pager-viewport\s*\{[^}]*overflow:\s*clip/s);
   assert.match(css, /\.settings-pager-viewport\s*\{[^}]*overflow:\s*clip/s);
-  assert.equal(css.includes('.living-canvas'), false, 'CSS .living-canvas must be removed');
-  assert.equal(css.includes('.canvas-wave-svg'), false, 'CSS .canvas-wave-svg must be removed');
-  assert.ok(css.includes('--bg-grouped: #000000;'), 'Dark theme background must be pure black #000000');
+  assert.ok(css.includes('--bg-grouped: #070709;'), 'Dark theme background must be Obsidian #070709');
+  assert.ok(css.includes('.living-canvas'), 'CSS .living-canvas must be present');
+  assert.ok(css.includes('.canvas-wave-svg'), 'CSS .canvas-wave-svg must be present');
+  assert.ok(css.includes('.obsidian-silk-grain'), 'CSS .obsidian-silk-grain must be present');
+  assert.equal(css.includes('.header-month-sub'), false, 'Unused .header-month-sub CSS must be removed');
   assert.match(
     css,
     /\.segmented-thumb\s*\{[^}]*width:\s*calc\(\(100%\s*-\s*4px\)\s*\/\s*var\(--seg-count/s,
