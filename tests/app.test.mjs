@@ -21,6 +21,7 @@ import {
   computeSwipeTargetPage,
   computeSwipeRevealState,
   computeSettingsTabPage,
+  computeSegmentedDragTarget,
   computeMonthSlideDirection,
   reorderListItem,
   computeDragTargetIndex,
@@ -2586,4 +2587,23 @@ test('Slice U: getTransactionSyncBadge hides synced rows and surfaces pending/fa
   );
   assert.ok(dragPhys.x > 0.2 && dragPhys.x < 0.8);
   assert.equal(dragPhys.settled, false);
+});
+
+test('Slice V: computeSegmentedDragTarget resolves multi-tab drag thresholds, flick velocity, and bounds', () => {
+  // 2-tab (Editor 支出 | 收入)
+  assert.equal(computeSegmentedDragTarget({ startIndex: 0, deltaX: 40, segmentWidth: 70, count: 2, velocityX: 0 }), 1);
+  assert.equal(computeSegmentedDragTarget({ startIndex: 0, deltaX: 20, segmentWidth: 70, count: 2, velocityX: 0.05 }), 0);
+  assert.equal(computeSegmentedDragTarget({ startIndex: 0, deltaX: 16, segmentWidth: 70, count: 2, velocityX: 0.35 }), 1);
+  assert.equal(computeSegmentedDragTarget({ startIndex: 0, deltaX: -50, segmentWidth: 70, count: 2, velocityX: -0.5 }), 0);
+
+  // 3-tab (Settings tabs)
+  assert.equal(computeSegmentedDragTarget({ startIndex: 0, deltaX: 120, segmentWidth: 110, count: 3, velocityX: 0 }), 1);
+  assert.equal(computeSegmentedDragTarget({ startIndex: 0, deltaX: 230, segmentWidth: 110, count: 3, velocityX: 0 }), 2);
+  assert.equal(computeSegmentedDragTarget({ startIndex: 2, deltaX: 80, segmentWidth: 110, count: 3, velocityX: 0.6 }), 2);
+
+  // 5-tab (Catalog sub-tabs)
+  assert.equal(computeSegmentedDragTarget({ startIndex: 0, deltaX: 135, segmentWidth: 65, count: 5, velocityX: 0 }), 2);
+  assert.equal(computeSegmentedDragTarget({ startIndex: 0, deltaX: 280, segmentWidth: 65, count: 5, velocityX: 0 }), 4);
+  assert.equal(computeSegmentedDragTarget({ startIndex: 2, deltaX: -18, segmentWidth: 65, count: 5, velocityX: -0.35 }), 1);
+  assert.equal(computeSegmentedDragTarget({ startIndex: 4, deltaX: 100, segmentWidth: 65, count: 5, velocityX: 0.5 }), 4);
 });

@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>SheetFlow — 個人極速記帳</title>
   <meta name="description" content="SheetFlow 個人單手記帳 PWA，即時同步 Google Sheets">
-  <meta name="theme-color" content="#e3e2f0" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#060911" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="SheetFlow">
@@ -17,27 +17,6 @@
 </head>
 <body>
   <div id="app" class="app-shell">
-    <!-- C+ Liquid Glass 光暈絲綢背景（V01 深色藍寶石 / V02 淺色薰衣草） -->
-    <div class="living-canvas" aria-hidden="true">
-      <svg class="canvas-wave-svg" viewBox="0 0 420 900" preserveAspectRatio="none">
-        <defs>
-          <linearGradient id="sf-ribbon-a" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.72"/>
-            <stop offset="50%" stop-color="#0a84ff" stop-opacity="0.46"/>
-            <stop offset="100%" stop-color="#5e5ce6" stop-opacity="0.20"/>
-          </linearGradient>
-          <linearGradient id="sf-ribbon-b" x1="100%" y1="0%" x2="0%" y2="100%">
-            <stop offset="0%" stop-color="#7dd3fc" stop-opacity="0.66"/>
-            <stop offset="55%" stop-color="#2563eb" stop-opacity="0.40"/>
-            <stop offset="100%" stop-color="#06b6d4" stop-opacity="0.22"/>
-          </linearGradient>
-        </defs>
-        <path d="M-40,120 C80,35 230,210 460,95 L460,290 C250,360 110,190 -40,300 Z" fill="url(#sf-ribbon-a)"/>
-        <path d="M-40,420 C110,330 270,515 460,385 L460,550 C260,650 100,480 -40,595 Z" fill="url(#sf-ribbon-b)"/>
-        <path d="M-40,680 C120,610 265,780 460,660 L460,880 C250,910 80,780 -40,860 Z" fill="url(#sf-ribbon-a)" opacity="0.68"/>
-      </svg>
-    </div>
-
     <!-- 主視窗舞台（開啟 Sheet 時具 iOS 景深縮放過渡） -->
     <div id="app-stage" class="app-stage">
       <!-- 頂部狀態列柔光安全遮罩（保持 iOS 狀態列清晰易讀） -->
@@ -388,7 +367,7 @@
               </section>
 
               <div class="version-footer">
-                <p id="app-version" class="app-version">SheetFlow v0.11.0.0</p>
+                <p id="app-version" class="app-version">SheetFlow v0.11.0.1</p>
                 <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
               </div>
             </div>

@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.11.0.0';
+export const APP_VERSION = '0.11.0.1';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -2326,6 +2326,30 @@ export function computeSettingsTabPage({
 }
 
 /**
+ * 依分段控制器橫向拖曳距離與速度解析目標分頁索引（鉗制於 0 到 count - 1）。
+ */
+export function computeSegmentedDragTarget({
+  startIndex = 0,
+  deltaX = 0,
+  segmentWidth = 60,
+  count = 2,
+  velocityX = 0,
+}) {
+  const maxIndex = Math.max(0, Math.floor(Number(count) || 1) - 1);
+  const start = Math.max(0, Math.min(maxIndex, Math.round(Number(startIndex) || 0)));
+  const segW = Math.max(20, Number(segmentWidth) || 60);
+  const dx = Number(deltaX) || 0;
+  const vx = Number(velocityX) || 0;
+  const raw = Math.max(0, Math.min(maxIndex, start + dx / segW));
+  let target = Math.round(raw);
+  if (target === start && Math.abs(dx) >= 10) {
+    if (vx >= 0.28) target = Math.min(maxIndex, start + 1);
+    else if (vx <= -0.28) target = Math.max(0, start - 1);
+  }
+  return Math.max(0, Math.min(maxIndex, target));
+}
+
+/**
  * 比較前後帳務月份字串，回傳方向（1 = 往未來月、-1 = 往過去月、0 = 未變）。
  */
 export function computeMonthSlideDirection(prevMonth, nextMonth) {
@@ -2428,7 +2452,7 @@ function attachSheetDrag(grabEl, panelEl, onDismiss, onProgress = null) {
   let active = false;
 
   grabEl.addEventListener('pointerdown', (e) => {
-    if (e.target.closest('button')) return;
+    if (e.target.closest('button, .segmented')) return;
     startY = e.clientY;
     dy = 0;
     active = true;
@@ -2695,6 +2719,13 @@ function initBrowserApp() {
   const store = createLedgerStore({ storage: window.localStorage });
   const syncEngine = createSyncEngine({ store });
   const calc = createCalculatorKeypad();
+  const CATALOG_TAB_ORDER = [
+    'ledgers',
+    'expenseCategories',
+    'incomeCategories',
+    'paymentMethods',
+    'merchants',
+  ];
 
   const state = {
     activeTab: 'ledger', // 'ledger' | 'analytics'
@@ -3747,6 +3778,20 @@ function initBrowserApp() {
     if (!state.sheetLedgerMenuOpen) return;
     setSheetLedgerMenuOpen(false);
   }
+
+  function setEditorType(nextType) {
+    const resolved = nextType === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
+    if (resolved !== state.sheetType) {
+      const catalogs = store.getCatalogs();
+      state.sheetType = resolved;
+      state.sheetCategory =
+        resolved === TX_TYPE.income
+          ? catalogs.incomeCategories[0] || INCOME_CATEGORIES[0]
+          : catalogs.expenseCategories[0] || EXPENSE_CATEGORIES[0];
+    }
+    renderEditorSheet();
+  }
+
   function renderEditorSheet() {
     const isEdit = Boolean(state.editingTx);
     els.editModalTitle.textContent = isEdit ? '編輯記帳紀錄' : '記一筆';
@@ -4031,8 +4076,7 @@ function initBrowserApp() {
   function renderCatalogManager() {
     if (!els.catalogSeg || !els.catalogItemsList) return;
     const catalogs = store.getCatalogs();
-    const tabOrder = ['ledgers', 'expenseCategories', 'incomeCategories', 'paymentMethods', 'merchants'];
-    const idx = Math.max(0, tabOrder.indexOf(state.catalogTab));
+    const idx = Math.max(0, CATALOG_TAB_ORDER.indexOf(state.catalogTab));
     els.catalogSeg.dataset.index = String(idx);
     for (const btn of els.catalogSegBtns) {
       const active = btn.dataset.catalogKind === state.catalogTab;
@@ -4314,10 +4358,157 @@ function initBrowserApp() {
     }
   }
 
+  function setCatalogTabByIndex(index) {
+    const idx = Math.max(0, Math.min(CATALOG_TAB_ORDER.length - 1, Math.round(Number(index) || 0)));
+    const nextTab = CATALOG_TAB_ORDER[idx] || 'ledgers';
+    if (state.catalogTab !== nextTab) {
+      state.catalogTab = nextTab;
+      state.editingCatalogName = null;
+    }
+    renderCatalogManager();
+  }
+
+  function setSegmentedThumbPreview(segEl, progress, dragging = false) {
+    if (!segEl) return;
+    segEl.classList.toggle('is-dragging', Boolean(dragging));
+    const thumb = segEl.querySelector('.segmented-thumb');
+    if (!thumb) return;
+    thumb.style.transform = dragging
+      ? `translateX(${(Number(progress || 0) * 100).toFixed(2)}%)`
+      : '';
+  }
+
+  function bindSegmentedDrag(segEl, { count, getIndex, onProgress = null, onSelect }) {
+    if (!segEl) return;
+    const thumb = segEl.querySelector('.segmented-thumb');
+    if (!thumb) return;
+    const safeCount = Math.max(2, Math.floor(Number(count) || 2));
+    let startX = 0;
+    let lastX = 0;
+    let lastTime = 0;
+    let startIndex = 0;
+    let segW = 60;
+    let innerLeft = 0;
+    let pressedIndex = 0;
+    let directSweep = false;
+    let lastProgress = 0;
+    let vx = 0;
+    let active = false;
+    let dragging = false;
+    let suppressClick = false;
+    let suppressTimer = null;
+
+    segEl.addEventListener(
+      'click',
+      (e) => {
+        if (!suppressClick) return;
+        e.preventDefault();
+        e.stopPropagation();
+      },
+      true,
+    );
+
+    segEl.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      e.stopPropagation();
+      if (suppressTimer) {
+        window.clearTimeout(suppressTimer);
+        suppressTimer = null;
+      }
+      suppressClick = false;
+      const rect = segEl.getBoundingClientRect();
+      innerLeft = rect.left + 2;
+      segW = Math.max(24, (rect.width - 4) / safeCount);
+      startX = e.clientX;
+      lastX = e.clientX;
+      lastTime = performance.now();
+      startIndex = Math.max(0, Math.min(safeCount - 1, Math.round(Number(getIndex()) || 0)));
+      pressedIndex = Math.max(
+        0,
+        Math.min(safeCount - 1, Math.floor((startX - innerLeft) / segW)),
+      );
+      directSweep = pressedIndex !== startIndex;
+      lastProgress = startIndex;
+      vx = 0;
+      active = true;
+      dragging = false;
+    });
+
+    segEl.addEventListener('pointermove', (e) => {
+      if (!active) return;
+      const dx = e.clientX - startX;
+      if (!dragging && Math.abs(dx) < 6) return;
+      if (!dragging) {
+        dragging = true;
+        suppressClick = true;
+        segEl.classList.add('is-dragging');
+        if (typeof segEl.setPointerCapture === 'function') {
+          try {
+            segEl.setPointerCapture(e.pointerId);
+          } catch {
+            // 安全忽略
+          }
+        }
+      }
+      const now = performance.now();
+      const dt = Math.max(1, now - lastTime);
+      vx = (e.clientX - lastX) / dt;
+      lastX = e.clientX;
+      lastTime = now;
+
+      const progress = directSweep
+        ? Math.max(0, Math.min(safeCount - 1, (e.clientX - innerLeft) / segW - 0.5))
+        : Math.max(0, Math.min(safeCount - 1, startIndex + dx / segW));
+      lastProgress = progress;
+      setSegmentedThumbPreview(segEl, progress, true);
+      if (onProgress) onProgress(progress, true);
+    });
+
+    const finish = () => {
+      if (!active && !dragging) return;
+      active = false;
+      if (!dragging) return;
+      dragging = false;
+      setSegmentedThumbPreview(segEl, 0, false);
+
+      let target;
+      if (directSweep) {
+        const clamped = Math.max(0, Math.min(safeCount - 1, lastProgress));
+        target = Math.round(clamped);
+        if (target === pressedIndex && Math.abs(vx) >= 0.28) {
+          target = Math.max(0, Math.min(safeCount - 1, target + (vx > 0 ? 1 : -1)));
+        }
+      } else {
+        target = computeSegmentedDragTarget({
+          startIndex,
+          deltaX: lastX - startX,
+          segmentWidth: segW,
+          count: safeCount,
+          velocityX: vx,
+        });
+      }
+
+      if (onProgress) onProgress(target, false);
+      onSelect(target);
+      suppressTimer = window.setTimeout(() => {
+        suppressClick = false;
+        suppressTimer = null;
+      }, 100);
+    };
+
+    segEl.addEventListener('pointerup', finish);
+    segEl.addEventListener('pointercancel', finish);
+  }
+
   function setSettingsPagerProgress(progress, dragging = false) {
     if (els.settingsPagerViewport && els.settingsPagerViewport.scrollLeft !== 0) {
       els.settingsPagerViewport.scrollLeft = 0;
     }
+    setSegmentedThumbPreview(
+      els.settingsTabSeg,
+      Math.max(0, Math.min(2, progress)),
+      dragging,
+    );
     if (!els.settingsPagerTrack) return;
     const clamped = Math.max(-0.15, Math.min(2.15, progress));
     els.settingsPagerTrack.classList.toggle('is-dragging', dragging);
@@ -4368,10 +4559,12 @@ function initBrowserApp() {
     let active = false;
     let lockedHorizontal = false;
     let aborted = false;
+    let inCatalogList = false;
+    let mode = null; // 'catalog' | 'pager'
 
     els.settingsPagerViewport.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
-      if (e.target.closest('button, input, a, .catalog-drag-handle')) return;
+      if (e.target.closest('button, input, a, .catalog-drag-handle, .segmented')) return;
       startX = e.clientX;
       startY = e.clientY;
       lastX = e.clientX;
@@ -4380,6 +4573,8 @@ function initBrowserApp() {
       active = true;
       lockedHorizontal = false;
       aborted = false;
+      inCatalogList = Boolean(e.target.closest('#catalog-items-list'));
+      mode = null;
     });
 
     els.settingsPagerViewport.addEventListener('pointermove', (e) => {
@@ -4395,6 +4590,21 @@ function initBrowserApp() {
         }
         if (Math.abs(dx) < 9) return;
         lockedHorizontal = true;
+        if (typeof els.settingsPagerViewport.setPointerCapture === 'function') {
+          try {
+            els.settingsPagerViewport.setPointerCapture(e.pointerId);
+          } catch {
+            // 安全忽略
+          }
+        }
+        if (inCatalogList && state.settingsTabIndex === 1) {
+          const catIdx = Math.max(0, CATALOG_TAB_ORDER.indexOf(state.catalogTab));
+          const maxCatIdx = CATALOG_TAB_ORDER.length - 1;
+          const dir = dx < 0 ? 1 : -1;
+          mode = (dir === 1 && catIdx < maxCatIdx) || (dir === -1 && catIdx > 0) ? 'catalog' : 'pager';
+        } else {
+          mode = 'pager';
+        }
       }
 
       const now = performance.now();
@@ -4404,6 +4614,13 @@ function initBrowserApp() {
       lastTime = now;
 
       const width = Math.max(200, els.settingsPagerViewport.clientWidth || 390);
+      if (mode === 'catalog' && els.catalogSeg) {
+        const catIdx = Math.max(0, CATALOG_TAB_ORDER.indexOf(state.catalogTab));
+        const maxCatIdx = CATALOG_TAB_ORDER.length - 1;
+        const preview = Math.max(0, Math.min(maxCatIdx, catIdx - dx / width));
+        setSegmentedThumbPreview(els.catalogSeg, preview, true);
+        return;
+      }
       setSettingsPagerProgress(state.settingsTabIndex - dx / width, true);
     });
 
@@ -4413,6 +4630,23 @@ function initBrowserApp() {
       if (!lockedHorizontal) return;
       lockedHorizontal = false;
       const width = Math.max(200, els.settingsPagerViewport.clientWidth || 390);
+      if (mode === 'catalog') {
+        setSegmentedThumbPreview(els.catalogSeg, 0, false);
+        const catIdx = Math.max(0, CATALOG_TAB_ORDER.indexOf(state.catalogTab));
+        const maxCatIdx = CATALOG_TAB_ORDER.length - 1;
+        const rawTarget = computeSegmentedDragTarget({
+          startIndex: catIdx,
+          deltaX: -(lastX - startX),
+          segmentWidth: width * 0.4,
+          count: CATALOG_TAB_ORDER.length,
+          velocityX: -vx,
+        });
+        const clampedTarget = Math.max(Math.max(0, catIdx - 1), Math.min(maxCatIdx, Math.min(catIdx + 1, rawTarget)));
+        setCatalogTabByIndex(clampedTarget);
+        mode = null;
+        return;
+      }
+      mode = null;
       const target = computeSettingsTabPage({
         currentPage: state.settingsTabIndex,
         deltaX: lastX - startX,
@@ -4424,6 +4658,109 @@ function initBrowserApp() {
 
     els.settingsPagerViewport.addEventListener('pointerup', finish);
     els.settingsPagerViewport.addEventListener('pointercancel', finish);
+  }
+
+  function bindEditorTypeSwipe() {
+    if (!els.sheetCatGrid) return;
+    let startX = 0;
+    let startY = 0;
+    let lastX = 0;
+    let lastTime = 0;
+    let vx = 0;
+    let active = false;
+    let lockedHorizontal = false;
+    let aborted = false;
+    let suppressClick = false;
+    let suppressTimer = null;
+
+    els.sheetCatGrid.addEventListener(
+      'click',
+      (e) => {
+        if (!suppressClick) return;
+        e.preventDefault();
+        e.stopPropagation();
+      },
+      true,
+    );
+
+    els.sheetCatGrid.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      if (suppressTimer) {
+        window.clearTimeout(suppressTimer);
+        suppressTimer = null;
+      }
+      suppressClick = false;
+      startX = e.clientX;
+      startY = e.clientY;
+      lastX = e.clientX;
+      lastTime = performance.now();
+      vx = 0;
+      active = true;
+      lockedHorizontal = false;
+      aborted = false;
+    });
+
+    els.sheetCatGrid.addEventListener('pointermove', (e) => {
+      if (!active || aborted) return;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+
+      if (!lockedHorizontal) {
+        if (Math.abs(dy) > 9 && Math.abs(dy) > Math.abs(dx) * 1.05) {
+          aborted = true;
+          active = false;
+          return;
+        }
+        if (Math.abs(dx) < 9) return;
+        lockedHorizontal = true;
+        suppressClick = true;
+        if (typeof els.sheetCatGrid.setPointerCapture === 'function') {
+          try {
+            els.sheetCatGrid.setPointerCapture(e.pointerId);
+          } catch {
+            // 安全忽略
+          }
+        }
+      }
+
+      const now = performance.now();
+      const dt = Math.max(1, now - lastTime);
+      vx = (e.clientX - lastX) / dt;
+      lastX = e.clientX;
+      lastTime = now;
+
+      if (els.editTypeSeg) {
+        const startIdx = state.sheetType === TX_TYPE.income ? 1 : 0;
+        const width = Math.max(200, els.sheetCatGrid.clientWidth || 340);
+        const preview = Math.max(0, Math.min(1, startIdx - dx / width));
+        setSegmentedThumbPreview(els.editTypeSeg, preview, true);
+      }
+    });
+
+    const finish = () => {
+      if (!active) return;
+      active = false;
+      if (!lockedHorizontal) return;
+      lockedHorizontal = false;
+      setSegmentedThumbPreview(els.editTypeSeg, 0, false);
+      const width = Math.max(200, els.sheetCatGrid.clientWidth || 340);
+      const startIdx = state.sheetType === TX_TYPE.income ? 1 : 0;
+      const target = computeSegmentedDragTarget({
+        startIndex: startIdx,
+        deltaX: -(lastX - startX),
+        segmentWidth: width * 0.35,
+        count: 2,
+        velocityX: -vx,
+      });
+      setEditorType(target === 1 ? TX_TYPE.income : TX_TYPE.expense);
+      suppressTimer = window.setTimeout(() => {
+        suppressClick = false;
+        suppressTimer = null;
+      }, 100);
+    };
+
+    els.sheetCatGrid.addEventListener('pointerup', finish);
+    els.sheetCatGrid.addEventListener('pointercancel', finish);
   }
 
   function renderSettingsSheet() {
@@ -4781,16 +5118,7 @@ function initBrowserApp() {
 
   for (const btn of els.editSegmentBtns) {
     btn.addEventListener('click', () => {
-      const nextType = btn.dataset.editType === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
-      if (nextType !== state.sheetType) {
-        const catalogs = store.getCatalogs();
-        state.sheetType = nextType;
-        state.sheetCategory =
-          nextType === TX_TYPE.income
-            ? catalogs.incomeCategories[0] || INCOME_CATEGORIES[0]
-            : catalogs.expenseCategories[0] || EXPENSE_CATEGORIES[0];
-      }
-      renderEditorSheet();
+      setEditorType(btn.dataset.editType);
     });
   }
 
@@ -5033,9 +5361,8 @@ function initBrowserApp() {
 
   for (const btn of els.catalogSegBtns) {
     btn.addEventListener('click', () => {
-      state.catalogTab = btn.dataset.catalogKind || 'ledgers';
-      state.editingCatalogName = null;
-      renderCatalogManager();
+      const idx = CATALOG_TAB_ORDER.indexOf(btn.dataset.catalogKind);
+      setCatalogTabByIndex(idx >= 0 ? idx : 0);
     });
   }
 
@@ -5072,6 +5399,25 @@ function initBrowserApp() {
   bindPagerSwipe();
   bindTopHeaderSwipe();
   bindSettingsPagerSwipe();
+  bindEditorTypeSwipe();
+  bindSegmentedDrag(els.editTypeSeg, {
+    count: 2,
+    getIndex: () => (state.sheetType === TX_TYPE.income ? 1 : 0),
+    onSelect: (idx) => setEditorType(idx === 1 ? TX_TYPE.income : TX_TYPE.expense),
+  });
+  bindSegmentedDrag(els.settingsTabSeg, {
+    count: 3,
+    getIndex: () => state.settingsTabIndex,
+    onProgress: (progress, dragging) => {
+      if (dragging) setSettingsPagerProgress(progress, true);
+    },
+    onSelect: (idx) => setSettingsTab(idx),
+  });
+  bindSegmentedDrag(els.catalogSeg, {
+    count: CATALOG_TAB_ORDER.length,
+    getIndex: () => Math.max(0, CATALOG_TAB_ORDER.indexOf(state.catalogTab)),
+    onSelect: (idx) => setCatalogTabByIndex(idx),
+  });
 
   document.addEventListener(
     'pointerdown',

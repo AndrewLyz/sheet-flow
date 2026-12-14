@@ -79,7 +79,9 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-lens"'));
   assert.ok(html.includes('id="glass-tabs-track"'));
   assert.ok(html.includes('id="glass-tab-rest"'));
-  assert.ok(html.includes('class="living-canvas"'));
+  assert.equal(html.includes('living-canvas'), false, 'Decorative living-canvas removed for pure black background');
+  assert.equal(html.includes('canvas-wave-svg'), false, 'Decorative canvas-wave-svg removed for pure black background');
+  assert.match(html, /meta name="theme-color" content="#000000" media="\(prefers-color-scheme: dark\)"/i);
   assert.ok(html.includes('class="status-safe-curtain"'));
   assert.ok(html.includes('class="summary-subpills"'));
   assert.equal(/feDisplacementMap/i.test(html), false, 'SVG feDisplacementMap forbidden in production HTML');
@@ -157,7 +159,14 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(css.includes('prefers-reduced-motion'));
   assert.match(css, /\.pager-viewport\s*\{[^}]*overflow:\s*clip/s);
   assert.match(css, /\.settings-pager-viewport\s*\{[^}]*overflow:\s*clip/s);
-  assert.ok(css.includes('.living-canvas'));
+  assert.equal(css.includes('.living-canvas'), false, 'CSS .living-canvas must be removed');
+  assert.equal(css.includes('.canvas-wave-svg'), false, 'CSS .canvas-wave-svg must be removed');
+  assert.ok(css.includes('--bg-grouped: #000000;'), 'Dark theme background must be pure black #000000');
+  assert.match(
+    css,
+    /\.segmented-thumb\s*\{[^}]*width:\s*calc\(\(100%\s*-\s*4px\)\s*\/\s*var\(--seg-count/s,
+    '.segmented-thumb width must align identically across 2, 3, and 5 segments via --seg-count',
+  );
   assert.ok(css.includes('.status-safe-curtain'));
   assert.ok(css.includes('.glass-tabs-track'));
   assert.ok(css.includes('.glass-tab-rest'));
@@ -168,6 +177,11 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
     appSource,
     /function bindGlassTabDrag[\s\S]*?pointermove[\s\S]*?if\s*\(\s*!active\s*\)\s*return/,
     'bindGlassTabDrag must guard pointermove with active state to prevent hover dragging',
+  );
+  assert.match(
+    appSource,
+    /function bindSegmentedDrag[\s\S]*?pointermove[\s\S]*?if\s*\(\s*!active\s*\)\s*return/,
+    'bindSegmentedDrag must guard pointermove with active state',
   );
   assert.match(
     css,
