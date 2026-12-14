@@ -193,7 +193,10 @@
           <div id="sheet-payment-pills" class="pill-row" role="radiogroup" aria-label="選擇支付方式"></div>
 
           <div class="meta-bar">
-            <input id="edit-date" type="date" class="date-native-input" required aria-label="交易日期">
+            <button type="button" id="edit-date-btn" class="date-picker-btn" aria-haspopup="dialog" aria-expanded="false" aria-label="選擇交易日期">
+              <svg class="date-picker-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="3"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+              <span id="edit-date-label" class="date-picker-label tabular">2026年12月14日</span>
+            </button>
             <div id="sheet-ledger-dropdown" class="sheet-ledger-dropdown">
               <button type="button" id="sheet-ledger-btn" class="sheet-ledger-btn" aria-haspopup="listbox" aria-expanded="false" aria-label="選擇所屬帳本">
                 <span id="sheet-ledger-label" class="sheet-ledger-label">總帳本</span>
@@ -204,7 +207,12 @@
           </div>
 
           <div class="note-bar">
-            <textarea id="edit-note" class="note-textarea" rows="2" maxlength="200" placeholder="備註（選填，可輸入多行說明）" autocomplete="off"></textarea>
+            <button type="button" id="edit-note-trigger" class="note-preview-btn is-placeholder" aria-haspopup="dialog" aria-label="編輯備註">
+              <span id="edit-note-preview" class="note-preview-text">備註（選填，點此輸入多行說明）</span>
+              <span class="note-preview-icon" aria-hidden="true">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+              </span>
+            </button>
           </div>
 
           <div id="edit-error" class="sheet-error" role="alert" hidden></div>
@@ -348,11 +356,48 @@
               </section>
 
               <div class="version-footer">
-                <p id="app-version" class="app-version">SheetFlow v0.09.0.3</p>
+                <p id="app-version" class="app-version">SheetFlow v0.10.0.0</p>
                 <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
               </div>
             </div>
           </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- 靠上多行備註編輯彈窗（避開手機虛擬鍵盤） -->
+    <div id="note-modal" class="note-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="note-modal-title" hidden>
+      <section class="ios-popup-card note-editor-card">
+        <div class="ios-popup-nav">
+          <button type="button" id="note-cancel-btn" class="sheet-nav-btn">取消</button>
+          <h3 id="note-modal-title" class="ios-popup-title">編輯備註</h3>
+          <button type="button" id="note-done-btn" class="sheet-nav-btn is-bold">完成</button>
+        </div>
+        <div class="note-modal-body">
+          <textarea id="edit-note" class="note-modal-textarea" rows="6" maxlength="200" placeholder="輸入備註內容（可按換行鍵分段）" autocomplete="off"></textarea>
+          <div class="note-modal-footer">
+            <span id="note-char-count" class="note-char-count tabular">0 / 200</span>
+            <button type="button" id="note-clear-btn" class="ios-inline-action">清除</button>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- 自訂 iOS 風格月曆彈窗（左下「今天」鍵即時跳至今日） -->
+    <div id="date-modal" class="calendar-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="cal-month-title" hidden>
+      <section class="ios-popup-card ios-calendar-card">
+        <div class="cal-header">
+          <button type="button" id="cal-prev-month-btn" class="cal-nav-btn" aria-label="上個月">‹</button>
+          <h3 id="cal-month-title" class="cal-month-title tabular">2026年 12月</h3>
+          <button type="button" id="cal-next-month-btn" class="cal-nav-btn" aria-label="下個月">›</button>
+        </div>
+        <div class="cal-weekdays" aria-hidden="true">
+          <span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span>
+        </div>
+        <div id="cal-days-grid" class="cal-days-grid" role="grid" aria-label="日期選擇"></div>
+        <div class="cal-footer">
+          <button type="button" id="cal-today-btn" class="cal-footer-btn">今天</button>
+          <button type="button" id="cal-done-btn" class="cal-footer-btn is-bold">完成</button>
         </div>
       </section>
     </div>

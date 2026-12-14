@@ -27,6 +27,9 @@ import {
   MASKED_AMOUNT,
   toggleAmountPrivacy,
   filterTransactions,
+  formatNotePreview,
+  formatDateDisplayLabel,
+  buildCalendarMonthGrid,
   createLedgerStore,
   createSyncEngine,
 } from '../app.js';
@@ -2493,4 +2496,39 @@ test('Slice S: deleting any sub-ledger (with or without txs) migrates local/queu
   assert.equal(refreshRes.error, 'INVALID_RENAME');
   assert.equal(sentActions.includes('saveSettings'), false);
   assert.equal(store.getMonthView('2026-11', '總帳本').transactions[0].ledger, '總帳本');
+});
+
+test('Slice T: formatNotePreview, formatDateDisplayLabel, and buildCalendarMonthGrid (leap year & boundaries)', () => {
+  // 1. formatNotePreview folds newlines/spaces for single-line bar while ignoring whitespace-only notes
+  assert.equal(formatNotePreview(''), '');
+  assert.equal(formatNotePreview('  \n\t  '), '');
+  assert.equal(formatNotePreview('第一行\n第二行\r\n\n第三行   結尾 '), '第一行 第二行 第三行 結尾');
+
+  // 2. formatDateDisplayLabel formats ISO dates cleanly
+  assert.equal(formatDateDisplayLabel('2026-12-14'), '2026年12月14日');
+  assert.equal(formatDateDisplayLabel('2026-01-05'), '2026年1月5日');
+  assert.equal(formatDateDisplayLabel('invalid'), 'invalid');
+
+  // 3. buildCalendarMonthGrid for 2026-12 (Dec 1 is Tuesday = index 2)
+  const dec = buildCalendarMonthGrid('2026-12');
+  assert.equal(dec.year, 2026);
+  assert.equal(dec.month, 12);
+  assert.equal(dec.label, '2026年 12月');
+  assert.equal(dec.cells.length, 42);
+  assert.deepEqual(dec.cells[0], { date: '2026-11-29', day: 29, inCurrentMonth: false });
+  assert.deepEqual(dec.cells[1], { date: '2026-11-30', day: 30, inCurrentMonth: false });
+  assert.deepEqual(dec.cells[2], { date: '2026-12-01', day: 1, inCurrentMonth: true });
+  assert.deepEqual(dec.cells[32], { date: '2026-12-31', day: 31, inCurrentMonth: true });
+  assert.deepEqual(dec.cells[33], { date: '2027-01-01', day: 1, inCurrentMonth: false });
+  assert.deepEqual(dec.cells[41], { date: '2027-01-09', day: 9, inCurrentMonth: false });
+
+  // 4. Leap-year February (2024-02 -> includes 29, not 30) & common-year February (2026-02 -> ends on 28)
+  const leapFeb = buildCalendarMonthGrid('2024-02');
+  assert.equal(leapFeb.cells.some((c) => c.date === '2024-02-29' && c.inCurrentMonth), true);
+  assert.equal(leapFeb.cells.some((c) => c.date === '2024-02-30'), false);
+
+  const commonFeb = buildCalendarMonthGrid('2026-02');
+  assert.equal(commonFeb.cells.some((c) => c.date === '2026-02-28' && c.inCurrentMonth), true);
+  assert.equal(commonFeb.cells.some((c) => c.date === '2026-02-29'), false);
+  assert.equal(commonFeb.cells.some((c) => c.date === '2026-03-01' && !c.inCurrentMonth), true);
 });

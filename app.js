@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.09.0.3';
+export const APP_VERSION = '0.10.0.0';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -297,6 +297,52 @@ export function resolveDateInput(rawValue, fallbackDate) {
     return rawValue;
   }
   return fallbackDate;
+}
+
+/**
+ * 將多行備註摺疊為單行預覽文字，便於於精簡列展示。
+ */
+export function formatNotePreview(rawNote) {
+  if (typeof rawNote !== 'string') return '';
+  return rawNote.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * 將 YYYY-MM-DD 格式化為中文日期按鈕標籤（例：2026年12月14日）。
+ */
+export function formatDateDisplayLabel(isoDate) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(isoDate || '').trim());
+  if (!m) return String(isoDate || '');
+  return `${Number(m[1])}年${Number(m[2])}月${Number(m[3])}日`;
+}
+
+/**
+ * 產生指定帳務月份（YYYY-MM）的 6×7 週日為首月曆網格。
+ */
+export function buildCalendarMonthGrid(yearMonth) {
+  const m = /^(\d{4})-(\d{2})$/.exec(String(yearMonth || '').trim());
+  const now = new Date();
+  const year = m ? Number(m[1]) : now.getFullYear();
+  const month = m ? Number(m[2]) : now.getMonth() + 1;
+  const firstDay = new Date(year, month - 1, 1);
+  const startWeekday = firstDay.getDay();
+  const cells = [];
+
+  for (let offset = -startWeekday; offset < 42 - startWeekday; offset += 1) {
+    const d = new Date(year, month - 1, 1 + offset);
+    cells.push({
+      date: formatLocalDate(d),
+      day: d.getDate(),
+      inCurrentMonth: d.getFullYear() === year && d.getMonth() + 1 === month,
+    });
+  }
+
+  return {
+    year,
+    month,
+    label: `${year}年 ${month}月`,
+    cells,
+  };
 }
 
 export const MERCHANT_FREQ_WINDOW_DAYS = 14;
@@ -2183,8 +2229,21 @@ export function createSyncEngine({
   };
 }
 
+function resolveYearMonth(raw) {
+  const m = /^(\d{4})-(\d{2})/.exec(String(raw || '').trim());
+  if (m) {
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    if (y >= 1900 && y <= 2999 && mo >= 1 && mo <= 12) {
+      return `${m[1]}-${m[2]}`;
+    }
+  }
+  return formatLocalDate(new Date()).slice(0, 7);
+}
+
 function shiftYearMonth(ym, delta) {
-  const [yStr, mStr] = String(ym).split('-');
+  const safeYm = resolveYearMonth(ym);
+  const [yStr, mStr] = safeYm.split('-');
   const d = new Date(Number(yStr), Number(mStr) - 1 + delta, 1);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
@@ -2588,6 +2647,8 @@ function initBrowserApp() {
     sheetCategory: EXPENSE_CATEGORIES[0],
     sheetPayment: store.getLastPaymentMethod(),
     sheetDate: formatLocalDate(new Date()),
+    sheetNote: '',
+    calendarMonth: formatLocalDate(new Date()).slice(0, 7),
     toastTimer: null,
     pendingDeleteFlush: null,
     suppressTabClick: false,
@@ -2661,8 +2722,23 @@ function initBrowserApp() {
     sheetLedgerMenu: document.getElementById('sheet-ledger-menu'),
     editMerchant: document.getElementById('edit-merchant'),
     merchantChips: document.getElementById('merchant-chips'),
-    editDate: document.getElementById('edit-date'),
+    editDateBtn: document.getElementById('edit-date-btn'),
+    editDateLabel: document.getElementById('edit-date-label'),
+    editNoteTrigger: document.getElementById('edit-note-trigger'),
+    editNotePreview: document.getElementById('edit-note-preview'),
+    noteModal: document.getElementById('note-modal'),
+    noteCancelBtn: document.getElementById('note-cancel-btn'),
+    noteDoneBtn: document.getElementById('note-done-btn'),
+    noteClearBtn: document.getElementById('note-clear-btn'),
+    noteCharCount: document.getElementById('note-char-count'),
     editNote: document.getElementById('edit-note'),
+    dateModal: document.getElementById('date-modal'),
+    calPrevMonthBtn: document.getElementById('cal-prev-month-btn'),
+    calNextMonthBtn: document.getElementById('cal-next-month-btn'),
+    calMonthTitle: document.getElementById('cal-month-title'),
+    calDaysGrid: document.getElementById('cal-days-grid'),
+    calTodayBtn: document.getElementById('cal-today-btn'),
+    calDoneBtn: document.getElementById('cal-done-btn'),
     editError: document.getElementById('edit-error'),
     calcKeypad: document.getElementById('calc-keypad'),
     calcSubmitBtn: document.getElementById('calc-submit-btn'),
@@ -3602,7 +3678,14 @@ function initBrowserApp() {
     }
 
     renderMerchantChips();
-    els.editDate.value = state.sheetDate;
+    if (els.editDateLabel) {
+      els.editDateLabel.textContent = formatDateDisplayLabel(state.sheetDate);
+    }
+    if (els.editNoteTrigger && els.editNotePreview) {
+      const preview = formatNotePreview(state.sheetNote);
+      els.editNotePreview.textContent = preview || '備註（選填，點此輸入多行說明）';
+      els.editNoteTrigger.classList.toggle('is-placeholder', !preview);
+    }
 
     const prevCalcText = els.calcValue.textContent;
     const nextCalcText = calc.formatDisplay();
@@ -3643,6 +3726,93 @@ function initBrowserApp() {
     els.appStage.style.filter = `brightness(${bright.toFixed(3)})`;
   }
 
+  function updateNoteCharCount() {
+    if (!els.noteCharCount || !els.editNote) return;
+    const maxLen = els.editNote.maxLength > 0 ? els.editNote.maxLength : 200;
+    els.noteCharCount.textContent = `${els.editNote.value.length} / ${maxLen}`;
+  }
+
+  function openNoteModal() {
+    if (!els.noteModal || !els.editNote) return;
+    closeSheetLedgerMenu();
+    els.editNote.value = state.sheetNote;
+    updateNoteCharCount();
+    els.noteModal.hidden = false;
+    // 須於使用者點擊同步堆疊內呼叫 focus()，iOS Safari 才會自動彈出虛擬鍵盤
+    els.editNote.focus();
+    const len = els.editNote.value.length;
+    if (typeof els.editNote.setSelectionRange === 'function') {
+      els.editNote.setSelectionRange(len, len);
+    }
+  }
+
+  function closeNoteModal(save = false) {
+    if (!els.noteModal || els.noteModal.hidden) return;
+    if (save && els.editNote) {
+      state.sheetNote = els.editNote.value;
+      renderEditorSheet();
+    } else if (els.editNote) {
+      els.editNote.value = state.sheetNote;
+    }
+    els.noteModal.hidden = true;
+  }
+
+  function selectCalendarDate(isoDate) {
+    state.sheetDate = isoDate;
+    state.calendarMonth = resolveYearMonth(isoDate);
+    renderCalendarModal();
+    renderEditorSheet();
+  }
+
+  function renderCalendarModal() {
+    if (!els.calDaysGrid || !els.calMonthTitle) return;
+    const grid = buildCalendarMonthGrid(state.calendarMonth);
+    const today = formatLocalDate(new Date());
+    els.calMonthTitle.textContent = grid.label;
+    els.calDaysGrid.replaceChildren();
+
+    for (const cell of grid.cells) {
+      const classes = ['cal-day-btn'];
+      if (!cell.inCurrentMonth) classes.push('is-outside');
+      if (cell.date === today) classes.push('is-today');
+      if (cell.date === state.sheetDate) classes.push('is-selected');
+      const btn = createEl('button', classes.join(' '), String(cell.day));
+      btn.type = 'button';
+      btn.dataset.calDate = cell.date;
+      btn.setAttribute('aria-label', formatDateDisplayLabel(cell.date));
+      btn.setAttribute('aria-pressed', String(cell.date === state.sheetDate));
+      btn.addEventListener('click', () => selectCalendarDate(cell.date));
+      els.calDaysGrid.appendChild(btn);
+    }
+  }
+
+  function openDateModal() {
+    if (!els.dateModal) return;
+    closeSheetLedgerMenu();
+    state.calendarMonth = resolveYearMonth(state.sheetDate);
+    renderCalendarModal();
+    if (els.editDateBtn) els.editDateBtn.setAttribute('aria-expanded', 'true');
+    els.dateModal.hidden = false;
+  }
+
+  function closeDateModal() {
+    if (!els.dateModal || els.dateModal.hidden) return;
+    els.dateModal.hidden = true;
+    if (els.editDateBtn) els.editDateBtn.setAttribute('aria-expanded', 'false');
+  }
+
+  function presentEditorSheet(merchant, note) {
+    state.calendarMonth = resolveYearMonth(state.sheetDate);
+    state.sheetNote = note;
+    if (els.editMerchant) els.editMerchant.value = merchant;
+    if (els.editNote) els.editNote.value = note;
+    els.editError.hidden = true;
+    els.editSheetPanel.style.transform = '';
+    els.editModal.hidden = false;
+    setStageDepth(true);
+    renderEditorSheet();
+  }
+
   function openCreateSheet() {
     closeAllOpenSwipeRows();
     closeLedgerPopover();
@@ -3658,13 +3828,7 @@ function initBrowserApp() {
       : catalogs.paymentMethods[0] || PAYMENT_METHODS[0];
     state.sheetDate = formatLocalDate(new Date());
     calc.clear();
-    if (els.editMerchant) els.editMerchant.value = '';
-    els.editNote.value = '';
-    els.editError.hidden = true;
-    els.editSheetPanel.style.transform = '';
-    els.editModal.hidden = false;
-    setStageDepth(true);
-    renderEditorSheet();
+    presentEditorSheet('', '');
   }
 
   function openEditSheet(tx) {
@@ -3677,16 +3841,12 @@ function initBrowserApp() {
     state.sheetPayment = tx.paymentMethod;
     state.sheetDate = tx.date || formatLocalDate(new Date());
     calc.setValue(tx.amount);
-    if (els.editMerchant) els.editMerchant.value = tx.merchant || '';
-    els.editNote.value = tx.note || '';
-    els.editError.hidden = true;
-    els.editSheetPanel.style.transform = '';
-    els.editModal.hidden = false;
-    setStageDepth(true);
-    renderEditorSheet();
+    presentEditorSheet(tx.merchant || '', tx.note || '');
   }
 
   function closeEditSheet() {
+    closeNoteModal(false);
+    closeDateModal();
     closeSheetLedgerMenu();
     state.editingTx = null;
     els.editModal.hidden = true;
@@ -4468,17 +4628,57 @@ function initBrowserApp() {
     });
   }
 
-  const syncEditDateInput = () => {
-    const today = formatLocalDate(new Date());
-    const resolved = resolveDateInput(els.editDate.value, today);
-    state.sheetDate = resolved;
-    if (els.editDate.value !== resolved) {
-      els.editDate.value = resolved;
-    }
-  };
-  els.editDate.addEventListener('input', syncEditDateInput);
-  els.editDate.addEventListener('change', syncEditDateInput);
-  els.editDate.addEventListener('blur', syncEditDateInput);
+  if (els.editDateBtn) {
+    els.editDateBtn.addEventListener('click', openDateModal);
+  }
+  if (els.calPrevMonthBtn) {
+    els.calPrevMonthBtn.addEventListener('click', () => {
+      state.calendarMonth = shiftYearMonth(state.calendarMonth, -1);
+      renderCalendarModal();
+    });
+  }
+  if (els.calNextMonthBtn) {
+    els.calNextMonthBtn.addEventListener('click', () => {
+      state.calendarMonth = shiftYearMonth(state.calendarMonth, 1);
+      renderCalendarModal();
+    });
+  }
+  if (els.calTodayBtn) {
+    els.calTodayBtn.addEventListener('click', () => selectCalendarDate(formatLocalDate(new Date())));
+  }
+  if (els.calDoneBtn) {
+    els.calDoneBtn.addEventListener('click', closeDateModal);
+  }
+  if (els.dateModal) {
+    els.dateModal.addEventListener('click', (e) => {
+      if (e.target === els.dateModal) closeDateModal();
+    });
+  }
+
+  if (els.editNoteTrigger) {
+    els.editNoteTrigger.addEventListener('click', openNoteModal);
+  }
+  if (els.editNote) {
+    els.editNote.addEventListener('input', updateNoteCharCount);
+  }
+  if (els.noteClearBtn && els.editNote) {
+    els.noteClearBtn.addEventListener('click', () => {
+      els.editNote.value = '';
+      updateNoteCharCount();
+      els.editNote.focus();
+    });
+  }
+  if (els.noteCancelBtn) {
+    els.noteCancelBtn.addEventListener('click', () => closeNoteModal(false));
+  }
+  if (els.noteDoneBtn) {
+    els.noteDoneBtn.addEventListener('click', () => closeNoteModal(true));
+  }
+  if (els.noteModal) {
+    els.noteModal.addEventListener('click', (e) => {
+      if (e.target === els.noteModal) closeNoteModal(false);
+    });
+  }
 
   els.calcKeypad.addEventListener('click', (e) => {
     const btn = e.target.closest('.k-btn');
@@ -4514,7 +4714,7 @@ function initBrowserApp() {
       category: state.sheetCategory,
       amount,
       paymentMethod: state.sheetPayment,
-      note: els.editNote.value,
+      note: state.sheetNote,
       ledger: state.sheetLedger,
     };
 
@@ -4578,6 +4778,8 @@ function initBrowserApp() {
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     if (els.confirmModal && !els.confirmModal.hidden) resolveConfirmDialog(false);
+    else if (els.noteModal && !els.noteModal.hidden) closeNoteModal(false);
+    else if (els.dateModal && !els.dateModal.hidden) closeDateModal();
     else if (state.sheetLedgerMenuOpen) closeSheetLedgerMenu();
     else if (state.ledgerPopoverOpen) closeLedgerPopover();
     else if (!els.editModal.hidden) closeEditSheet();
