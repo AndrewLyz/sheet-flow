@@ -176,9 +176,19 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(css.includes('.status-safe-curtain'));
   assert.ok(css.includes('.glass-tabs-track'));
   assert.ok(css.includes('.glass-tab-rest'));
+  assert.match(
+    css,
+    /\.glass-tab-btn:active:not\(:disabled\)\s*\{[^}]*transform:\s*none/s,
+    '.glass-tab-btn must not shrink on press so the liquid glass droplet lift dominates',
+  );
   assert.equal(/backdrop-filter:\s*url\(/i.test(css), false, 'SVG backdrop-filter url() forbidden in production CSS');
 
   const appSource = readText('app.js');
+  assert.match(
+    appSource,
+    /function bindGlassTabDrag[\s\S]*?pointerdown[\s\S]*?dropletPhys\.targetSwell\s*=\s*1[\s\S]*?kickDroplet\(false\)/,
+    'bindGlassTabDrag must trigger liquid glass droplet swell immediately on pointerdown',
+  );
   assert.match(
     appSource,
     /function bindGlassTabDrag[\s\S]*?pointermove[\s\S]*?if\s*\(\s*!active\s*\)\s*return/,
@@ -199,6 +209,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.equal(fs.existsSync(path.join(ROOT, 'preview.html')), true, 'preview.html must exist');
   const previewHtml = readText('preview.html');
   assert.ok(previewHtml.includes('./index.html?safeArea=iphone15pro'));
+  assert.match(previewHtml, /URLSearchParams[\s\S]*previewFrame\.src[\s\S]*safeArea=iphone15pro/, 'preview.html must forward query params (e.g. v) to preview-frame');
   assert.equal(/\b(?:href|src)\s*=\s*["']\/(?!\/)/i.test(previewHtml), false, 'Root-relative path forbidden in preview.html');
   assert.equal(/https?:\/\/cdn\./i.test(previewHtml), false, 'External CDN forbidden in preview.html');
 });

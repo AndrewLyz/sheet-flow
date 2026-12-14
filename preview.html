@@ -248,6 +248,11 @@
       const scaleMeta = document.getElementById('scale-meta');
       const toggleBtn = document.getElementById('toggle-scale-btn');
       const clockEl = document.getElementById('status-time');
+      const previewFrame = document.getElementById('preview-frame');
+      const versionParam = new URLSearchParams(window.location.search).get('v');
+      if (versionParam && previewFrame) {
+        previewFrame.src = `./index.html?safeArea=iphone15pro&v=${encodeURIComponent(versionParam)}`;
+      }
 
       let autoFit = true;
 

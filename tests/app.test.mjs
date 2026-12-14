@@ -2587,6 +2587,31 @@ test('Slice U: getTransactionSyncBadge hides synced rows and surfaces pending/fa
   );
   assert.ok(dragPhys.x > 0.2 && dragPhys.x < 0.8);
   assert.equal(dragPhys.settled, false);
+
+  // Press-and-hold in place (no horizontal movement): swells cleanly above 0.65 while holding x === 0, then deflates back to 0 on release
+  let pressHold = {
+    x: 0,
+    vx: 0,
+    targetX: 0,
+    dragTargetX: 0,
+    swell: 0,
+    vSwell: 0,
+    targetSwell: 1,
+    dragging: true,
+  };
+  for (let i = 0; i < 14; i += 1) {
+    pressHold = stepDropletSpring(pressHold, 1 / 60);
+  }
+  assert.equal(pressHold.x, 0);
+  assert.ok(pressHold.swell > 0.65, `expected press-hold droplet swell > 0.65, got ${pressHold.swell}`);
+
+  let pressRelease = { ...pressHold, dragging: false, targetSwell: 0 };
+  for (let i = 0; i < 120; i += 1) {
+    pressRelease = stepDropletSpring(pressRelease, 1 / 60);
+  }
+  assert.equal(pressRelease.x, 0);
+  assert.equal(pressRelease.swell, 0);
+  assert.equal(pressRelease.settled, true);
 });
 
 test('Slice V: computeSegmentedDragTarget resolves multi-tab drag thresholds, flick velocity, and bounds', () => {

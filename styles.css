@@ -1218,6 +1218,10 @@ button:active:not(:disabled) {
   overflow: visible !important;
 }
 
+.glass-tabs.is-pressed {
+  cursor: grabbing;
+}
+
 .glass-tabs-track {
   position: absolute;
   inset: 0;
@@ -1315,6 +1319,10 @@ button:active:not(:disabled) {
 
 .glass-tab-btn.is-active {
   color: var(--tab-active-fg);
+}
+
+.glass-tab-btn:active:not(:disabled) {
+  transform: none;
 }
 
 .tab-inner {

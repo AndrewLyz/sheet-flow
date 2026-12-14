@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.11.0.2';
+export const APP_VERSION = '0.11.0.3';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -4789,22 +4789,72 @@ function initBrowserApp() {
   function bindGlassTabDrag() {
     if (!els.glassTabs) return;
     let startX = 0;
-    let startPage = 0;
+    let anchorPage = 0;
     let lastX = 0;
     let lastTime = 0;
     let vx = 0;
     let active = false;
     let dragging = false;
 
+    const calcTabProgress = (clientX) => {
+      const halfW = Math.max(48, els.glassTabs.clientWidth / 2);
+      return Math.max(0, Math.min(1, anchorPage + (clientX - startX) / halfW));
+    };
+
+    const detachWindowListeners = () => {
+      window.removeEventListener('pointerup', finish);
+      window.removeEventListener('pointercancel', finish);
+    };
+
+    const finish = () => {
+      detachWindowListeners();
+      els.glassTabs.classList.remove('is-pressed');
+      if (!active && !dragging) return;
+      active = false;
+      if (!dragging) {
+        dropletPhys.dragging = false;
+        dropletPhys.targetSwell = 0;
+        kickDroplet(false);
+        return;
+      }
+      dragging = false;
+      const progress = calcTabProgress(lastX);
+      let target = progress >= 0.5 ? 1 : 0;
+      if (vx >= 0.3) target = 1;
+      else if (vx <= -0.3) target = 0;
+      goToPage(target);
+      window.setTimeout(() => {
+        state.suppressTabClick = false;
+      }, 90);
+    };
+
     els.glassTabs.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
+      const pressedBtn = e.target.closest('.glass-tab-btn');
+      const rect = els.glassTabs.getBoundingClientRect();
+      const pressedTab = pressedBtn
+        ? pressedBtn.dataset.tab === 'analytics'
+          ? 1
+          : 0
+        : e.clientX - rect.left >= rect.width / 2
+        ? 1
+        : 0;
       startX = e.clientX;
       lastX = e.clientX;
       lastTime = performance.now();
-      startPage = state.currentPage;
+      anchorPage = pressedTab;
       vx = 0;
       active = true;
       dragging = false;
+      els.glassTabs.classList.add('is-pressed');
+      window.clearTimeout(dropletPhys.pulseTimer);
+      dropletPhys.dragging = true;
+      dropletPhys.dragTargetX = pressedTab;
+      dropletPhys.targetSwell = 1;
+      kickDroplet(false);
+      detachWindowListeners();
+      window.addEventListener('pointerup', finish);
+      window.addEventListener('pointercancel', finish);
     });
 
     els.glassTabs.addEventListener('pointermove', (e) => {
@@ -4828,29 +4878,8 @@ function initBrowserApp() {
       lastX = e.clientX;
       lastTime = now;
 
-      const halfW = Math.max(48, els.glassTabs.clientWidth / 2);
-      const progress = Math.max(0, Math.min(1, startPage + dx / halfW));
-      setPagerProgress(progress, true);
+      setPagerProgress(calcTabProgress(e.clientX), true);
     });
-
-    const finish = () => {
-      if (!active && !dragging) return;
-      active = false;
-      if (!dragging) return;
-      dragging = false;
-      const halfW = Math.max(48, els.glassTabs.clientWidth / 2);
-      const progress = Math.max(0, Math.min(1, startPage + (lastX - startX) / halfW));
-      let target = progress >= 0.5 ? 1 : 0;
-      if (vx >= 0.3) target = 1;
-      else if (vx <= -0.3) target = 0;
-      goToPage(target);
-      window.setTimeout(() => {
-        state.suppressTabClick = false;
-      }, 90);
-    };
-
-    els.glassTabs.addEventListener('pointerup', finish);
-    els.glassTabs.addEventListener('pointercancel', finish);
   }
 
   function bindPagerSwipe() {
