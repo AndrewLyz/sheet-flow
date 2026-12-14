@@ -77,6 +77,12 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.equal(html.includes('ptr-indicator'), false, 'Pull-to-refresh must be disabled');
   assert.ok(html.includes('id="pager-track"'));
   assert.ok(html.includes('id="glass-tab-lens"'));
+  assert.ok(html.includes('id="glass-tabs-track"'));
+  assert.ok(html.includes('id="glass-tab-rest"'));
+  assert.ok(html.includes('class="living-canvas"'));
+  assert.ok(html.includes('class="status-safe-curtain"'));
+  assert.ok(html.includes('class="summary-subpills"'));
+  assert.equal(/feDisplacementMap/i.test(html), false, 'SVG feDisplacementMap forbidden in production HTML');
   assert.equal(html.includes('data-quick-date'), false, 'Quick-date pills removed; default date is today');
   assert.ok(html.includes('id="edit-merchant"'));
   assert.ok(html.includes('id="merchant-chips"'));
@@ -151,6 +157,11 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(css.includes('prefers-reduced-motion'));
   assert.match(css, /\.pager-viewport\s*\{[^}]*overflow:\s*clip/s);
   assert.match(css, /\.settings-pager-viewport\s*\{[^}]*overflow:\s*clip/s);
+  assert.ok(css.includes('.living-canvas'));
+  assert.ok(css.includes('.status-safe-curtain'));
+  assert.ok(css.includes('.glass-tabs-track'));
+  assert.ok(css.includes('.glass-tab-rest'));
+  assert.equal(/backdrop-filter:\s*url\(/i.test(css), false, 'SVG backdrop-filter url() forbidden in production CSS');
 
   const appSource = readText('app.js');
   assert.match(

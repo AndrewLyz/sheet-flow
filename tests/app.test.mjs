@@ -30,6 +30,8 @@ import {
   formatNotePreview,
   formatDateDisplayLabel,
   buildCalendarMonthGrid,
+  getTransactionSyncBadge,
+  stepDropletSpring,
   createLedgerStore,
   createSyncEngine,
 } from '../app.js';
@@ -2531,4 +2533,57 @@ test('Slice T: formatNotePreview, formatDateDisplayLabel, and buildCalendarMonth
   assert.equal(commonFeb.cells.some((c) => c.date === '2026-02-28' && c.inCurrentMonth), true);
   assert.equal(commonFeb.cells.some((c) => c.date === '2026-02-29'), false);
   assert.equal(commonFeb.cells.some((c) => c.date === '2026-03-01' && !c.inCurrentMonth), true);
+});
+
+test('Slice U: getTransactionSyncBadge hides synced rows and surfaces pending/failed only, and stepDropletSpring glides smoothly', () => {
+  // 1. Silent synced rows; only pending & failed emit badges
+  assert.equal(getTransactionSyncBadge('synced'), null);
+  assert.equal(getTransactionSyncBadge(undefined), null);
+  assert.deepEqual(getTransactionSyncBadge('pending'), { cls: ' is-pending', label: '待同步' });
+  assert.deepEqual(getTransactionSyncBadge('failed'), { cls: ' is-failed', label: '失敗' });
+
+  // 2. stepDropletSpring advances position smoothly with lift swell and settles cleanly at targetX
+  let phys = {
+    x: 0,
+    vx: 0,
+    targetX: 1,
+    dragTargetX: 0,
+    swell: 0,
+    vSwell: 0,
+    targetSwell: 1,
+    dragging: false,
+  };
+  let maxSwell = 0;
+  for (let i = 0; i < 18; i += 1) {
+    phys = stepDropletSpring(phys, 1 / 60);
+    if (phys.swell > maxSwell) maxSwell = phys.swell;
+  }
+  assert.ok(phys.x > 0.25 && phys.x < 1.15, `expected mid-glide x, got ${phys.x}`);
+  assert.ok(maxSwell > 0.4, `expected vertical droplet swell during glide, got ${maxSwell}`);
+
+  // Release swell and step until settled at targetX = 1
+  phys = { ...phys, targetSwell: 0 };
+  for (let i = 0; i < 120; i += 1) {
+    phys = stepDropletSpring(phys, 1 / 60);
+  }
+  assert.equal(phys.x, 1);
+  assert.equal(phys.swell, 0);
+  assert.equal(phys.settled, true);
+
+  // Dragging mode chases dragTargetX smoothly with viscous lag and stays swelled
+  const dragPhys = stepDropletSpring(
+    {
+      x: 0.2,
+      vx: 0,
+      targetX: 0,
+      dragTargetX: 0.8,
+      swell: 0.6,
+      vSwell: 0,
+      targetSwell: 1,
+      dragging: true,
+    },
+    1 / 60,
+  );
+  assert.ok(dragPhys.x > 0.2 && dragPhys.x < 0.8);
+  assert.equal(dragPhys.settled, false);
 });

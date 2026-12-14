@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.10.0.0';
+export const APP_VERSION = '0.11.0.0';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -2264,6 +2264,7 @@ function createCssCategoryBadgeEl(category) {
   const vis = getCategoryVisual(category);
   const badge = createEl('span', 'sf-badge');
   badge.style.backgroundColor = vis.color;
+  badge.style.setProperty('--badge-color', vis.color);
   badge.innerHTML = vis.svg;
   return badge;
 }
@@ -2333,6 +2334,75 @@ export function computeMonthSlideDirection(prevMonth, nextMonth) {
   if (next > prev) return 1;
   if (next < prev) return -1;
   return 0;
+}
+
+/**
+ * 決定單筆明細列的同步標籤：已同步時隱藏（回傳 null），僅待同步或失敗時提示。
+ */
+export function getTransactionSyncBadge(syncStatus) {
+  if (syncStatus === SYNC_STATUS.failed) {
+    return { cls: ' is-failed', label: '失敗' };
+  }
+  if (syncStatus === SYNC_STATUS.pending) {
+    return { cls: ' is-pending', label: '待同步' };
+  }
+  return null;
+}
+
+/**
+ * 推進 App Store iOS 26 液態水滴切換的阻尼彈簧物理狀態。
+ */
+export function stepDropletSpring(phys, dt = 1 / 60) {
+  const stepDt = Math.min(0.032, Math.max(0.004, Number(dt) || 1 / 60));
+  let x = Number(phys.x) || 0;
+  let vx = Number(phys.vx) || 0;
+  let swell = Math.max(0, Number(phys.swell) || 0);
+  let vSwell = Number(phys.vSwell) || 0;
+  const targetX = Number(phys.targetX) || 0;
+  const dragTargetX = Number(phys.dragTargetX) || 0;
+  const targetSwell = Number(phys.targetSwell) || 0;
+  const dragging = Boolean(phys.dragging);
+
+  const fx = dragging
+    ? (dragTargetX - x) * 340 - vx * 24
+    : (targetX - x) * 115 - vx * 16.5;
+  vx += fx * stepDt;
+  x += vx * stepDt;
+
+  const speed = Math.abs(vx);
+  const desiredSwell = dragging
+    ? 1
+    : Math.min(1, Math.max(targetSwell, speed * 0.55));
+  const fs = (desiredSwell - swell) * 155 - vSwell * 17;
+  vSwell += fs * stepDt;
+  swell = Math.max(0, swell + vSwell * stepDt);
+
+  const settled =
+    !dragging &&
+    Math.abs(targetX - x) < 0.0015 &&
+    Math.abs(vx) < 0.004 &&
+    Math.abs(desiredSwell - swell) < 0.004 &&
+    Math.abs(vSwell) < 0.004;
+
+  if (settled) {
+    return {
+      ...phys,
+      x: targetX,
+      vx: 0,
+      swell: 0,
+      vSwell: 0,
+      settled: true,
+    };
+  }
+
+  return {
+    ...phys,
+    x,
+    vx,
+    swell,
+    vSwell,
+    settled: false,
+  };
 }
 
 function prefersReducedMotion() {
@@ -2698,8 +2768,10 @@ function initBrowserApp() {
     toastText: document.getElementById('toast-text'),
     toastUndoBtn: document.getElementById('toast-undo-btn'),
     glassTabs: document.getElementById('glass-tabs'),
+    glassTabRest: document.getElementById('glass-tab-rest'),
     glassTabLens: document.getElementById('glass-tab-lens'),
     tabBtns: Array.from(document.querySelectorAll('.glass-tab-btn')),
+    tabInners: Array.from(document.querySelectorAll('.glass-tab-btn .tab-inner')),
     navQueueBadge: document.getElementById('nav-queue-badge'),
     openCreateBtn: document.getElementById('open-create-btn'),
     editModal: document.getElementById('edit-modal'),
@@ -3063,16 +3135,14 @@ function initBrowserApp() {
           `tx-amt tabular${isInc ? ' is-income' : ''}`,
           formatTxSignedAmount(tx),
         );
-        const tagMeta =
-          tx.syncStatus === SYNC_STATUS.synced
-            ? { cls: '', label: '已同步' }
-            : tx.syncStatus === SYNC_STATUS.failed
-            ? { cls: ' is-failed', label: '失敗' }
-            : { cls: ' is-pending', label: '待同步' };
-        const tag = createEl('span', `tx-sync-tag${tagMeta.cls}`);
-        tag.appendChild(createEl('span', 'tx-sync-dot'));
-        tag.appendChild(document.createTextNode(tagMeta.label));
-        right.append(amt, tag);
+        right.appendChild(amt);
+        const tagMeta = getTransactionSyncBadge(tx.syncStatus);
+        if (tagMeta) {
+          const tag = createEl('span', `tx-sync-tag${tagMeta.cls}`);
+          tag.appendChild(createEl('span', 'tx-sync-dot'));
+          tag.appendChild(document.createTextNode(tagMeta.label));
+          right.appendChild(tag);
+        }
         fg.appendChild(right);
 
         fg.addEventListener('click', () => {
@@ -3427,6 +3497,86 @@ function initBrowserApp() {
     }
   }
 
+  const dropletPhys = {
+    x: 0,
+    vx: 0,
+    targetX: 0,
+    dragTargetX: 0,
+    swell: 0,
+    vSwell: 0,
+    targetSwell: 0,
+    dragging: false,
+    lastNow: 0,
+    raf: 0,
+    pulseTimer: 0,
+  };
+
+  function paintDroplet() {
+    if (!els.glassTabs || !els.glassTabLens) return;
+    const pct = (dropletPhys.x * 100).toFixed(3);
+    const speedStretch = Math.min(0.14, Math.abs(dropletPhys.vx) * 0.025);
+    const sx = 1 + dropletPhys.swell * 0.09 + speedStretch;
+    const sy = 1 + dropletPhys.swell * 0.24 - speedStretch * 0.14;
+
+    if (els.glassTabRest) {
+      els.glassTabRest.style.transform = `translate3d(${pct}%, 0, 0)`;
+      els.glassTabRest.style.opacity = Math.max(0, 1 - dropletPhys.swell * 1.4).toFixed(3);
+    }
+    els.glassTabLens.style.transform = `translate3d(${pct}%, 0, 0) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`;
+    els.glassTabLens.style.opacity = Math.min(1, Math.max(0, dropletPhys.swell * 1.45)).toFixed(3);
+    for (let i = 0; i < els.tabInners.length; i += 1) {
+      const inner = els.tabInners[i];
+      const prox = Math.max(0, 1 - Math.abs(dropletPhys.x - i) * 1.45);
+      inner.style.setProperty('--mag', (1 + prox * (0.03 + dropletPhys.swell * 0.06)).toFixed(4));
+      inner.style.setProperty('--lum', (1 + prox * (0.04 + dropletPhys.swell * 0.08)).toFixed(3));
+    }
+  }
+
+  function stepDropletLoop(now) {
+    dropletPhys.raf = 0;
+    const dt = dropletPhys.lastNow
+      ? Math.min(0.032, Math.max(0.004, (now - dropletPhys.lastNow) / 1000))
+      : 1 / 60;
+    dropletPhys.lastNow = now;
+    const next = stepDropletSpring(dropletPhys, dt);
+    dropletPhys.x = next.x;
+    dropletPhys.vx = next.vx;
+    dropletPhys.swell = next.swell;
+    dropletPhys.vSwell = next.vSwell;
+    paintDroplet();
+    if (!next.settled) {
+      dropletPhys.raf = window.requestAnimationFrame(stepDropletLoop);
+    } else {
+      dropletPhys.lastNow = 0;
+    }
+  }
+
+  function kickDroplet(pulseSwell) {
+    if (prefersReducedMotion()) {
+      dropletPhys.x = dropletPhys.dragging ? dropletPhys.dragTargetX : dropletPhys.targetX;
+      dropletPhys.vx = 0;
+      dropletPhys.swell = 0;
+      dropletPhys.vSwell = 0;
+      paintDroplet();
+      return;
+    }
+    if (pulseSwell) {
+      dropletPhys.targetSwell = 1;
+      window.clearTimeout(dropletPhys.pulseTimer);
+      dropletPhys.pulseTimer = window.setTimeout(() => {
+        dropletPhys.targetSwell = 0;
+        if (!dropletPhys.raf) {
+          dropletPhys.lastNow = 0;
+          dropletPhys.raf = window.requestAnimationFrame(stepDropletLoop);
+        }
+      }, 240);
+    }
+    if (!dropletPhys.raf) {
+      dropletPhys.lastNow = 0;
+      dropletPhys.raf = window.requestAnimationFrame(stepDropletLoop);
+    }
+  }
+
   function setPagerProgress(progress, dragging = false) {
     if (els.pagerViewport && els.pagerViewport.scrollLeft !== 0) {
       els.pagerViewport.scrollLeft = 0;
@@ -3437,11 +3587,12 @@ function initBrowserApp() {
       els.pagerTrack.classList.toggle('is-dragging', dragging);
       els.pagerTrack.style.transform = `translate3d(${(-50 * clampedTrack).toFixed(3)}%, 0, 0)`;
     }
-    if (els.glassTabLens) {
-      els.glassTabLens.classList.toggle('is-dragging', dragging);
-      els.glassTabLens.style.transform = dragging
-        ? `translate3d(${(100 * clampedLens).toFixed(3)}%, 0, 0) scale(1.06, 1.09)`
-        : `translate3d(${(100 * clampedLens).toFixed(3)}%, 0, 0)`;
+    if (dragging) {
+      window.clearTimeout(dropletPhys.pulseTimer);
+      dropletPhys.dragging = true;
+      dropletPhys.dragTargetX = clampedLens;
+      dropletPhys.targetSwell = 1;
+      kickDroplet(false);
     }
   }
 
@@ -3454,16 +3605,38 @@ function initBrowserApp() {
     const prevPage = state.currentPage;
     state.currentPage = target;
     state.activeTab = target === 1 ? 'analytics' : 'ledger';
+    if (els.glassTabs) {
+      els.glassTabs.dataset.active = String(target);
+    }
     if (els.pagerTrack) {
       els.pagerTrack.dataset.page = String(target);
       if (!animate) {
         els.pagerTrack.classList.add('is-dragging');
       }
     }
+    dropletPhys.dragging = false;
+    dropletPhys.targetSwell = 0;
+    dropletPhys.targetX = target;
     setPagerProgress(target, false);
-    if (!animate && els.pagerTrack) {
-      void els.pagerTrack.offsetWidth;
-      els.pagerTrack.classList.remove('is-dragging');
+    if (!animate || prefersReducedMotion()) {
+      if (dropletPhys.raf) {
+        window.cancelAnimationFrame(dropletPhys.raf);
+        dropletPhys.raf = 0;
+      }
+      window.clearTimeout(dropletPhys.pulseTimer);
+      dropletPhys.pulseTimer = 0;
+      dropletPhys.lastNow = 0;
+      dropletPhys.x = target;
+      dropletPhys.vx = 0;
+      dropletPhys.swell = 0;
+      dropletPhys.vSwell = 0;
+      paintDroplet();
+      if (els.pagerTrack) {
+        void els.pagerTrack.offsetWidth;
+        els.pagerTrack.classList.remove('is-dragging');
+      }
+    } else {
+      kickDroplet(prevPage !== target);
     }
     for (const btn of els.tabBtns) {
       const active = btn.dataset.tab === state.activeTab;
