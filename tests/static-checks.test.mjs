@@ -181,6 +181,18 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
     /\.glass-tab-btn:active:not\(:disabled\)\s*\{[^}]*transform:\s*none/s,
     '.glass-tab-btn must not shrink on press so the liquid glass droplet lift dominates',
   );
+  assert.ok(css.includes('--glass-popup-bg:'), 'CSS must define --glass-popup-bg for Liquid Glass popups');
+  assert.ok(css.includes('--seg-track-bg:'), 'CSS must define --seg-track-bg for Liquid Glass segmented controls');
+  assert.match(
+    css,
+    /\.segmented\s*\{[^}]*border-radius:\s*999px/s,
+    '.segmented must use pill border-radius: 999px without CSS border box distortion',
+  );
+  assert.doesNotMatch(
+    css,
+    /\.segmented\s*\{[^}]*\bborder:/s,
+    '.segmented must use box-shadow rather than CSS border so --seg-count thumb alignment stays sub-pixel exact',
+  );
   assert.equal(/backdrop-filter:\s*url\(/i.test(css), false, 'SVG backdrop-filter url() forbidden in production CSS');
 
   const appSource = readText('app.js');

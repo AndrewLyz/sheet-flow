@@ -9,8 +9,36 @@
   --bg-glass-pill: rgba(255, 255, 255, 0.62);
   --glass-clear-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.46) 0%, rgba(255, 255, 255, 0.20) 54%, rgba(215, 224, 255, 0.32) 100%);
   --glass-island-bg: rgba(255, 255, 255, 0.50);
-  --glass-sheet-bg: linear-gradient(175deg, rgba(248, 249, 255, 0.88) 0%, rgba(232, 234, 248, 0.90) 100%);
-  --input-tray-bg: rgba(255, 255, 255, 0.62);
+  --glass-sheet-bg: linear-gradient(175deg, rgba(248, 249, 255, 0.78) 0%, rgba(232, 234, 248, 0.86) 100%);
+  --glass-popup-bg: linear-gradient(172deg, rgba(252, 253, 255, 0.84) 0%, rgba(236, 238, 250, 0.90) 100%);
+  --glass-popup-shadow: 0 22px 48px rgba(46, 56, 118, 0.22),
+    inset 0 1px 0 var(--glass-specular);
+  --glass-sheet-top-border: 1px solid rgba(255, 255, 255, 0.92);
+  --glass-sheet-shadow: 0 -18px 46px rgba(46, 56, 118, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  --sheet-grabber-bg: rgba(28, 36, 72, 0.24);
+  --merchant-active-fg: var(--blue);
+  --input-tray-bg: rgba(255, 255, 255, 0.54);
+  --input-tray-border: rgba(46, 56, 118, 0.16);
+  --input-tray-shadow: inset 0 1px 2px rgba(46, 56, 118, 0.08),
+    0 1px 0 rgba(255, 255, 255, 0.75);
+  --input-focus-shadow: 0 0 0 2px rgba(0, 122, 255, 0.20), var(--input-tray-shadow);
+  --seg-track-bg: rgba(46, 56, 118, 0.10);
+  --seg-track-shadow: 0 0 0 0.75px rgba(46, 56, 118, 0.14),
+    inset 0 1px 3px rgba(46, 56, 118, 0.12);
+  --seg-thumb-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.94) 0%, rgba(242, 245, 255, 0.78) 100%);
+  --seg-thumb-drag-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.98) 0%, rgba(248, 250, 255, 0.88) 100%);
+  --seg-thumb-shadow: 0 4px 12px rgba(46, 56, 118, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  --seg-thumb-drag-shadow: 0 6px 16px rgba(46, 56, 118, 0.20),
+    inset 0 1.2px 0 rgba(255, 255, 255, 1);
+  --sheet-pill-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.68) 0%, rgba(255, 255, 255, 0.40) 58%, rgba(235, 240, 255, 0.56) 100%);
+  --sheet-pill-border: rgba(46, 56, 118, 0.16);
+  --sheet-pill-shadow: 0 4px 12px rgba(46, 56, 118, 0.10),
+    inset 0 1px 0 rgba(255, 255, 255, 0.88);
+  --sheet-pill-primary-bg: linear-gradient(155deg, rgba(50, 155, 255, 0.92) 0%, rgba(0, 122, 255, 0.80) 100%);
+  --sheet-pill-primary-border: rgba(155, 215, 255, 0.56);
+  --sheet-pill-primary-shadow: 0 8px 20px rgba(0, 122, 255, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.56);
   --glass-specular: rgba(255, 255, 255, 0.96);
   --glass-edge: rgba(48, 60, 122, 0.22);
   --glass-border: rgba(48, 60, 122, 0.18);
@@ -44,12 +72,20 @@
   --red-tint: rgba(225, 29, 72, 0.14);
   --orange: #EA580C;
   --orange-tint: rgba(234, 88, 12, 0.15);
-  --calc-num-bg: rgba(255, 255, 255, 0.64);
+  --calc-num-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.82) 0%, rgba(235, 238, 250, 0.58) 56%, rgba(245, 247, 255, 0.72) 100%);
   --calc-num-fg: #141B36;
-  --calc-func-bg: rgba(198, 202, 226, 0.68);
+  --calc-func-bg: linear-gradient(155deg, rgba(206, 212, 236, 0.82) 0%, rgba(182, 190, 222, 0.64) 100%);
   --calc-func-fg: #141B36;
-  --calc-op-bg: rgba(255, 149, 0, 0.90);
+  --calc-op-bg: linear-gradient(155deg, rgba(255, 168, 38, 0.94) 0%, rgba(255, 149, 0, 0.84) 100%);
   --calc-op-fg: #FFFFFF;
+  --calc-key-border: rgba(46, 56, 118, 0.16);
+  --calc-key-shadow: 0 5px 12px rgba(46, 56, 118, 0.10),
+    inset 0 1px 0 rgba(255, 255, 255, 0.88);
+  --calc-func-border: rgba(46, 56, 118, 0.22);
+  --calc-op-border: rgba(255, 224, 175, 0.62);
+  --calc-op-shadow: 0 8px 18px rgba(234, 88, 12, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.58),
+    inset 0 -1px 0 rgba(180, 90, 0, 0.22);
   --shadow-glass: 0 12px 28px rgba(46, 56, 118, 0.16),
     0 3px 8px rgba(46, 56, 118, 0.08),
     inset 0 1px 0 var(--glass-specular);
@@ -80,9 +116,39 @@
     --bg-glass: rgba(28, 28, 32, 0.50);
     --bg-glass-pill: rgba(32, 32, 36, 0.78);
     --glass-clear-bg: linear-gradient(152deg, rgba(255, 255, 255, 0.15) 0%, rgba(255, 255, 255, 0.04) 52%, rgba(255, 255, 255, 0.09) 100%);
-    --glass-island-bg: rgba(255, 255, 255, 0.062);
-    --glass-sheet-bg: linear-gradient(175deg, rgba(28, 28, 32, 0.92) 0%, rgba(14, 14, 16, 0.96) 100%);
-    --input-tray-bg: rgba(255, 255, 255, 0.08);
+    --glass-island-bg: rgba(255, 255, 255, 0.068);
+    --glass-sheet-bg: linear-gradient(172deg, rgba(26, 26, 32, 0.58) 0%, rgba(12, 12, 16, 0.72) 100%);
+    --glass-popup-bg: linear-gradient(172deg, rgba(30, 30, 36, 0.72) 0%, rgba(14, 14, 18, 0.84) 100%);
+    --glass-popup-shadow: 0 24px 56px rgba(0, 0, 0, 0.54),
+      inset 0 1px 0 var(--glass-specular);
+    --glass-sheet-top-border: 1px solid rgba(255, 255, 255, 0.28);
+    --glass-sheet-shadow: 0 -18px 46px rgba(0, 0, 0, 0.48),
+      inset 0 1px 0 rgba(255, 255, 255, 0.36);
+    --sheet-grabber-bg: rgba(255, 255, 255, 0.36);
+    --merchant-active-fg: #70D0FF;
+    --input-tray-bg: rgba(0, 0, 0, 0.28);
+    --input-tray-border: rgba(255, 255, 255, 0.14);
+    --input-tray-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.30),
+      0 1px 0 rgba(255, 255, 255, 0.06);
+    --input-focus-shadow: 0 0 0 2px rgba(10, 132, 255, 0.22), var(--input-tray-shadow);
+    --seg-track-bg: rgba(12, 12, 16, 0.48);
+    --seg-track-shadow: 0 0 0 0.75px rgba(255, 255, 255, 0.14),
+      inset 0 1px 4px rgba(0, 0, 0, 0.36);
+    --seg-thumb-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.28) 0%, rgba(255, 255, 255, 0.12) 55%, rgba(255, 255, 255, 0.18) 100%);
+    --seg-thumb-drag-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.36) 0%, rgba(255, 255, 255, 0.16) 55%, rgba(255, 255, 255, 0.24) 100%);
+    --seg-thumb-shadow: 0 4px 12px rgba(0, 0, 0, 0.28),
+      inset 0 1px 0 rgba(255, 255, 255, 0.64),
+      inset 0 -0.8px 0 rgba(255, 255, 255, 0.20);
+    --seg-thumb-drag-shadow: 0 6px 18px rgba(0, 0, 0, 0.36),
+      inset 0 1.2px 0 rgba(255, 255, 255, 0.82),
+      inset 0 -1px 0 rgba(255, 255, 255, 0.28);
+    --sheet-pill-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.05) 58%, rgba(255, 255, 255, 0.09) 100%);
+    --sheet-pill-border: rgba(255, 255, 255, 0.16);
+    --sheet-pill-shadow: 0 4px 12px rgba(0, 0, 0, 0.22),
+      inset 0 1px 0 rgba(255, 255, 255, 0.32);
+    --sheet-pill-primary-bg: linear-gradient(155deg, rgba(50, 155, 255, 0.88) 0%, rgba(10, 132, 255, 0.72) 100%);
+    --sheet-pill-primary-border: rgba(155, 215, 255, 0.56);
+    --sheet-pill-primary-shadow: 0 8px 20px rgba(10, 132, 255, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.56);
     --glass-specular: rgba(255, 255, 255, 0.88);
     --glass-edge: rgba(255, 255, 255, 0.16);
     --glass-border: rgba(255, 255, 255, 0.14);
@@ -116,12 +182,21 @@
     --red-tint: rgba(255, 69, 58, 0.22);
     --orange: #FF9F0A;
     --orange-tint: rgba(255, 159, 10, 0.22);
-    --calc-num-bg: rgba(255, 255, 255, 0.16);
+    --calc-num-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.08) 54%, rgba(255, 255, 255, 0.13) 100%);
     --calc-num-fg: #FFFFFF;
-    --calc-func-bg: rgba(255, 255, 255, 0.30);
+    --calc-func-bg: linear-gradient(155deg, rgba(255, 255, 255, 0.38) 0%, rgba(255, 255, 255, 0.20) 58%, rgba(255, 255, 255, 0.26) 100%);
     --calc-func-fg: #FFFFFF;
-    --calc-op-bg: rgba(255, 159, 10, 0.86);
+    --calc-op-bg: linear-gradient(155deg, rgba(255, 179, 64, 0.92) 0%, rgba(255, 149, 0, 0.76) 100%);
     --calc-op-fg: #FFFFFF;
+    --calc-key-border: rgba(255, 255, 255, 0.16);
+    --calc-key-shadow: 0 6px 14px rgba(0, 0, 0, 0.24),
+      inset 0 1px 0 rgba(255, 255, 255, 0.38),
+      inset 0 -1px 0 rgba(255, 255, 255, 0.10);
+    --calc-func-border: rgba(255, 255, 255, 0.24);
+    --calc-op-border: rgba(255, 224, 175, 0.52);
+    --calc-op-shadow: 0 8px 18px rgba(255, 149, 0, 0.26),
+      inset 0 1px 0 rgba(255, 255, 255, 0.58),
+      inset 0 -1px 0 rgba(180, 90, 0, 0.28);
     --shadow-glass: 0 12px 32px rgba(0, 0, 0, 0.46),
       0 3px 10px rgba(0, 0, 0, 0.26),
       inset 0 1px 0 rgba(255, 255, 255, 0.26);
@@ -1422,9 +1497,9 @@ button:active:not(:disabled) {
   position: fixed;
   inset: 0;
   z-index: 60;
-  background: rgba(0, 0, 0, 0.36);
-  backdrop-filter: blur(5px);
-  -webkit-backdrop-filter: blur(5px);
+  background: rgba(0, 0, 0, 0.24);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -1441,11 +1516,11 @@ button:active:not(:disabled) {
   max-width: 520px;
   max-height: 95dvh;
   background: var(--glass-sheet-bg);
-  backdrop-filter: saturate(200%) blur(28px);
-  -webkit-backdrop-filter: saturate(200%) blur(28px);
+  backdrop-filter: blur(22px) saturate(175%) brightness(1.06);
+  -webkit-backdrop-filter: blur(22px) saturate(175%) brightness(1.06);
   border-radius: 28px 28px 0 0;
-  border-top: 0.5px solid var(--glass-edge);
-  box-shadow: 0 -14px 40px rgba(0, 0, 0, 0.28);
+  border-top: var(--glass-sheet-top-border);
+  box-shadow: var(--glass-sheet-shadow);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1485,7 +1560,8 @@ button:active:not(:disabled) {
   width: 36px;
   height: 4px;
   border-radius: 999px;
-  background: var(--text-tertiary);
+  background: var(--sheet-grabber-bg);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
 }
 
 .sheet-nav {
@@ -1542,15 +1618,18 @@ button:active:not(:disabled) {
   min-width: auto;
 }
 
-/* Segmented Control inside Sheet Header */
+/* Segmented Control inside Sheet Header (use box-shadow rim, never CSS border, to preserve thumb alignment) */
 .segmented {
   --seg-count: 2;
   position: relative;
   display: grid;
   grid-template-columns: 1fr 1fr;
   padding: 2px;
-  background: var(--bg-tertiary);
-  border-radius: 9px;
+  background: var(--seg-track-bg);
+  border-radius: 999px;
+  box-shadow: var(--seg-track-shadow);
+  backdrop-filter: blur(6px) saturate(140%);
+  -webkit-backdrop-filter: blur(6px) saturate(140%);
   touch-action: pan-y;
   user-select: none;
   -webkit-user-select: none;
@@ -1563,6 +1642,8 @@ button:active:not(:disabled) {
 
 .segmented.is-dragging .segmented-thumb {
   transition: none;
+  background: var(--seg-thumb-drag-bg);
+  box-shadow: var(--seg-thumb-drag-shadow);
 }
 
 .sheet-header-seg {
@@ -1575,9 +1656,9 @@ button:active:not(:disabled) {
   bottom: 2px;
   left: 2px;
   width: calc((100% - 4px) / var(--seg-count, 2));
-  background: var(--bg-surface);
-  border-radius: 7px;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+  background: var(--seg-thumb-bg);
+  border-radius: 999px;
+  box-shadow: var(--seg-thumb-shadow);
   transition: transform 280ms var(--spring-lens);
   will-change: transform;
   pointer-events: none;
@@ -1594,7 +1675,7 @@ button:active:not(:disabled) {
   font-size: 13px;
   font-weight: 600;
   color: var(--text-secondary);
-  border-radius: 7px;
+  border-radius: 999px;
   touch-action: pan-y;
   user-select: none;
   -webkit-user-select: none;
@@ -1630,15 +1711,18 @@ button:active:not(:disabled) {
 
 .calc-display {
   flex-shrink: 0;
-  background: var(--bg-surface);
-  border-radius: 14px;
+  background: var(--glass-clear-bg);
+  backdrop-filter: blur(6px) saturate(155%) brightness(1.05);
+  -webkit-backdrop-filter: blur(6px) saturate(155%) brightness(1.05);
+  border: 0.8px solid var(--glass-border);
+  border-radius: 16px;
   padding: 8px 14px;
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
   min-height: 64px;
-  box-shadow: var(--shadow-card);
+  box-shadow: var(--shadow-glass), inset 0 1px 0 rgba(255, 255, 255, 0.28);
 }
 
 .calc-expr {
@@ -1676,16 +1760,66 @@ button:active:not(:disabled) {
   transform: scale(1.06);
 }
 
+.merchant-bar,
+.sheet-cat-grid,
+.meta-bar,
+.note-bar,
+.inset-group {
+  background: var(--glass-island-bg);
+  backdrop-filter: blur(6px) saturate(150%) brightness(1.03);
+  -webkit-backdrop-filter: blur(6px) saturate(150%) brightness(1.03);
+  border: 0.8px solid var(--glass-border);
+  box-shadow: var(--shadow-card), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+.merchant-input,
+.text-input,
+.date-picker-btn,
+.sheet-ledger-btn,
+.note-preview-btn,
+.catalog-rename-input,
+.note-modal-textarea {
+  border: 0.6px solid var(--input-tray-border);
+  background: var(--input-tray-bg);
+  box-shadow: var(--input-tray-shadow);
+}
+
+.merchant-input:focus,
+.text-input:focus,
+.catalog-rename-input:focus,
+.note-modal-textarea:focus {
+  border-color: rgba(50, 173, 230, 0.72);
+  box-shadow: var(--input-focus-shadow);
+}
+
+.merchant-chip,
+.ios-pill,
+.ios-secondary-chip,
+.ios-secondary-btn,
+.catalog-mini-btn,
+.version-update-btn,
+.cal-nav-btn {
+  background: var(--sheet-pill-bg);
+  border: 0.7px solid var(--sheet-pill-border);
+  box-shadow: var(--sheet-pill-shadow);
+}
+
+.ios-pill.is-active,
+.ios-primary-btn {
+  background: var(--sheet-pill-primary-bg);
+  border: 0.8px solid var(--sheet-pill-primary-border);
+  color: #FFFFFF;
+  box-shadow: var(--sheet-pill-primary-shadow);
+}
+
 /* Merchant Input + Quick-Select Chips */
 .merchant-bar {
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
   gap: 5px;
-  background: var(--bg-surface);
   padding: 6px 8px;
-  border-radius: 12px;
-  box-shadow: var(--shadow-card);
+  border-radius: 14px;
 }
 
 .merchant-input {
@@ -1693,14 +1827,8 @@ button:active:not(:disabled) {
   height: 34px;
   padding: 0 9px;
   border-radius: 9px;
-  border: 0.5px solid var(--separator);
-  background: var(--input-tray-bg);
   font-size: 16px;
   outline: none;
-}
-
-.merchant-input:focus {
-  border-color: var(--blue);
 }
 
 .merchant-chips {
@@ -1720,8 +1848,6 @@ button:active:not(:disabled) {
   height: 24px;
   padding: 0 9px;
   border-radius: 999px;
-  background: var(--bg-grouped);
-  border: 0.5px solid var(--separator);
   font-size: 12px;
   font-weight: 500;
   color: var(--text-secondary);
@@ -1730,10 +1856,11 @@ button:active:not(:disabled) {
 }
 
 .merchant-chip.is-active {
-  background: var(--blue-tint);
-  border-color: var(--blue);
-  color: var(--blue);
+  background: linear-gradient(155deg, rgba(50, 155, 255, 0.32) 0%, rgba(10, 132, 255, 0.18) 100%);
+  border-color: rgba(100, 195, 255, 0.56);
+  color: var(--merchant-active-fg);
   font-weight: 600;
+  box-shadow: 0 4px 12px rgba(10, 132, 255, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.34);
 }
 
 .merchant-chip-hint {
@@ -1754,10 +1881,8 @@ button:active:not(:disabled) {
   height: calc(var(--cat-row-h) * 2 + var(--cat-gap) + var(--cat-pad) * 2);
   align-content: start;
   gap: var(--cat-gap);
-  background: var(--bg-surface);
   padding: var(--cat-pad);
-  border-radius: 12px;
-  box-shadow: var(--shadow-card);
+  border-radius: 14px;
   overflow-y: auto;
   scrollbar-width: none;
   touch-action: pan-y;
@@ -1804,9 +1929,12 @@ button:active:not(:disabled) {
 }
 
 .sheet-cat-btn.is-active {
-  background: var(--blue-tint);
-  color: var(--blue);
+  background: linear-gradient(155deg, rgba(10, 132, 255, 0.30) 0%, rgba(50, 173, 230, 0.16) 100%);
+  color: var(--text-primary);
   font-weight: 700;
+  box-shadow: 0 4px 12px rgba(10, 132, 255, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.36),
+    0 0 0 0.8px rgba(100, 195, 255, 0.45);
 }
 
 /* Single-Row Scrollable Payment & Ledger Pills */
@@ -1837,21 +1965,16 @@ button:active:not(:disabled) {
   height: 29px;
   padding: 0 11px;
   border-radius: 999px;
-  background: var(--bg-surface);
   font-size: 12px;
   font-weight: 500;
   color: var(--text-secondary);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
   display: inline-flex;
   align-items: center;
   gap: 4px;
 }
 
 .ios-pill.is-active {
-  background: var(--blue);
-  color: #FFFFFF;
   font-weight: 600;
-  box-shadow: 0 2px 8px rgba(0, 122, 255, 0.25);
 }
 
 /* Meta Bar (Today Date + Custom Ledger Dropdown) + Multi-Line Note Box */
@@ -1861,10 +1984,8 @@ button:active:not(:disabled) {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 6px;
   align-items: center;
-  background: var(--bg-surface);
   padding: 5px 8px;
-  border-radius: 12px;
-  box-shadow: var(--shadow-card);
+  border-radius: 14px;
 }
 
 .date-picker-btn {
@@ -1873,8 +1994,6 @@ button:active:not(:disabled) {
   height: 34px;
   padding: 0 9px;
   border-radius: 9px;
-  border: 0.5px solid var(--separator);
-  background: var(--input-tray-bg);
   font-size: 15px;
   font-weight: 600;
   color: var(--text-primary);
@@ -1906,8 +2025,6 @@ button:active:not(:disabled) {
   height: 34px;
   padding: 0 9px;
   border-radius: 9px;
-  border: 0.5px solid var(--separator);
-  background: var(--input-tray-bg);
   font-size: 15px;
   font-weight: 600;
   color: var(--text-primary);
@@ -1946,10 +2063,12 @@ button:active:not(:disabled) {
   scrollbar-width: none;
   padding: 5px;
   border-radius: 16px;
-  background: var(--bg-glass-pill);
-  backdrop-filter: saturate(200%) blur(24px);
-  -webkit-backdrop-filter: saturate(200%) blur(24px);
-  box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.24), 0 0 0 0.8px var(--glass-border);
+  background: var(--glass-popup-bg);
+  backdrop-filter: blur(24px) saturate(180%) brightness(1.06);
+  -webkit-backdrop-filter: blur(24px) saturate(180%) brightness(1.06);
+  box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.24),
+    0 0 0 0.8px var(--glass-border),
+    inset 0 1px 0 var(--glass-specular);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -1957,10 +2076,8 @@ button:active:not(:disabled) {
 
 .note-bar {
   flex: 0 0 auto;
-  background: var(--bg-surface);
   padding: 5px 8px;
-  border-radius: 12px;
-  box-shadow: var(--shadow-card);
+  border-radius: 14px;
 }
 
 .note-preview-btn {
@@ -1968,8 +2085,6 @@ button:active:not(:disabled) {
   height: 34px;
   padding: 0 9px;
   border-radius: 9px;
-  border: 0.5px solid var(--separator);
-  background: var(--input-tray-bg);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2023,12 +2138,13 @@ button:active:not(:disabled) {
   border-radius: 999px;
   background: var(--calc-num-bg);
   color: var(--calc-num-fg);
+  border: 0.7px solid var(--calc-key-border);
   font-size: 24px;
   font-weight: 500;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  box-shadow: none;
+  box-shadow: var(--calc-key-shadow);
   transition: transform 100ms ease, filter 100ms ease;
 }
 
@@ -2044,6 +2160,8 @@ button:active:not(:disabled) {
 .k-btn.is-op {
   background: var(--calc-op-bg);
   color: var(--calc-op-fg);
+  border: 0.75px solid var(--calc-op-border);
+  box-shadow: var(--calc-op-shadow);
   font-size: 26px;
   font-weight: 600;
 }
@@ -2051,16 +2169,21 @@ button:active:not(:disabled) {
 .k-btn.is-func {
   background: var(--calc-func-bg);
   color: var(--calc-func-fg);
+  border: 0.7px solid var(--calc-func-border);
+  box-shadow: var(--calc-key-shadow);
   font-size: 18px;
   font-weight: 600;
 }
 
 .k-btn.is-submit {
-  background: linear-gradient(160deg, #3294FF 0%, var(--blue) 75%);
+  background: linear-gradient(155deg, rgba(64, 168, 255, 0.94) 0%, rgba(10, 132, 255, 0.80) 100%);
   color: #FFFFFF;
   font-size: 22px;
   font-weight: 700;
-  box-shadow: 0 4px 12px rgba(0, 122, 255, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  border: 0.8px solid rgba(180, 226, 255, 0.62);
+  box-shadow: 0 10px 22px rgba(10, 132, 255, 0.34),
+    inset 0 1.2px 0 rgba(255, 255, 255, 0.66),
+    inset 0 -1px 0 rgba(0, 70, 180, 0.30);
 }
 
 .k-btn.is-submit:disabled {
@@ -2152,10 +2275,8 @@ button:active:not(:disabled) {
 
 .inset-group {
   flex-shrink: 0;
-  background: var(--bg-surface);
   border-radius: 16px;
   overflow: hidden;
-  box-shadow: var(--shadow-card);
 }
 
 .settings-row {
@@ -2180,14 +2301,8 @@ button:active:not(:disabled) {
   height: 40px;
   padding: 0 11px;
   border-radius: 10px;
-  border: 0.5px solid var(--separator);
-  background: var(--input-tray-bg);
   font-size: 16px;
   outline: none;
-}
-
-.text-input:focus {
-  border-color: var(--blue);
 }
 
 .token-row {
@@ -2200,7 +2315,6 @@ button:active:not(:disabled) {
   height: 40px;
   padding: 0 12px;
   border-radius: 10px;
-  background: var(--bg-tertiary);
   font-size: 13px;
   font-weight: 600;
   color: var(--blue);
@@ -2221,15 +2335,8 @@ button:active:not(:disabled) {
   font-weight: 600;
 }
 
-.ios-primary-btn {
-  background: var(--blue);
-  color: #FFFFFF;
-}
-
 .ios-secondary-btn {
-  background: var(--bg-surface);
   color: var(--blue);
-  box-shadow: var(--shadow-card);
 }
 
 .connection-result {
@@ -2371,7 +2478,6 @@ button:active:not(:disabled) {
   border-radius: 999px;
   font-size: 12px;
   font-weight: 600;
-  background: var(--bg-grouped);
   color: var(--blue);
 }
 
@@ -2390,9 +2496,8 @@ button:active:not(:disabled) {
   height: 32px;
   padding: 0 8px;
   border-radius: 8px;
-  border: 0.5px solid var(--blue);
-  background: var(--bg-grouped);
   font-size: 16px;
+  outline: none;
 }
 
 .tx-merchant {
@@ -2427,7 +2532,8 @@ button:active:not(:disabled) {
   font-size: 11px;
   font-weight: 600;
   color: var(--text-tertiary);
-  background: var(--bg-grouped);
+  background: var(--input-tray-bg);
+  border: 0.6px solid var(--glass-border);
   padding: 3px 9px;
   border-radius: 999px;
 }
@@ -2474,7 +2580,6 @@ button:active:not(:disabled) {
   color: var(--blue);
   padding: 4px 10px;
   border-radius: 999px;
-  background: var(--blue-tint);
 }
 
 .version-update-btn:disabled {
@@ -2583,15 +2688,19 @@ button:active:not(:disabled) {
   padding: 20px;
 }
 
-.ios-popup-card {
-  border-radius: 18px;
-  background: var(--bg-glass-pill);
-  backdrop-filter: saturate(200%) blur(28px);
-  -webkit-backdrop-filter: saturate(200%) blur(28px);
-  border: 0.5px solid var(--glass-border);
-  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.34);
+.ios-popup-card,
+.ios-alert {
+  background: var(--glass-popup-bg);
+  backdrop-filter: blur(24px) saturate(180%) brightness(1.06);
+  -webkit-backdrop-filter: blur(24px) saturate(180%) brightness(1.06);
+  border: 0.9px solid var(--glass-border);
+  box-shadow: var(--glass-popup-shadow);
   overflow: hidden;
   animation: toastIn 200ms var(--spring);
+}
+
+.ios-popup-card {
+  border-radius: 18px;
 }
 
 .note-editor-card {
@@ -2627,18 +2736,12 @@ button:active:not(:disabled) {
   min-height: 148px;
   padding: 10px 12px;
   border-radius: 12px;
-  border: 0.5px solid var(--separator);
-  background: var(--bg-grouped);
   color: var(--text-primary);
   font-family: inherit;
   font-size: 16px;
   line-height: 1.45;
   resize: none;
   outline: none;
-}
-
-.note-modal-textarea:focus {
-  border-color: var(--blue);
 }
 
 .note-modal-footer {
@@ -2679,7 +2782,6 @@ button:active:not(:disabled) {
   width: 32px;
   height: 32px;
   border-radius: 999px;
-  background: var(--bg-grouped);
   color: var(--blue);
   font-size: 20px;
   font-weight: 600;
@@ -2765,14 +2867,7 @@ button:active:not(:disabled) {
 .ios-alert {
   width: min(296px, 100%);
   border-radius: 16px;
-  background: var(--bg-glass-pill);
-  backdrop-filter: saturate(200%) blur(28px);
-  -webkit-backdrop-filter: saturate(200%) blur(28px);
-  border: 0.5px solid var(--glass-border);
-  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.34);
-  overflow: hidden;
   text-align: center;
-  animation: toastIn 200ms var(--spring);
 }
 
 .ios-alert-title {

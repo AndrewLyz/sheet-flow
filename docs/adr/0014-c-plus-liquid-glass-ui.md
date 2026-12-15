@@ -54,3 +54,10 @@
 
 1. **黑曜石絲綢銀灰（Obsidian Titanium-Silver Silk）**：依使用者選擇將深色畫布定案為純單色黑曜石 `#070709`（淺色主題則配對中性微光 `--ambient-top` / `--ambient-bottom`、`--wave-opacity: 0.16` 與 `--grain-opacity: 0.018`），保留 `.living-canvas` 三道流動絲綢曲線（`waveDrift` 動畫）並轉為鈦銀／冷灰漸層（`#sf-silver-a`、`#sf-silver-b`），搭配 `.obsidian-silk-grain` 微細顆粒消弭暗部漸層色帶，同時襯托 Liquid Glass 高光描邊與彩色分類圖示對比。
 2. **簡化頂部帳本標題列**：移除 `#ledger-switcher-btn` 內 `總帳本` 旁的冗餘月份標籤 `#header-month-sub`（上方已有月份膠囊 `#month-pill`），使大標題切換鈕維持精簡俐落。
+
+---
+
+## v0.11.0.4 修訂補充（記帳編輯器、設定抽屜與彈窗 Liquid Glass 統一化）
+
+1. **抽屜外殼與彈窗**：`.sheet-panel`、`ios-popup-card` 與 `.sheet-backdrop` 改由 `--glass-sheet-bg`、`--glass-popup-bg`、`--glass-sheet-top-border` 與 `--glass-sheet-shadow` 提供深淺雙主題透視玻璃層次，淡化遮罩霧度讓背後黑曜石絲綢曲線隱約穿透。
+2. **分層玻璃島、凹槽與圓頂鍵盤**：編輯器 `.calc-display`、`.merchant-bar`、`.sheet-cat-grid`、`.meta-bar`、`.note-bar` 與設定 `.inset-group` 統一為半透明玻璃島嶼；輸入框與選擇鈕採內凹暗槽 `--input-tray-*`；`.segmented` 與 `.segmented-thumb` 改為 `border-radius: 999px` 結晶膠囊並維持純 `box-shadow` 描邊以確保 `--seg-count` 滑塊次像素對齊；計算機鍵盤 `.k-btn` 改為立體高光玻璃圓頂，同時鎖定 `4×2` 分類格與 `5×4` 計算機高度。
