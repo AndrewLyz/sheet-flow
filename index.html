@@ -149,20 +149,24 @@
         <div id="glass-tabs" class="glass-tabs dock-interactive" data-active="0" role="tablist" aria-label="檢視切換">
           <div id="glass-tabs-track" class="glass-tabs-track lg-glass" aria-hidden="true"></div>
           <div id="glass-tab-rest" class="glass-tab-rest" aria-hidden="true"></div>
-          <button type="button" class="glass-tab-btn is-active" data-tab="ledger" role="tab" aria-selected="true">
-            <span class="tab-inner">
-              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="3.5" cy="6" r="1" fill="currentColor"/><circle cx="3.5" cy="12" r="1" fill="currentColor"/><circle cx="3.5" cy="18" r="1" fill="currentColor"/></svg>
-              <span>明細</span>
-            </span>
-            <span id="nav-queue-badge" class="tab-badge" hidden>0</span>
-          </button>
-          <button type="button" class="glass-tab-btn" data-tab="analytics" role="tab" aria-selected="false">
-            <span class="tab-inner">
-              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>
-              <span>分析</span>
-            </span>
-          </button>
-          <div id="glass-tab-lens" class="glass-tab-lens" aria-hidden="true"></div>
+          <div id="glass-tabs-base-items" class="glass-tabs-base-items">
+            <button type="button" class="glass-tab-btn is-active" data-tab="ledger" role="tab" aria-selected="true">
+              <span class="tab-inner">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="3.5" cy="6" r="1" fill="currentColor"/><circle cx="3.5" cy="12" r="1" fill="currentColor"/><circle cx="3.5" cy="18" r="1" fill="currentColor"/></svg>
+                <span>明細</span>
+              </span>
+              <span id="nav-queue-badge" class="tab-badge" hidden>0</span>
+            </button>
+            <button type="button" class="glass-tab-btn" data-tab="analytics" role="tab" aria-selected="false">
+              <span class="tab-inner">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>
+                <span>分析</span>
+              </span>
+            </button>
+          </div>
+          <div id="glass-tab-lens" class="glass-tab-lens" aria-hidden="true">
+            <canvas id="lens-optics-canvas" class="lens-optics-canvas" aria-hidden="true"></canvas>
+          </div>
         </div>
 
         <button type="button" id="open-create-btn" class="fab-circle lg-glass dock-interactive" aria-label="記一筆">
@@ -388,7 +392,7 @@
               </section>
 
               <div class="version-footer">
-                <p id="app-version" class="app-version">SheetFlow v0.11.0.4</p>
+                <p id="app-version" class="app-version">SheetFlow v0.11.0.5</p>
                 <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
               </div>
             </div>

@@ -53,6 +53,21 @@
   --droplet-shadow: 0 10px 24px rgba(46, 56, 118, 0.20),
     inset 0 1px 0 rgba(255, 255, 255, 0.92),
     inset 0 -1px 0 rgba(48, 60, 122, 0.22);
+  --droplet-rim-before: linear-gradient(
+    148deg,
+    rgba(255, 255, 255, 0.96) 0%,
+    rgba(120, 195, 255, 0.48) 24%,
+    rgba(48, 60, 122, 0.16) 52%,
+    rgba(140, 175, 255, 0.36) 80%,
+    rgba(255, 255, 255, 0.90) 100%
+  );
+  --droplet-rim-after: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.56) 0%,
+    rgba(255, 255, 255, 0.04) 45%,
+    rgba(48, 60, 122, 0.04) 55%,
+    rgba(140, 200, 255, 0.26) 100%
+  );
   --ambient-top: radial-gradient(64% 48% at 16% 10%, rgba(255, 255, 255, 0.56), transparent 72%),
     radial-gradient(56% 44% at 88% 18%, rgba(205, 210, 224, 0.36), transparent 72%);
   --ambient-bottom: radial-gradient(68% 48% at 74% 64%, rgba(212, 216, 228, 0.34), transparent 72%),
@@ -160,9 +175,24 @@
     --tab-inactive-fg: rgba(255, 255, 255, 0.90);
     --tab-active-fg: #32ADE6;
     --droplet-fill: radial-gradient(ellipse 88% 82% at 50% 48%, rgba(255, 255, 255, 0.02) 0%, rgba(255, 255, 255, 0.06) 68%, rgba(255, 255, 255, 0.14) 100%);
-    --droplet-shadow: 0 10px 24px rgba(0, 0, 0, 0.44),
+    --droplet-shadow: 0 10px 26px rgba(0, 0, 0, 0.34),
       inset 0 1px 0 rgba(255, 255, 255, 0.78),
-      inset 0 -1px 0 rgba(255, 255, 255, 0.34);
+      inset 0 -1px 0 rgba(255, 255, 255, 0.44);
+    --droplet-rim-before: linear-gradient(
+      148deg,
+      rgba(255, 255, 255, 0.88) 0%,
+      rgba(170, 236, 255, 0.42) 22%,
+      rgba(255, 255, 255, 0.14) 50%,
+      rgba(255, 200, 236, 0.34) 80%,
+      rgba(255, 255, 255, 0.78) 100%
+    );
+    --droplet-rim-after: linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.24) 0%,
+      rgba(255, 255, 255, 0.02) 45%,
+      rgba(255, 255, 255, 0.02) 55%,
+      rgba(180, 232, 255, 0.20) 100%
+    );
     --ambient-top: radial-gradient(64% 46% at 14% 8%, rgba(235, 238, 245, 0.16), transparent 72%),
       radial-gradient(54% 44% at 88% 16%, rgba(190, 196, 206, 0.12), transparent 72%);
     --ambient-bottom: radial-gradient(68% 48% at 74% 62%, rgba(175, 180, 192, 0.11), transparent 72%),
@@ -1323,22 +1353,58 @@ button:active:not(:disabled) {
   will-change: transform, opacity;
 }
 
+.glass-tabs-base-items {
+  position: absolute;
+  inset: 0;
+  padding: 4px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: center;
+  z-index: 3;
+  pointer-events: auto;
+}
+
+.glass-tabs-base-items.has-lens-cutout,
+.glass-tabs-track.has-lens-cutout {
+  -webkit-mask-image: var(--lens-hole-svg), linear-gradient(#000 0 0);
+  mask-image: var(--lens-hole-svg), linear-gradient(#000 0 0);
+  -webkit-mask-position: var(--hole-x, 0px) var(--hole-y, 0px), 0 0;
+  mask-position: var(--hole-x, 0px) var(--hole-y, 0px), 0 0;
+  -webkit-mask-size: var(--hole-w, 0px) var(--hole-h, 0px), 100% 100%;
+  mask-size: var(--hole-w, 0px) var(--hole-h, 0px), 100% 100%;
+  -webkit-mask-repeat: no-repeat, no-repeat;
+  mask-repeat: no-repeat, no-repeat;
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+}
+
 .glass-tab-lens {
   position: absolute;
-  top: 4px;
-  left: 4px;
+  top: 0;
+  left: 0;
   width: calc(50% - 4px);
   height: 50px;
   border-radius: 999px;
-  background: var(--droplet-fill);
-  -webkit-backdrop-filter: blur(0px) brightness(1.06) contrast(1.04);
-  backdrop-filter: blur(0px) brightness(1.06) contrast(1.04);
+  overflow: hidden;
+  background: transparent;
+  -webkit-backdrop-filter: blur(2.5px) saturate(145%) brightness(1.04);
+  backdrop-filter: blur(2.5px) saturate(145%) brightness(1.04);
   box-shadow: var(--droplet-shadow);
   z-index: 6;
   opacity: 0;
   pointer-events: none;
-  transform-origin: center center;
   will-change: transform, opacity;
+}
+
+.lens-optics-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 2;
+  display: block;
 }
 
 .glass-tab-lens::before {
@@ -1346,19 +1412,13 @@ button:active:not(:disabled) {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  padding: 1.2px;
-  background: linear-gradient(
-    142deg,
-    rgba(255, 255, 255, 0.88) 0%,
-    rgba(255, 255, 255, 0.34) 22%,
-    rgba(255, 255, 255, 0.08) 50%,
-    rgba(175, 225, 255, 0.28) 78%,
-    rgba(255, 255, 255, 0.78) 100%
-  );
+  padding: 1px;
+  background: var(--droplet-rim-before);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask-composite: exclude;
   pointer-events: none;
+  z-index: 4;
 }
 
 .glass-tab-lens::after {
@@ -1366,14 +1426,13 @@ button:active:not(:disabled) {
   position: absolute;
   inset: 1px;
   border-radius: inherit;
-  padding: 3px;
-  background:
-    radial-gradient(64% 18% at 50% 0%, rgba(160, 232, 255, 0.34), rgba(255, 210, 175, 0.14) 55%, transparent 100%),
-    radial-gradient(64% 18% at 50% 100%, rgba(155, 224, 255, 0.30), rgba(255, 200, 185, 0.12) 55%, transparent 100%);
+  padding: 1px;
+  background: var(--droplet-rim-after);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask-composite: exclude;
   pointer-events: none;
+  z-index: 5;
 }
 
 .glass-tab-btn {

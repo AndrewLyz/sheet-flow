@@ -61,3 +61,16 @@
 
 1. **抽屜外殼與彈窗**：`.sheet-panel`、`ios-popup-card` 與 `.sheet-backdrop` 改由 `--glass-sheet-bg`、`--glass-popup-bg`、`--glass-sheet-top-border` 與 `--glass-sheet-shadow` 提供深淺雙主題透視玻璃層次，淡化遮罩霧度讓背後黑曜石絲綢曲線隱約穿透。
 2. **分層玻璃島、凹槽與圓頂鍵盤**：編輯器 `.calc-display`、`.merchant-bar`、`.sheet-cat-grid`、`.meta-bar`、`.note-bar` 與設定 `.inset-group` 統一為半透明玻璃島嶼；輸入框與選擇鈕採內凹暗槽 `--input-tray-*`；`.segmented` 與 `.segmented-thumb` 改為 `border-radius: 999px` 結晶膠囊並維持純 `box-shadow` 描邊以確保 `--seg-count` 滑塊次像素對齊；計算機鍵盤 `.k-btn` 改為立體高光玻璃圓頂，同時鎖定 `4×2` 分類格與 `5×4` 計算機高度。
+
+---
+
+## v0.11.0.5 修訂補充（A 版跨平台 WebGL 凸透鏡水滴光學與加減速液態形變）
+
+1. **選用 A 版跨平台方案（棄用 B 版 Chrome 限定 `feDisplacementMap`）**：
+   - 使用者經 `preview-lens-optics.html` 對比 `baseline`（原版）、`A`（WebGL 凸透鏡＋色散邊光）與 `B`（額外疊加 Chrome SVG `<feDisplacementMap>`）後，確認採用 `A` 方案以確保 iPhone Safari PWA 與桌面瀏覽器視覺一致，同時維持正式碼零 `<feDisplacementMap>` 與零 `backdrop-filter: url(` 原則。
+2. **異向光學折射與雙層模糊連續性（`createDropletLensRenderer`）**：
+   - 水滴 `#glass-tab-lens` 展開基準約為 `1.16 × 1.36` 槽位尺寸，中央區間採柔和 `1.16x` 放大、上下緣收斂壓縮、左右兩肩採 2D 放射狀扇形擴散與三色散；底部軌道 `#glass-tabs-track` 與底層標籤 `#glass-tabs-base-items` 於水滴覆蓋區域以動態 SVG 遮罩（`.has-lens-cutout`）挖空避免雙重疊影。
+   - WebGL1 片元着色器（無 WebGL 時自動切換至等價 2D Canvas 備援）重繪軌道邊界，使底軌僅在觸及最左／最右半圓端帽時溫和向內收斂、中段左右採散型放大，且 `#glass-tab-lens` 維持與底軌完全一致的 `blur(2.5px) saturate(145%) brightness(1.04)` 與深／淺色主題調色板。
+3. **加減速驅動的液態擠壓拉伸（`stepDropletSpring`）**：
+   - 依水平速度微分 `speedAccel` 驅動阻尼形變狀態 `deform`（限制於 `[-1, 1]`）：加速呈 `細長`（`deformX > 1, deformY < 1`）、減速呈 `寬短`（`deformX < 1, deformY > 1`），停靠後完全回穩並移除挖空遮罩。
+4. **原型回收**：Validated decision 已整合至正式碼並移除 `preview-lens-optics.html`。

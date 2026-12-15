@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.11.0.4';
+export const APP_VERSION = '0.11.0.5';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -2369,7 +2369,7 @@ export function getTransactionSyncBadge(syncStatus) {
 }
 
 /**
- * 推進 App Store iOS 26 液態水滴切換的阻尼彈簧物理狀態。
+ * 推進 App Store iOS 26 液態水滴切換的阻尼彈簧物理狀態（含加減速細長／寬短形變）。
  */
 export function stepDropletSpring(phys, dt = 1 / 60) {
   const stepDt = Math.min(0.032, Math.max(0.004, Number(dt) || 1 / 60));
@@ -2377,22 +2377,31 @@ export function stepDropletSpring(phys, dt = 1 / 60) {
   let vx = Number(phys.vx) || 0;
   let swell = Math.max(0, Number(phys.swell) || 0);
   let vSwell = Number(phys.vSwell) || 0;
+  let deform = Number(phys.deform) || 0;
+  let vDeform = Number(phys.vDeform) || 0;
   const targetX = Number(phys.targetX) || 0;
   const dragTargetX = Number(phys.dragTargetX) || 0;
   const targetSwell = Number(phys.targetSwell) || 0;
   const dragging = Boolean(phys.dragging);
 
+  const prevSpeed = Math.abs(vx);
   const fx = dragging
-    ? (dragTargetX - x) * 340 - vx * 24
-    : (targetX - x) * 115 - vx * 16.5;
+    ? (dragTargetX - x) * 320 - vx * 23
+    : (targetX - x) * 95 - vx * 14.5;
   vx += fx * stepDt;
   x += vx * stepDt;
 
-  const speed = Math.abs(vx);
+  const nextSpeed = Math.abs(vx);
+  const speedAccel = (nextSpeed - prevSpeed) / stepDt;
+  const targetDeform = Math.max(-1, Math.min(1, speedAccel / 16));
+  const fDeform = (targetDeform - deform) * 190 - vDeform * 14.5;
+  vDeform += fDeform * stepDt;
+  deform = Math.max(-1, Math.min(1, deform + vDeform * stepDt));
+
   const desiredSwell = dragging
     ? 1
-    : Math.min(1, Math.max(targetSwell, speed * 0.55));
-  const fs = (desiredSwell - swell) * 155 - vSwell * 17;
+    : Math.min(1, Math.max(targetSwell, nextSpeed * 0.55));
+  const fs = (desiredSwell - swell) * 150 - vSwell * 16.5;
   vSwell += fs * stepDt;
   swell = Math.max(0, swell + vSwell * stepDt);
 
@@ -2401,7 +2410,9 @@ export function stepDropletSpring(phys, dt = 1 / 60) {
     Math.abs(targetX - x) < 0.0015 &&
     Math.abs(vx) < 0.004 &&
     Math.abs(desiredSwell - swell) < 0.004 &&
-    Math.abs(vSwell) < 0.004;
+    Math.abs(vSwell) < 0.004 &&
+    Math.abs(deform) < 0.004 &&
+    Math.abs(vDeform) < 0.006;
 
   if (settled) {
     return {
@@ -2410,6 +2421,8 @@ export function stepDropletSpring(phys, dt = 1 / 60) {
       vx: 0,
       swell: 0,
       vSwell: 0,
+      deform: 0,
+      vDeform: 0,
       settled: true,
     };
   }
@@ -2420,6 +2433,8 @@ export function stepDropletSpring(phys, dt = 1 / 60) {
     vx,
     swell,
     vSwell,
+    deform,
+    vDeform,
     settled: false,
   };
 }
@@ -2702,6 +2717,597 @@ function initServiceWorker() {
 }
 
 /**
+ * 建立跨平台 App Store 凸透鏡水滴光學渲染器（WebGL1 為主，無 WebGL 時自動切換 2D Canvas）。
+ */
+function createDropletLensRenderer({
+  glassTabsEl,
+  lensCanvasEl,
+  tabBtns,
+  tabInners,
+  badgeEl,
+}) {
+  if (!glassTabsEl || !lensCanvasEl) return null;
+
+  let activeCanvas = lensCanvasEl;
+  const srcCanvas = document.createElement('canvas');
+  let srcTrackW = 0;
+  let srcTrackH = 58;
+  let srcDpr = 2;
+  let srcBadgeSig = '';
+  let srcThemeSig = '';
+  let srcImgDataCache = null;
+
+  const isDarkTheme = () =>
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-color-scheme: dark)').matches;
+
+  const getPalette = () => {
+    const dark = isDarkTheme();
+    const cssActiveFg =
+      typeof window.getComputedStyle === 'function'
+        ? window.getComputedStyle(glassTabsEl).getPropertyValue('--tab-active-fg').trim()
+        : '';
+    return dark
+      ? {
+          themeKey: 'dark',
+          activeFg: cssActiveFg || '#32ADE6',
+          badgeBg: '#FF9F0A',
+          trackFill: [0.11, 0.11, 0.125, 0.50],
+          trackTopRim: [0.92, 0.96, 1.0],
+          trackBotRim: [0.65, 0.72, 0.84],
+        }
+      : {
+          themeKey: 'light',
+          activeFg: cssActiveFg || '#0051D5',
+          badgeBg: '#EA580C',
+          trackFill: [1.0, 1.0, 1.0, 0.44],
+          trackTopRim: [0.98, 0.99, 1.0],
+          trackBotRim: [0.22, 0.28, 0.56],
+        };
+  };
+
+  function swapToFresh2DCanvas() {
+    const fresh = activeCanvas.cloneNode(false);
+    if (activeCanvas.parentNode) {
+      activeCanvas.parentNode.replaceChild(fresh, activeCanvas);
+    }
+    activeCanvas = fresh;
+    return { mode: '2d', ctx2d: activeCanvas.getContext('2d') };
+  }
+
+  function initLensContext() {
+    const gl = activeCanvas.getContext('webgl', {
+      alpha: true,
+      premultipliedAlpha: true,
+      antialias: true,
+    });
+    if (!gl) return { mode: '2d', ctx2d: activeCanvas.getContext('2d') };
+
+    const vsSrc = `
+      attribute vec2 a_pos;
+      varying vec2 v_uv;
+      void main() {
+        v_uv = vec2(a_pos.x * 0.5 + 0.5, 0.5 - a_pos.y * 0.5);
+        gl_Position = vec4(a_pos, 0.0, 1.0);
+      }
+    `;
+    const fsSrc = `
+      precision highp float;
+      varying vec2 v_uv;
+      uniform sampler2D u_src;
+      uniform vec2 u_lensSize;
+      uniform vec2 u_trackSize;
+      uniform vec2 u_center;
+      uniform float u_swell;
+      uniform vec4 u_trackFill;
+      uniform vec3 u_trackTopRim;
+      uniform vec3 u_trackBotRim;
+
+      vec4 sampleSrc(vec2 trackPos) {
+        vec2 uv = trackPos / u_trackSize;
+        if (uv.x <= 0.001 || uv.x >= 0.999 || uv.y <= 0.001 || uv.y >= 0.999) {
+          return vec4(0.0);
+        }
+        return texture2D(u_src, uv);
+      }
+
+      vec4 sampleTrack(vec2 trackPos) {
+        float tr = u_trackSize.y * 0.5;
+        float tSpine = max(0.0, u_trackSize.x * 0.5 - tr);
+        vec2 tp = trackPos - u_trackSize * 0.5;
+        vec2 tq = tp - vec2(clamp(tp.x, -tSpine, tSpine), 0.0);
+        float tDist = length(tq);
+        float fillMask = 1.0 - smoothstep(tr - 0.8, tr + 0.5, tDist);
+        if (fillMask <= 0.001) return vec4(0.0);
+        float rimMask = smoothstep(tr - 2.0, tr - 0.9, tDist) * (1.0 - smoothstep(tr - 0.3, tr + 0.5, tDist));
+        float topHint = tp.y < 0.0 ? 0.44 : 0.28;
+        vec3 rimCol = tp.y < 0.0 ? u_trackTopRim : u_trackBotRim;
+        vec3 col = mix(u_trackFill.rgb, rimCol, rimMask * topHint * 1.45);
+        float alpha = clamp(u_trackFill.a * fillMask + rimMask * topHint, 0.0, 0.85);
+        return vec4(col, alpha);
+      }
+
+      void main() {
+        vec2 p = (v_uv - 0.5) * u_lensSize;
+        float radius = u_lensSize.y * 0.5;
+        float halfSpine = max(0.0, u_lensSize.x * 0.5 - radius);
+        vec2 q = p - vec2(clamp(p.x, -halfSpine, halfSpine), 0.0);
+        float dist = length(q);
+        float d = dist / max(1.0, radius);
+
+        float inside = 1.0 - smoothstep(0.985, 1.005, d);
+        if (inside <= 0.001) {
+          gl_FragColor = vec4(0.0);
+          return;
+        }
+
+        vec2 n = dist > 0.0001 ? q / dist : vec2(0.0);
+
+        float zoom = 1.0 + u_swell * 0.16;
+        vec2 baseSample = u_center + p / zoom;
+
+        float capWeight = smoothstep(0.14, 0.72, abs(n.x));
+        float bevelFan = pow(clamp((d - 0.34) / 0.66, 0.0, 1.0), 1.65) * capWeight * u_swell;
+
+        float topBotWeight = smoothstep(0.42, 0.90, abs(n.y)) * (1.0 - capWeight * 0.85);
+        float yNorm = clamp(abs(p.y) / max(1.0, radius), 0.0, 1.0);
+        float bevelY = pow(clamp((yNorm - 0.36) / 0.64, 0.0, 1.0), 1.75) * topBotWeight * u_swell;
+
+        vec2 posR = baseSample - n * (6.0 * bevelFan) + vec2(0.0, n.y * (7.5 * bevelY));
+        vec2 posG = baseSample - n * (11.5 * bevelFan) + vec2(0.0, n.y * (10.5 * bevelY));
+        vec2 posB = baseSample - n * (17.0 * bevelFan) + vec2(0.0, n.y * (13.5 * bevelY));
+
+        float trackXRaw = u_center.x + p.x;
+        float nearLeftEnd = 1.0 - smoothstep(14.0, 46.0, trackXRaw);
+        float nearRightEnd = 1.0 - smoothstep(14.0, 46.0, u_trackSize.x - trackXRaw);
+        float endCapZone = clamp(nearLeftEnd + nearRightEnd, 0.0, 1.0);
+
+        float trackPinch = (2.2 + 3.2 * pow(d, 1.35)) * smoothstep(0.22, 0.78, d) * u_swell;
+        vec2 midTrackDispR = -n * (5.0 * bevelFan) + vec2(0.0, n.y * trackPinch * (1.0 - capWeight * 0.55));
+        vec2 midTrackDispG = -n * (9.5 * bevelFan) + vec2(0.0, n.y * trackPinch * (1.0 - capWeight * 0.55));
+        vec2 midTrackDispB = -n * (14.0 * bevelFan) + vec2(0.0, n.y * trackPinch * (1.0 - capWeight * 0.55));
+
+        vec2 endTrackDispR = n * max(0.0, trackPinch - 0.9);
+        vec2 endTrackDispG = n * trackPinch;
+        vec2 endTrackDispB = n * (trackPinch + 0.9);
+
+        vec2 trackPosR = u_center + p + mix(midTrackDispR, endTrackDispR, endCapZone);
+        vec2 trackPosG = u_center + p + mix(midTrackDispG, endTrackDispG, endCapZone);
+        vec2 trackPosB = u_center + p + mix(midTrackDispB, endTrackDispB, endCapZone);
+
+        vec4 tR = sampleTrack(trackPosR);
+        vec4 tG = sampleTrack(trackPosG);
+        vec4 tB = sampleTrack(trackPosB);
+        vec3 trackRgb = vec3(tR.r * tR.a, tG.g * tG.a, tB.b * tB.a);
+        float trackAlpha = clamp(max(tR.a, max(tG.a, tB.a)), 0.0, 1.0);
+
+        vec4 sR = sampleSrc(posR);
+        vec4 sG = sampleSrc(posG);
+        vec4 sB = sampleSrc(posB);
+        vec3 iconRgb = vec3(sR.r * sR.a, sG.g * sG.a, sB.b * sB.a);
+        vec3 iconChanA = vec3(sR.a, sG.a, sB.a);
+        float iconAlpha = clamp(max(sR.a, max(sG.a, sB.a)), 0.0, 1.0);
+
+        float rimBand = smoothstep(0.935, 0.990, d) * inside * u_swell;
+        float specAngle = 0.32 + 0.68 * pow(max(0.0, abs(n.y) * 0.85 + max(0.0, -n.x) * 0.35), 1.3);
+        vec3 rimRgb = mix(vec3(0.55, 0.90, 1.0), vec3(1.0), smoothstep(0.96, 0.992, d)) * specAngle * rimBand * 0.42;
+        float rimAlpha = rimBand * specAngle * 0.42;
+
+        vec3 underRgb = trackRgb * (1.0 - iconChanA) + iconRgb;
+        float underAlpha = clamp(iconAlpha + trackAlpha * (1.0 - iconAlpha), 0.0, 1.0);
+        vec3 outRgb = underRgb + rimRgb * (1.0 - iconAlpha * 0.5);
+        float outAlpha = clamp(max(underAlpha, rimAlpha), 0.0, 1.0) * inside;
+
+        gl_FragColor = vec4(outRgb * inside, outAlpha);
+      }
+    `;
+
+    const compile = (type, src) => {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+        gl.deleteShader(s);
+        return null;
+      }
+      return s;
+    };
+    const vs = compile(gl.VERTEX_SHADER, vsSrc);
+    const fs = compile(gl.FRAGMENT_SHADER, fsSrc);
+    if (!vs || !fs) {
+      if (vs) gl.deleteShader(vs);
+      if (fs) gl.deleteShader(fs);
+      return swapToFresh2DCanvas();
+    }
+
+    const prog = gl.createProgram();
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      gl.deleteProgram(prog);
+      return swapToFresh2DCanvas();
+    }
+
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    const aPos = gl.getAttribLocation(prog, 'a_pos');
+    gl.enableVertexAttribArray(aPos);
+    gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+
+    return {
+      mode: 'webgl',
+      gl,
+      prog,
+      tex,
+      uSrc: gl.getUniformLocation(prog, 'u_src'),
+      uLensSize: gl.getUniformLocation(prog, 'u_lensSize'),
+      uTrackSize: gl.getUniformLocation(prog, 'u_trackSize'),
+      uCenter: gl.getUniformLocation(prog, 'u_center'),
+      uSwell: gl.getUniformLocation(prog, 'u_swell'),
+      uTrackFill: gl.getUniformLocation(prog, 'u_trackFill'),
+      uTrackTopRim: gl.getUniformLocation(prog, 'u_trackTopRim'),
+      uTrackBotRim: gl.getUniformLocation(prog, 'u_trackBotRim'),
+      texReady: false,
+      contextLost: false,
+    };
+  }
+
+  let lensGL = initLensContext();
+  if (lensGL.mode === 'webgl') {
+    activeCanvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      if (lensGL && lensGL.mode === 'webgl') {
+        lensGL.contextLost = true;
+        lensGL.texReady = false;
+      }
+    });
+    activeCanvas.addEventListener('webglcontextrestored', () => {
+      lensGL = initLensContext();
+      srcTrackW = 0;
+    });
+  }
+
+  function uploadSourceTexture() {
+    if (!lensGL || lensGL.mode !== 'webgl') return;
+    const { gl, tex } = lensGL;
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, srcCanvas);
+    lensGL.texReady = true;
+  }
+
+  function rebuildSourceTexture(force = false) {
+    const trackRect = glassTabsEl.getBoundingClientRect();
+    const trackW = Math.round(trackRect.width || glassTabsEl.clientWidth || 0);
+    if (trackW <= 0) return false;
+    const trackH = Math.max(40, Math.round(trackRect.height || glassTabsEl.clientHeight || 58));
+    const palette = getPalette();
+    const badgeSig = badgeEl && !badgeEl.hidden ? badgeEl.textContent.trim() : '';
+    if (
+      !force &&
+      Math.abs(trackW - srcTrackW) <= 1 &&
+      Math.abs(trackH - srcTrackH) <= 1 &&
+      badgeSig === srcBadgeSig &&
+      palette.themeKey === srcThemeSig
+    ) {
+      return true;
+    }
+
+    srcDpr = Math.min(3, window.devicePixelRatio || 2);
+    srcTrackW = trackW;
+    srcTrackH = trackH;
+    srcBadgeSig = badgeSig;
+    srcThemeSig = palette.themeKey;
+    srcCanvas.width = Math.round(trackW * srcDpr);
+    srcCanvas.height = Math.round(trackH * srcDpr);
+
+    const ctx = srcCanvas.getContext('2d');
+    if (!ctx) return false;
+    ctx.setTransform(srcDpr, 0, 0, srcDpr, 0, 0);
+    ctx.clearRect(0, 0, trackW, trackH);
+
+    const prevScales = tabInners.map((el) => el.style.getPropertyValue('--mag'));
+    for (const el of tabInners) el.style.setProperty('--mag', '1');
+
+    for (let i = 0; i < tabBtns.length; i += 1) {
+      const btn = tabBtns[i];
+      const svg = btn.querySelector('svg');
+      const labelSpan = btn.querySelector('.tab-inner > span');
+      if (svg) {
+        const sr = svg.getBoundingClientRect();
+        if (sr.width > 0) {
+          const ix = sr.left - trackRect.left;
+          const iy = sr.top - trackRect.top;
+          const sx = sr.width / 24;
+          const sy = sr.height / 24;
+          ctx.save();
+          ctx.translate(ix, iy);
+          ctx.scale(sx, sy);
+          ctx.strokeStyle = palette.activeFg;
+          ctx.fillStyle = palette.activeFg;
+          ctx.lineWidth = 2.25;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          if (i === 0) {
+            ctx.stroke(new Path2D('M8 6H21 M8 12H21 M8 18H21'));
+            for (const cyPos of [6, 12, 18]) {
+              const dot = new Path2D();
+              dot.arc(3.5, cyPos, 1.1, 0, Math.PI * 2);
+              ctx.fill(dot);
+              ctx.stroke(dot);
+            }
+          } else {
+            ctx.stroke(new Path2D('M21.21 15.89A10 10 0 1 1 8 2.83'));
+            ctx.stroke(new Path2D('M22 12A10 10 0 0 0 12 2v10z'));
+          }
+          ctx.restore();
+        }
+      }
+      if (labelSpan) {
+        const lr = labelSpan.getBoundingClientRect();
+        if (lr.width > 0) {
+          const cs = window.getComputedStyle(labelSpan);
+          const tx = lr.left + lr.width / 2 - trackRect.left;
+          const ty = lr.top + lr.height / 2 - trackRect.top + 0.5;
+          ctx.save();
+          ctx.fillStyle = palette.activeFg;
+          ctx.font = `${cs.fontWeight || '700'} ${cs.fontSize || '11px'} ${cs.fontFamily}`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(labelSpan.textContent.trim(), tx, ty);
+          ctx.restore();
+        }
+      }
+    }
+
+    if (badgeEl && !badgeEl.hidden) {
+      const br = badgeEl.getBoundingClientRect();
+      if (br.width > 0) {
+        const bx = br.left - trackRect.left;
+        const by = br.top - trackRect.top;
+        const bw = br.width;
+        const bh = br.height;
+        const brRadius = bh / 2;
+        ctx.save();
+        ctx.fillStyle = palette.badgeBg;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, bw, bh, brRadius);
+        ctx.fill();
+        ctx.fillStyle = '#FFFFFF';
+        const bcs =
+          typeof window.getComputedStyle === 'function' ? window.getComputedStyle(badgeEl) : null;
+        ctx.font = bcs
+          ? `${bcs.fontWeight || '700'} ${bcs.fontSize || '10px'} ${bcs.fontFamily}`
+          : '700 10px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(badgeEl.textContent.trim(), bx + bw / 2, by + bh / 2 + 0.5);
+        ctx.restore();
+      }
+    }
+
+    for (let i = 0; i < tabInners.length; i += 1) {
+      if (prevScales[i]) tabInners[i].style.setProperty('--mag', prevScales[i]);
+      else tabInners[i].style.removeProperty('--mag');
+    }
+
+    if (lensGL.mode === '2d') {
+      srcImgDataCache = ctx.getImageData(0, 0, srcCanvas.width, srcCanvas.height);
+    } else {
+      srcImgDataCache = null;
+      uploadSourceTexture();
+    }
+    return true;
+  }
+
+  function render({ curW, curH, cx, cy, swell }) {
+    if (!lensGL || lensGL.contextLost || curW <= 0 || curH <= 0) return;
+    if (!rebuildSourceTexture(false)) return;
+
+    const palette = getPalette();
+    const dpr = Math.min(3, window.devicePixelRatio || 2);
+    const targetW = Math.max(2, Math.round(curW * dpr));
+    const targetH = Math.max(2, Math.round(curH * dpr));
+    if (activeCanvas.width !== targetW || activeCanvas.height !== targetH) {
+      activeCanvas.width = targetW;
+      activeCanvas.height = targetH;
+    }
+
+    if (lensGL.mode === 'webgl') {
+      if (!lensGL.texReady) uploadSourceTexture();
+      const { gl, prog } = lensGL;
+      gl.viewport(0, 0, targetW, targetH);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.useProgram(prog);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, lensGL.tex);
+      gl.uniform1i(lensGL.uSrc, 0);
+      gl.uniform2f(lensGL.uLensSize, curW, curH);
+      gl.uniform2f(lensGL.uTrackSize, srcTrackW || 291, srcTrackH || 58);
+      gl.uniform2f(lensGL.uCenter, cx, cy);
+      gl.uniform1f(lensGL.uSwell, swell);
+      gl.uniform4fv(lensGL.uTrackFill, palette.trackFill);
+      gl.uniform3fv(lensGL.uTrackTopRim, palette.trackTopRim);
+      gl.uniform3fv(lensGL.uTrackBotRim, palette.trackBotRim);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      return;
+    }
+
+    const ctx = lensGL.ctx2d;
+    if (!ctx || !srcImgDataCache) return;
+    const outImg = ctx.createImageData(targetW, targetH);
+    const out = outImg.data;
+    const src = srcImgDataCache.data;
+    const sw = srcImgDataCache.width;
+    const sh = srcImgDataCache.height;
+    const radius = curH * 0.5;
+    const halfSpine = Math.max(0, curW * 0.5 - radius);
+    const zoom = 1 + swell * 0.16;
+    const tw = srcTrackW || 291;
+    const th = srcTrackH || 58;
+    const tr = th * 0.5;
+    const tSpine = Math.max(0, tw * 0.5 - tr);
+    const [tfR, tfG, tfB, tfA] = palette.trackFill;
+    const [topR, topG, topB] = palette.trackTopRim;
+    const [botR, botG, botB] = palette.trackBotRim;
+
+    const sampleChan = (tx, ty, ch) => {
+      const sx = Math.round(tx * srcDpr);
+      const sy = Math.round(ty * srcDpr);
+      if (sx < 0 || sx >= sw || sy < 0 || sy >= sh) return [0, 0];
+      const idx = (sy * sw + sx) * 4;
+      return [src[idx + ch] / 255, src[idx + 3] / 255];
+    };
+
+    const smoothstep = (e0, e1, v) => {
+      const t = Math.max(0, Math.min(1, (v - e0) / (e1 - e0)));
+      return t * t * (3 - 2 * t);
+    };
+
+    const sampleTrack2D = (tx, ty) => {
+      const tpX = tx - tw * 0.5;
+      const tpY = ty - th * 0.5;
+      const tqX = tpX - Math.max(-tSpine, Math.min(tSpine, tpX));
+      const tDist = Math.hypot(tqX, tpY);
+      const fillMask = 1 - smoothstep(tr - 0.8, tr + 0.5, tDist);
+      if (fillMask <= 0.001) return [0, 0, 0, 0];
+      const rimMask =
+        smoothstep(tr - 2.0, tr - 0.9, tDist) * (1 - smoothstep(tr - 0.3, tr + 0.5, tDist));
+      const isTop = tpY < 0;
+      const topHint = isTop ? 0.44 : 0.28;
+      const trR = isTop ? topR : botR;
+      const trG = isTop ? topG : botG;
+      const trB = isTop ? topB : botB;
+      const mixAmt = rimMask * topHint * 1.45;
+      const rC = tfR + (trR - tfR) * mixAmt;
+      const gC = tfG + (trG - tfG) * mixAmt;
+      const bC = tfB + (trB - tfB) * mixAmt;
+      const a = Math.min(0.85, tfA * fillMask + rimMask * topHint);
+      return [rC, gC, bC, a];
+    };
+
+    for (let py = 0; py < targetH; py += 1) {
+      const ly = (py + 0.5) / dpr - curH * 0.5;
+      for (let px = 0; px < targetW; px += 1) {
+        const lx = (px + 0.5) / dpr - curW * 0.5;
+        const cxSpine = Math.max(-halfSpine, Math.min(halfSpine, lx));
+        const qx = lx - cxSpine;
+        const qy = ly;
+        const dist = Math.hypot(qx, qy);
+        const d = dist / Math.max(1, radius);
+        const inside = 1 - smoothstep(0.985, 1.005, d);
+        if (inside <= 0.001) continue;
+
+        const nx = dist > 0.0001 ? qx / dist : 0;
+        const ny = dist > 0.0001 ? qy / dist : 0;
+        const capWeight = smoothstep(0.14, 0.72, Math.abs(nx));
+        const bevelFan =
+          Math.pow(Math.max(0, Math.min(1, (d - 0.34) / 0.66)), 1.65) * capWeight * swell;
+        const topBotWeight = smoothstep(0.42, 0.90, Math.abs(ny)) * (1 - capWeight * 0.85);
+        const yNorm = Math.max(0, Math.min(1, Math.abs(ly) / Math.max(1, radius)));
+        const bevelY =
+          Math.pow(Math.max(0, Math.min(1, (yNorm - 0.36) / 0.64)), 1.75) *
+          topBotWeight *
+          swell;
+
+        const bx = cx + lx / zoom;
+        const by = cy + ly / zoom;
+        const pRx = bx - nx * 6 * bevelFan;
+        const pRy = by - ny * 6 * bevelFan + ny * 7.5 * bevelY;
+        const pGx = bx - nx * 11.5 * bevelFan;
+        const pGy = by - ny * 11.5 * bevelFan + ny * 10.5 * bevelY;
+        const pBx = bx - nx * 17 * bevelFan;
+        const pBy = by - ny * 17 * bevelFan + ny * 13.5 * bevelY;
+
+        const trackXRaw = cx + lx;
+        const nearLeftEnd = 1 - smoothstep(14.0, 46.0, trackXRaw);
+        const nearRightEnd = 1 - smoothstep(14.0, 46.0, tw - trackXRaw);
+        const endCapZone = Math.min(1, nearLeftEnd + nearRightEnd);
+        const trackPinch =
+          (2.2 + 3.2 * Math.pow(d, 1.35)) * smoothstep(0.22, 0.78, d) * swell;
+        const vertScale = 1 - capWeight * 0.55;
+
+        const mRx = -nx * 5 * bevelFan;
+        const mRy = -ny * 5 * bevelFan + ny * trackPinch * vertScale;
+        const mGx = -nx * 9.5 * bevelFan;
+        const mGy = -ny * 9.5 * bevelFan + ny * trackPinch * vertScale;
+        const mBx = -nx * 14 * bevelFan;
+        const mBy = -ny * 14 * bevelFan + ny * trackPinch * vertScale;
+
+        const eRx = nx * Math.max(0, trackPinch - 0.9);
+        const eRy = ny * Math.max(0, trackPinch - 0.9);
+        const eGx = nx * trackPinch;
+        const eGy = ny * trackPinch;
+        const eBx = nx * (trackPinch + 0.9);
+        const eBy = ny * (trackPinch + 0.9);
+
+        const tR = sampleTrack2D(cx + lx + mRx + (eRx - mRx) * endCapZone, cy + ly + mRy + (eRy - mRy) * endCapZone);
+        const tG = sampleTrack2D(cx + lx + mGx + (eGx - mGx) * endCapZone, cy + ly + mGy + (eGy - mGy) * endCapZone);
+        const tB = sampleTrack2D(cx + lx + mBx + (eBx - mBx) * endCapZone, cy + ly + mBy + (eBy - mBy) * endCapZone);
+        const tAlpha = Math.max(tR[3], tG[3], tB[3]);
+
+        const [sRr, sRa] = sampleChan(pRx, pRy, 0);
+        const [sGg, sGa] = sampleChan(pGx, pGy, 1);
+        const [sBb, sBa] = sampleChan(pBx, pBy, 2);
+        const iAlpha = Math.min(1, Math.max(sRa, sGa, sBa));
+
+        const rimBand = smoothstep(0.935, 0.99, d) * inside * swell;
+        const specAngle =
+          0.32 +
+          0.68 *
+            Math.pow(Math.max(0, Math.abs(ny) * 0.85 + Math.max(0, -nx) * 0.35), 1.3);
+        const rimMix = smoothstep(0.96, 0.992, d);
+        const rimBase = specAngle * rimBand * 0.42;
+        const rimR = (0.55 + (1 - 0.55) * rimMix) * rimBase;
+        const rimG = (0.9 + (1 - 0.9) * rimMix) * rimBase;
+        const rimB = rimBase;
+        const rimAlpha = rimBase;
+
+        const underR = tR[0] * tR[3] * (1 - sRa) + sRr * sRa;
+        const underG = tG[1] * tG[3] * (1 - sGa) + sGg * sGa;
+        const underB = tB[2] * tB[3] * (1 - sBa) + sBb * sBa;
+        const underAlpha = Math.min(1, iAlpha + tAlpha * (1 - iAlpha));
+
+        const rimFade = 1 - iAlpha * 0.5;
+        const premulR = (underR + rimR * rimFade) * inside;
+        const premulG = (underG + rimG * rimFade) * inside;
+        const premulB = (underB + rimB * rimFade) * inside;
+        const outAlpha = Math.min(1, Math.max(underAlpha, rimAlpha)) * inside;
+
+        const idx = (py * targetW + px) * 4;
+        if (outAlpha > 0.001) {
+          out[idx] = Math.min(255, Math.round((premulR / outAlpha) * 255));
+          out[idx + 1] = Math.min(255, Math.round((premulG / outAlpha) * 255));
+          out[idx + 2] = Math.min(255, Math.round((premulB / outAlpha) * 255));
+          out[idx + 3] = Math.min(255, Math.round(outAlpha * 255));
+        }
+      }
+    }
+    ctx.putImageData(outImg, 0, 0);
+  }
+
+  return {
+    invalidate() {
+      srcTrackW = 0;
+    },
+    render,
+  };
+}
+
+/**
  * 瀏覽器端 PWA UI 控制器（Variant A 純淨 Apple 原生體驗，Node 測試環境不會執行）。
  */
 function initBrowserApp() {
@@ -2793,8 +3399,11 @@ function initBrowserApp() {
     toastText: document.getElementById('toast-text'),
     toastUndoBtn: document.getElementById('toast-undo-btn'),
     glassTabs: document.getElementById('glass-tabs'),
+    glassTabsTrack: document.getElementById('glass-tabs-track'),
+    glassTabsBaseItems: document.getElementById('glass-tabs-base-items'),
     glassTabRest: document.getElementById('glass-tab-rest'),
     glassTabLens: document.getElementById('glass-tab-lens'),
+    lensCanvas: document.getElementById('lens-optics-canvas'),
     tabBtns: Array.from(document.querySelectorAll('.glass-tab-btn')),
     tabInners: Array.from(document.querySelectorAll('.glass-tab-btn .tab-inner')),
     navQueueBadge: document.getElementById('nav-queue-badge'),
@@ -3527,30 +4136,94 @@ function initBrowserApp() {
     swell: 0,
     vSwell: 0,
     targetSwell: 0,
+    deform: 0,
+    vDeform: 0,
     dragging: false,
     lastNow: 0,
     raf: 0,
     pulseTimer: 0,
   };
 
+  const lensRenderer = createDropletLensRenderer({
+    glassTabsEl: els.glassTabs,
+    lensCanvasEl: els.lensCanvas,
+    tabBtns: els.tabBtns,
+    tabInners: els.tabInners,
+    badgeEl: els.navQueueBadge,
+  });
+  let lastLensHoleSig = '';
+
   function paintDroplet() {
     if (!els.glassTabs || !els.glassTabLens) return;
-    const pct = (dropletPhys.x * 100).toFixed(3);
-    const speedStretch = Math.min(0.14, Math.abs(dropletPhys.vx) * 0.025);
-    const sx = 1 + dropletPhys.swell * 0.09 + speedStretch;
-    const sy = 1 + dropletPhys.swell * 0.24 - speedStretch * 0.14;
+    const trackW = els.glassTabs.clientWidth || 303;
+    const slotW = (trackW - 8) / 2;
+    const x = dropletPhys.x;
+    const swell = dropletPhys.swell;
+    const deform = dropletPhys.deform || 0;
+    const pct = (x * 100).toFixed(3);
 
     if (els.glassTabRest) {
       els.glassTabRest.style.transform = `translate3d(${pct}%, 0, 0)`;
-      els.glassTabRest.style.opacity = Math.max(0, 1 - dropletPhys.swell * 1.4).toFixed(3);
+      els.glassTabRest.style.opacity = Math.max(0, 1 - swell * 1.4).toFixed(3);
     }
-    els.glassTabLens.style.transform = `translate3d(${pct}%, 0, 0) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`;
-    els.glassTabLens.style.opacity = Math.min(1, Math.max(0, dropletPhys.swell * 1.45)).toFixed(3);
-    for (let i = 0; i < els.tabInners.length; i += 1) {
-      const inner = els.tabInners[i];
-      const prox = Math.max(0, 1 - Math.abs(dropletPhys.x - i) * 1.45);
-      inner.style.setProperty('--mag', (1 + prox * (0.03 + dropletPhys.swell * 0.06)).toFixed(4));
-      inner.style.setProperty('--lum', (1 + prox * (0.04 + dropletPhys.swell * 0.08)).toFixed(3));
+
+    if (prefersReducedMotion() || swell <= 0.015) {
+      els.glassTabLens.style.opacity = '0';
+      els.glassTabLens.removeAttribute('data-deform');
+      els.glassTabLens.removeAttribute('data-deform-state');
+      if (els.glassTabsBaseItems) els.glassTabsBaseItems.classList.remove('has-lens-cutout');
+      if (els.glassTabsTrack) els.glassTabsTrack.classList.remove('has-lens-cutout');
+      for (const inner of els.tabInners) {
+        inner.style.setProperty('--mag', '1');
+        inner.style.setProperty('--lum', '1');
+      }
+      return;
+    }
+
+    const deformX = 1 + deform * 0.15;
+    const deformY = 1 - deform * 0.14;
+    const curW = slotW * (1 + swell * 0.16) * deformX;
+    const curH = 50 * (1 + swell * 0.36) * deformY;
+    const cx = 4 + slotW * (0.5 + x);
+    const trackH = Math.max(40, els.glassTabs.clientHeight || 58);
+    const cy = trackH / 2;
+    const lensLeft = cx - curW / 2;
+    const lensTop = cy - curH / 2;
+
+    const deformState = deform > 0.12 ? 'stretch' : deform < -0.12 ? 'squash' : 'neutral';
+    els.glassTabLens.dataset.deform = deform.toFixed(3);
+    els.glassTabLens.dataset.deformState = deformState;
+    els.glassTabLens.style.width = `${curW.toFixed(2)}px`;
+    els.glassTabLens.style.height = `${curH.toFixed(2)}px`;
+    els.glassTabLens.style.transform = `translate3d(${lensLeft.toFixed(2)}px, ${lensTop.toFixed(2)}px, 0)`;
+    els.glassTabLens.style.opacity = Math.min(1, Math.max(0, swell * 1.55)).toFixed(3);
+
+    for (const inner of els.tabInners) {
+      inner.style.setProperty('--mag', '1');
+      inner.style.setProperty('--lum', '1');
+    }
+
+    if (lensRenderer) {
+      lensRenderer.render({ curW, curH, cx, cy, swell });
+    }
+
+    const hw = Math.max(10, curW);
+    const hh = Math.max(10, curH);
+    const hr = hh / 2;
+    const sig = `${hw.toFixed(0)}x${hh.toFixed(0)}`;
+    if (sig !== lastLensHoleSig) {
+      lastLensHoleSig = sig;
+      const holeSvg = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${hw.toFixed(1)} ${hh.toFixed(1)}'%3E%3Crect x='0' y='0' width='${hw.toFixed(1)}' height='${hh.toFixed(1)}' rx='${hr.toFixed(1)}' ry='${hr.toFixed(1)}' fill='%23000'/%3E%3C/svg%3E")`;
+      if (els.glassTabsBaseItems) els.glassTabsBaseItems.style.setProperty('--lens-hole-svg', holeSvg);
+      if (els.glassTabsTrack) els.glassTabsTrack.style.setProperty('--lens-hole-svg', holeSvg);
+    }
+    for (const maskedEl of [els.glassTabsBaseItems, els.glassTabsTrack]) {
+      if (!maskedEl) continue;
+      maskedEl.classList.add('has-lens-cutout');
+      maskedEl.style.setProperty('--hole-x', `${lensLeft.toFixed(2)}px`);
+      maskedEl.style.setProperty('--hole-y', `${lensTop.toFixed(2)}px`);
+      maskedEl.style.setProperty('--hole-w', `${hw.toFixed(2)}px`);
+      maskedEl.style.setProperty('--hole-h', `${hh.toFixed(2)}px`);
     }
   }
 
@@ -3565,6 +4238,8 @@ function initBrowserApp() {
     dropletPhys.vx = next.vx;
     dropletPhys.swell = next.swell;
     dropletPhys.vSwell = next.vSwell;
+    dropletPhys.deform = next.deform;
+    dropletPhys.vDeform = next.vDeform;
     paintDroplet();
     if (!next.settled) {
       dropletPhys.raf = window.requestAnimationFrame(stepDropletLoop);
@@ -3573,13 +4248,19 @@ function initBrowserApp() {
     }
   }
 
+  function resetDropletPhysics(xValue) {
+    dropletPhys.x = xValue;
+    dropletPhys.vx = 0;
+    dropletPhys.swell = 0;
+    dropletPhys.vSwell = 0;
+    dropletPhys.deform = 0;
+    dropletPhys.vDeform = 0;
+    paintDroplet();
+  }
+
   function kickDroplet(pulseSwell) {
     if (prefersReducedMotion()) {
-      dropletPhys.x = dropletPhys.dragging ? dropletPhys.dragTargetX : dropletPhys.targetX;
-      dropletPhys.vx = 0;
-      dropletPhys.swell = 0;
-      dropletPhys.vSwell = 0;
-      paintDroplet();
+      resetDropletPhysics(dropletPhys.dragging ? dropletPhys.dragTargetX : dropletPhys.targetX);
       return;
     }
     if (pulseSwell) {
@@ -3591,7 +4272,7 @@ function initBrowserApp() {
           dropletPhys.lastNow = 0;
           dropletPhys.raf = window.requestAnimationFrame(stepDropletLoop);
         }
-      }, 240);
+      }, 340);
     }
     if (!dropletPhys.raf) {
       dropletPhys.lastNow = 0;
@@ -3648,11 +4329,7 @@ function initBrowserApp() {
       window.clearTimeout(dropletPhys.pulseTimer);
       dropletPhys.pulseTimer = 0;
       dropletPhys.lastNow = 0;
-      dropletPhys.x = target;
-      dropletPhys.vx = 0;
-      dropletPhys.swell = 0;
-      dropletPhys.vSwell = 0;
-      paintDroplet();
+      resetDropletPhysics(target);
       if (els.pagerTrack) {
         void els.pagerTrack.offsetWidth;
         els.pagerTrack.classList.remove('is-dragging');
@@ -5504,6 +6181,21 @@ function initBrowserApp() {
         els.checkUpdateBtn.textContent = '檢查更新';
       }
     });
+  }
+
+  window.addEventListener('resize', () => {
+    if (lensRenderer) lensRenderer.invalidate();
+    paintDroplet();
+  });
+  if (typeof window.matchMedia === 'function') {
+    const darkMq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onThemeChange = () => {
+      if (lensRenderer) lensRenderer.invalidate();
+      paintDroplet();
+    };
+    if (typeof darkMq.addEventListener === 'function') {
+      darkMq.addEventListener('change', onThemeChange);
+    }
   }
 
   els.appVersion.textContent = `SheetFlow v${APP_VERSION}`;

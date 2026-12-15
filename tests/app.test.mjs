@@ -2632,3 +2632,63 @@ test('Slice V: computeSegmentedDragTarget resolves multi-tab drag thresholds, fl
   assert.equal(computeSegmentedDragTarget({ startIndex: 2, deltaX: -18, segmentWidth: 65, count: 5, velocityX: -0.35 }), 1);
   assert.equal(computeSegmentedDragTarget({ startIndex: 4, deltaX: 100, segmentWidth: 65, count: 5, velocityX: 0.5 }), 4);
 });
+
+test('Slice W: stepDropletSpring drives acceleration stretch (>0.12) and deceleration squash (<-0.12), clamping in [-1, 1]', () => {
+  let phys = {
+    x: 0,
+    vx: 0,
+    targetX: 1,
+    dragTargetX: 0,
+    swell: 0,
+    vSwell: 0,
+    targetSwell: 1,
+    deform: 0,
+    vDeform: 0,
+    dragging: false,
+  };
+  let maxDeform = -Infinity;
+  let minDeform = Infinity;
+  let peakAtStep = -1;
+  let troughAtStep = -1;
+  for (let i = 0; i < 45; i += 1) {
+    phys = stepDropletSpring(phys, 1 / 60);
+    assert.ok(phys.deform >= -1 && phys.deform <= 1, `deform out of [-1, 1] range: ${phys.deform}`);
+    if (phys.deform > maxDeform) {
+      maxDeform = phys.deform;
+      peakAtStep = i;
+    }
+    if (phys.deform < minDeform) {
+      minDeform = phys.deform;
+      troughAtStep = i;
+    }
+    if (i === 18) phys = { ...phys, targetSwell: 0 };
+  }
+  assert.ok(maxDeform > 0.12, `expected acceleration stretch deform > 0.12, got ${maxDeform}`);
+  assert.ok(minDeform < -0.12, `expected deceleration squash deform < -0.12, got ${minDeform}`);
+  assert.ok(peakAtStep < troughAtStep, `expected stretch peak (${peakAtStep}) before squash trough (${troughAtStep})`);
+
+  for (let i = 0; i < 120; i += 1) {
+    phys = stepDropletSpring(phys, 1 / 60);
+  }
+  assert.equal(phys.deform, 0);
+  assert.equal(phys.vDeform, 0);
+  assert.equal(phys.settled, true);
+
+  // Stationary press-hold produces zero deformation
+  let stationary = {
+    x: 0,
+    vx: 0,
+    targetX: 0,
+    dragTargetX: 0,
+    swell: 0,
+    vSwell: 0,
+    targetSwell: 1,
+    deform: 0,
+    vDeform: 0,
+    dragging: true,
+  };
+  for (let i = 0; i < 15; i += 1) {
+    stationary = stepDropletSpring(stationary, 1 / 60);
+    assert.equal(stationary.deform, 0);
+  }
+});

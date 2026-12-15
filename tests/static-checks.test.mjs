@@ -78,6 +78,8 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="pager-track"'));
   assert.ok(html.includes('id="glass-tab-lens"'));
   assert.ok(html.includes('id="glass-tabs-track"'));
+  assert.ok(html.includes('id="glass-tabs-base-items"'));
+  assert.ok(html.includes('id="lens-optics-canvas"'));
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('class="living-canvas"'), 'Obsidian Silver-Gray Silk living-canvas must be present');
   assert.ok(html.includes('class="canvas-wave-svg"'), 'SVG silk waves must be present');
@@ -175,6 +177,14 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   );
   assert.ok(css.includes('.status-safe-curtain'));
   assert.ok(css.includes('.glass-tabs-track'));
+  assert.ok(css.includes('.glass-tabs-base-items.has-lens-cutout'));
+  assert.ok(css.includes('.glass-tabs-track.has-lens-cutout'));
+  assert.ok(css.includes('.lens-optics-canvas'));
+  assert.match(
+    css,
+    /\.glass-tab-lens\s*\{[^}]*backdrop-filter:\s*blur\(2\.5px\)\s*saturate\(145%\)\s*brightness\(1\.04\)/s,
+    '.glass-tab-lens must match #glass-tabs-track 2.5px frosted blur continuity',
+  );
   assert.ok(css.includes('.glass-tab-rest'));
   assert.match(
     css,
