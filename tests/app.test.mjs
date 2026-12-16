@@ -32,6 +32,8 @@ import {
   formatNotePreview,
   formatDateDisplayLabel,
   buildCalendarMonthGrid,
+  buildCalendarYearRange,
+  resolveCalendarYearMonthSelection,
   getTransactionSyncBadge,
   stepDropletSpring,
   computeDropletVisualState,
@@ -3308,4 +3310,25 @@ test('Slice AD: pure analytics engine computes monthly/yearly KPIs, multi-dim br
   assert.equal(yearMarch.kpi.avgSubtitle, '已累積 3 個月');
   assert.equal(yearMarch.scopedTotal, 114000);
   assert.equal(ANALYTICS_DIM_PALETTE.length >= 6, true);
+});
+
+test('Slice AE: buildCalendarYearRange and resolveCalendarYearMonthSelection support quick year-month jump', () => {
+  const defaultYears = buildCalendarYearRange(2026);
+  assert.equal(defaultYears[0], 2031);
+  assert.equal(defaultYears[defaultYears.length - 1], 1996);
+  assert.equal(defaultYears.length, 36);
+
+  const distantPast = buildCalendarYearRange(2026, { selectedYear: 1985 });
+  assert.equal(distantPast[0], 2031);
+  assert.equal(distantPast[distantPast.length - 1], 1985);
+
+  const clamped = buildCalendarYearRange(1905, { selectedYear: 1850, pastYears: 20, futureYears: 2 });
+  assert.equal(clamped[0], 1907);
+  assert.equal(clamped[clamped.length - 1], 1900);
+
+  assert.equal(resolveCalendarYearMonthSelection('2026-12', { year: 2021 }), '2021-12');
+  assert.equal(resolveCalendarYearMonthSelection('2021-12', { month: 3 }), '2021-03');
+  assert.equal(resolveCalendarYearMonthSelection('2026-12', { year: 2018, month: 11 }), '2018-11');
+  assert.equal(resolveCalendarYearMonthSelection('2026-12', { month: 15 }), '2026-12');
+  assert.equal(resolveCalendarYearMonthSelection('2026-12', { year: 1899 }), '2026-12');
 });

@@ -453,7 +453,7 @@
               </section>
 
               <div class="version-footer">
-                <p id="app-version" class="app-version">SheetFlow v0.11.2.1</p>
+                <p id="app-version" class="app-version">SheetFlow v0.11.2.2</p>
                 <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
               </div>
             </div>
@@ -485,13 +485,20 @@
       <section class="ios-popup-card ios-calendar-card">
         <div class="cal-header">
           <button type="button" id="cal-prev-month-btn" class="cal-nav-btn" aria-label="上個月">‹</button>
-          <h3 id="cal-month-title" class="cal-month-title tabular">2026年 12月</h3>
+          <button type="button" id="cal-month-toggle-btn" class="cal-month-toggle-btn" aria-expanded="false" aria-label="快速選擇年份與月份">
+            <span id="cal-month-title" class="cal-month-title tabular">2026年 12月</span>
+            <svg class="cal-month-chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
           <button type="button" id="cal-next-month-btn" class="cal-nav-btn" aria-label="下個月">›</button>
         </div>
-        <div class="cal-weekdays" aria-hidden="true">
+        <div id="cal-weekdays" class="cal-weekdays" aria-hidden="true">
           <span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span>
         </div>
         <div id="cal-days-grid" class="cal-days-grid" role="grid" aria-label="日期選擇"></div>
+        <div id="cal-ym-picker" class="cal-ym-picker" role="group" aria-label="快速選擇年份與月份" hidden>
+          <div id="cal-year-list" class="cal-year-list" role="listbox" aria-label="選擇年份"></div>
+          <div id="cal-month-grid" class="cal-month-grid" role="listbox" aria-label="選擇月份"></div>
+        </div>
         <div class="cal-footer">
           <button type="button" id="cal-today-btn" class="cal-footer-btn">今天</button>
           <button type="button" id="cal-done-btn" class="cal-footer-btn is-bold">完成</button>

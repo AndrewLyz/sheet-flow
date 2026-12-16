@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.11.2.1';
+export const APP_VERSION = '0.11.2.2';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -343,6 +343,64 @@ export function buildCalendarMonthGrid(yearMonth) {
     label: `${year}年 ${month}月`,
     cells,
   };
+}
+
+const MIN_CALENDAR_YEAR = 1900;
+const MAX_CALENDAR_YEAR = 2999;
+
+/**
+ * 產生年分快速選擇清單（由近至遠遞減），並確保目前已選年分永遠包含在內且限制於 [1900, 2999]。
+ */
+export function buildCalendarYearRange(
+  anchorYear = new Date().getFullYear(),
+  { selectedYear = anchorYear, pastYears = 30, futureYears = 5 } = {},
+) {
+  const fallbackYear = new Date().getFullYear();
+  const clampYear = (y) =>
+    Math.max(MIN_CALENDAR_YEAR, Math.min(MAX_CALENDAR_YEAR, Math.trunc(Number(y) || fallbackYear)));
+  const anchor = clampYear(anchorYear);
+  const selected = clampYear(selectedYear);
+  const safePast = Math.max(0, Math.trunc(Number(pastYears) || 0));
+  const safeFuture = Math.max(0, Math.trunc(Number(futureYears) || 0));
+  const maxYear = clampYear(Math.max(anchor + safeFuture, selected));
+  const minYear = clampYear(Math.min(anchor - safePast, selected));
+  const years = [];
+  for (let y = maxYear; y >= minYear; y -= 1) {
+    years.push(y);
+  }
+  return years;
+}
+
+/**
+ * 依指定年或月更新 YYYY-MM；無效值將保留原年／月。
+ */
+export function resolveCalendarYearMonthSelection(
+  currentYearMonth,
+  { year = null, month = null } = {},
+) {
+  const safeYm = resolveYearMonth(currentYearMonth);
+  const [curYearStr, curMonthStr] = safeYm.split('-');
+  let nextYear = Number(curYearStr);
+  let nextMonth = Number(curMonthStr);
+
+  if (year !== null && year !== undefined) {
+    const parsedYear = Math.trunc(Number(year));
+    if (
+      Number.isFinite(parsedYear) &&
+      parsedYear >= MIN_CALENDAR_YEAR &&
+      parsedYear <= MAX_CALENDAR_YEAR
+    ) {
+      nextYear = parsedYear;
+    }
+  }
+  if (month !== null && month !== undefined) {
+    const parsedMonth = Math.trunc(Number(month));
+    if (Number.isFinite(parsedMonth) && parsedMonth >= 1 && parsedMonth <= 12) {
+      nextMonth = parsedMonth;
+    }
+  }
+
+  return `${nextYear}-${String(nextMonth).padStart(2, '0')}`;
 }
 
 export const MERCHANT_FREQ_WINDOW_DAYS = 14;
@@ -3866,6 +3924,7 @@ function initBrowserApp() {
     sheetDate: formatLocalDate(new Date()),
     sheetNote: '',
     calendarMonth: formatLocalDate(new Date()).slice(0, 7),
+    calendarViewMode: 'days', // 'days' | 'ym'
     toastTimer: null,
     pendingDeleteFlush: null,
     suppressTabClick: false,
@@ -3985,8 +4044,13 @@ function initBrowserApp() {
     dateModal: document.getElementById('date-modal'),
     calPrevMonthBtn: document.getElementById('cal-prev-month-btn'),
     calNextMonthBtn: document.getElementById('cal-next-month-btn'),
+    calMonthToggleBtn: document.getElementById('cal-month-toggle-btn'),
     calMonthTitle: document.getElementById('cal-month-title'),
+    calWeekdays: document.getElementById('cal-weekdays'),
     calDaysGrid: document.getElementById('cal-days-grid'),
+    calYmPicker: document.getElementById('cal-ym-picker'),
+    calYearList: document.getElementById('cal-year-list'),
+    calMonthGrid: document.getElementById('cal-month-grid'),
     calTodayBtn: document.getElementById('cal-today-btn'),
     calDoneBtn: document.getElementById('cal-done-btn'),
     editError: document.getElementById('edit-error'),
@@ -5657,17 +5721,87 @@ function initBrowserApp() {
   function selectCalendarDate(isoDate) {
     state.sheetDate = isoDate;
     state.calendarMonth = resolveYearMonth(isoDate);
+    state.calendarViewMode = 'days';
     renderCalendarModal();
     renderEditorSheet();
+  }
+
+  function renderCalendarYearMonthPicker(curYear, curMonth, todayYear, todayMonth) {
+    if (!els.calYearList || !els.calMonthGrid) return;
+    const years = buildCalendarYearRange(todayYear, { selectedYear: curYear });
+    els.calYearList.replaceChildren();
+    let selectedYearEl = null;
+
+    for (const y of years) {
+      const selected = y === curYear;
+      const btn = createEl('button', `cal-year-btn${selected ? ' is-selected' : ''}`, `${y}`);
+      btn.type = 'button';
+      btn.dataset.calYear = String(y);
+      btn.setAttribute('role', 'option');
+      btn.setAttribute('aria-selected', String(selected));
+      btn.addEventListener('click', () => {
+        state.calendarMonth = resolveCalendarYearMonthSelection(state.calendarMonth, { year: y });
+        renderCalendarModal();
+      });
+      if (selected) selectedYearEl = btn;
+      els.calYearList.appendChild(btn);
+    }
+
+    els.calMonthGrid.replaceChildren();
+    for (let m = 1; m <= 12; m += 1) {
+      const selected = m === curMonth;
+      const isTodayMonth = curYear === todayYear && m === todayMonth;
+      const cls = `cal-month-btn${selected ? ' is-selected' : ''}${isTodayMonth ? ' is-today' : ''}`;
+      const btn = createEl('button', cls, `${m}月`);
+      btn.type = 'button';
+      btn.dataset.calMonth = String(m);
+      btn.setAttribute('role', 'option');
+      btn.setAttribute('aria-selected', String(selected));
+      btn.addEventListener('click', () => {
+        state.calendarMonth = resolveCalendarYearMonthSelection(state.calendarMonth, { month: m });
+        state.calendarViewMode = 'days';
+        renderCalendarModal();
+      });
+      els.calMonthGrid.appendChild(btn);
+    }
+
+    if (selectedYearEl) {
+      const targetTop =
+        selectedYearEl.offsetTop -
+        (els.calYearList.clientHeight - selectedYearEl.offsetHeight) / 2;
+      els.calYearList.scrollTop = Math.max(0, targetTop);
+    }
   }
 
   function renderCalendarModal() {
     if (!els.calDaysGrid || !els.calMonthTitle) return;
     const grid = buildCalendarMonthGrid(state.calendarMonth);
     const today = formatLocalDate(new Date());
-    els.calMonthTitle.textContent = grid.label;
-    els.calDaysGrid.replaceChildren();
+    const [todayYear, todayMonth] = today.split('-').map(Number);
+    const isYmMode = state.calendarViewMode === 'ym';
 
+    els.calMonthTitle.textContent = grid.label;
+    if (els.calMonthToggleBtn) {
+      els.calMonthToggleBtn.classList.toggle('is-open', isYmMode);
+      els.calMonthToggleBtn.setAttribute('aria-expanded', String(isYmMode));
+    }
+    if (els.calPrevMonthBtn) {
+      els.calPrevMonthBtn.setAttribute('aria-label', isYmMode ? '上一年' : '上個月');
+    }
+    if (els.calNextMonthBtn) {
+      els.calNextMonthBtn.setAttribute('aria-label', isYmMode ? '下一年' : '下個月');
+    }
+
+    if (els.calWeekdays) els.calWeekdays.hidden = isYmMode;
+    els.calDaysGrid.hidden = isYmMode;
+    if (els.calYmPicker) els.calYmPicker.hidden = !isYmMode;
+
+    if (isYmMode) {
+      renderCalendarYearMonthPicker(grid.year, grid.month, todayYear, todayMonth);
+      return;
+    }
+
+    els.calDaysGrid.replaceChildren();
     for (const cell of grid.cells) {
       const classes = ['cal-day-btn'];
       if (!cell.inCurrentMonth) classes.push('is-outside');
@@ -5687,6 +5821,7 @@ function initBrowserApp() {
     if (!els.dateModal) return;
     closeSheetLedgerMenu();
     state.calendarMonth = resolveYearMonth(state.sheetDate);
+    state.calendarViewMode = 'days';
     renderCalendarModal();
     if (els.editDateBtn) els.editDateBtn.setAttribute('aria-expanded', 'true');
     els.dateModal.hidden = false;
@@ -6888,17 +7023,22 @@ function initBrowserApp() {
   if (els.editDateBtn) {
     els.editDateBtn.addEventListener('click', openDateModal);
   }
-  if (els.calPrevMonthBtn) {
-    els.calPrevMonthBtn.addEventListener('click', () => {
-      state.calendarMonth = shiftYearMonth(state.calendarMonth, -1);
+  const shiftCalendarModal = (dir) => {
+    const step = (state.calendarViewMode === 'ym' ? 12 : 1) * dir;
+    state.calendarMonth = shiftYearMonth(state.calendarMonth, step);
+    renderCalendarModal();
+  };
+  if (els.calMonthToggleBtn) {
+    els.calMonthToggleBtn.addEventListener('click', () => {
+      state.calendarViewMode = state.calendarViewMode === 'ym' ? 'days' : 'ym';
       renderCalendarModal();
     });
   }
+  if (els.calPrevMonthBtn) {
+    els.calPrevMonthBtn.addEventListener('click', () => shiftCalendarModal(-1));
+  }
   if (els.calNextMonthBtn) {
-    els.calNextMonthBtn.addEventListener('click', () => {
-      state.calendarMonth = shiftYearMonth(state.calendarMonth, 1);
-      renderCalendarModal();
-    });
+    els.calNextMonthBtn.addEventListener('click', () => shiftCalendarModal(1));
   }
   if (els.calTodayBtn) {
     els.calTodayBtn.addEventListener('click', () => selectCalendarDate(formatLocalDate(new Date())));

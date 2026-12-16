@@ -84,7 +84,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.11.2.1'));
+  assert.ok(html.includes('SheetFlow v0.11.2.2'));
   assert.ok(html.includes('id="analytics-scope-seg"'));
   assert.ok(html.includes('id="analytics-kpi-grid"'));
   assert.ok(html.includes('id="analytics-type-seg"'));
@@ -134,6 +134,10 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="cal-today-btn"'));
   assert.ok(html.includes('id="cal-done-btn"'));
   assert.ok(html.includes('id="cal-days-grid"'));
+  assert.ok(html.includes('id="cal-month-toggle-btn"'));
+  assert.ok(html.includes('id="cal-ym-picker"'));
+  assert.ok(html.includes('id="cal-year-list"'));
+  assert.ok(html.includes('id="cal-month-grid"'));
   assert.doesNotMatch(html, /<input[^>]*id="edit-date"[^>]*type="date"/i);
   assert.ok(html.includes('data-catalog-kind="ledgers"'));
   assert.ok(html.includes('data-catalog-kind="merchants"'));

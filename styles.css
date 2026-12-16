@@ -3212,6 +3212,97 @@ button:active:not(:disabled) {
   gap: 8px;
 }
 
+.cal-month-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  color: var(--text-primary);
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.cal-month-toggle-btn:hover {
+  background: var(--bg-surface);
+}
+
+.cal-month-toggle-btn.is-open {
+  background: var(--blue-tint);
+  color: var(--blue);
+}
+
+.cal-month-title {
+  line-height: 1;
+}
+
+.cal-month-chevron {
+  transition: transform 200ms var(--spring);
+  flex-shrink: 0;
+}
+
+.cal-month-toggle-btn.is-open .cal-month-chevron {
+  transform: rotate(180deg);
+}
+
+.cal-ym-picker {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 10px;
+  height: 260px;
+}
+
+.cal-year-list {
+  height: 100%;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-right: 6px;
+  border-right: 0.5px solid var(--separator);
+  scrollbar-width: none;
+}
+
+.cal-year-list::-webkit-scrollbar {
+  display: none;
+}
+
+.cal-year-btn {
+  height: 34px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.cal-month-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  height: 100%;
+}
+
+.cal-month-btn {
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+
 .cal-nav-btn {
   width: 32px;
   height: 32px;
@@ -3259,13 +3350,16 @@ button:active:not(:disabled) {
   opacity: 0.55;
 }
 
-.cal-day-btn.is-today:not(.is-selected) {
+.cal-day-btn.is-today:not(.is-selected),
+.cal-month-btn.is-today:not(.is-selected) {
   color: var(--blue);
   font-weight: 700;
   box-shadow: inset 0 0 0 1px var(--blue);
 }
 
-.cal-day-btn.is-selected {
+.cal-day-btn.is-selected,
+.cal-year-btn.is-selected,
+.cal-month-btn.is-selected {
   background: var(--blue);
   color: #FFFFFF;
   font-weight: 700;
