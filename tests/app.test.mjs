@@ -2910,18 +2910,24 @@ function hexToHsl(hex) {
   return { s, l };
 }
 
-test('Slice Z: CATEGORY_VISUALS uses a refined low-saturation palette with balanced contrast', () => {
+test('Slice Z: CATEGORY_VISUALS uses a balanced mid-saturation mineral palette', () => {
   const entries = Object.entries(CATEGORY_VISUALS);
   assert.ok(entries.length >= 10);
   for (const [name, vis] of entries) {
     const { s, l } = hexToHsl(vis.color);
     assert.ok(
-      s <= 0.36,
-      `Category "${name}" color ${vis.color} saturation ${s.toFixed(3)} exceeds 0.36 low-saturation threshold`,
+      s <= 0.56,
+      `Category "${name}" color ${vis.color} saturation ${s.toFixed(3)} exceeds 0.56 ceiling`,
     );
+    if (name !== '固定與其他' && name !== '其他') {
+      assert.ok(
+        s >= 0.35,
+        `Category "${name}" color ${vis.color} saturation ${s.toFixed(3)} below 0.35 floor`,
+      );
+    }
     assert.ok(
-      l >= 0.4 && l <= 0.56,
-      `Category "${name}" color ${vis.color} lightness ${l.toFixed(3)} must stay in [0.40, 0.56]`,
+      l >= 0.44 && l <= 0.56,
+      `Category "${name}" color ${vis.color} lightness ${l.toFixed(3)} must stay in [0.44, 0.56]`,
     );
   }
 });
