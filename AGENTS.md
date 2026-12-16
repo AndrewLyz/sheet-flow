@@ -26,6 +26,5 @@ When the user asks to push the project, complete all three steps in order:
 
 ## Browser verification
 
-- Use **`393×759`** (iPhone 15 Pro `393×852` minus its real Standalone PWA safe areas: `59px` top Dynamic Island + `34px` bottom Home Indicator) as the primary viewport for UI verification, previews, and final screenshots, with `375×667` as the secondary compact check.
-- Settle the preview tab at `393×759` on the main Ledger view unless the user asks for another state.
-- For 1:1 desktop preview in browser tabs, use `preview.html` (renders `./index.html?safeArea=iphone15pro` at `393×852` inside an iPhone 15 Pro frame with simulated `59px` / `34px` safe areas).
+- Always render user-facing previews and final settled screenshots through **`preview.html`** (renders `./index.html?safeArea=iphone15pro` at `393×852` inside an iPhone 15 Pro phone bezel with simulated `59px` Dynamic Island and `34px` Home Indicator safe areas) on a desktop viewport framing the full bezel (e.g. `1024×960` or `1280×960`).
+- Use **`393×759`** (and `375×667` compact check) when asserting direct `index.html` responsive bounds, then settle the preview tab on `preview.html` showing the main Ledger view unless the user asks for another state.
