@@ -5,6 +5,7 @@ import {
   EXPENSE_CATEGORIES,
   INCOME_CATEGORIES,
   PAYMENT_METHODS,
+  CATEGORY_VISUALS,
   MASTER_LEDGER_NAME,
   DEFAULT_LEDGER_NAME,
   DEFAULT_LEDGERS,
@@ -2893,4 +2894,34 @@ test('Slice Y: supports 0-dollar transactions for create, edit, month totals/bre
   assert.equal(editSyncRes.ok, true);
   assert.equal(posted[1].action, 'update');
   assert.equal(posted[1].transaction.amount, 0);
+});
+
+function hexToHsl(hex) {
+  const m = /^#([0-9a-f]{6})$/i.exec(String(hex || ''));
+  assert.ok(m, `Expected 6-digit hex color, got ${hex}`);
+  const r = parseInt(m[1].slice(0, 2), 16) / 255;
+  const g = parseInt(m[1].slice(2, 4), 16) / 255;
+  const b = parseInt(m[1].slice(4, 6), 16) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  const d = max - min;
+  const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+  return { s, l };
+}
+
+test('Slice Z: CATEGORY_VISUALS uses a refined low-saturation palette with balanced contrast', () => {
+  const entries = Object.entries(CATEGORY_VISUALS);
+  assert.ok(entries.length >= 10);
+  for (const [name, vis] of entries) {
+    const { s, l } = hexToHsl(vis.color);
+    assert.ok(
+      s <= 0.36,
+      `Category "${name}" color ${vis.color} saturation ${s.toFixed(3)} exceeds 0.36 low-saturation threshold`,
+    );
+    assert.ok(
+      l >= 0.4 && l <= 0.56,
+      `Category "${name}" color ${vis.color} lightness ${l.toFixed(3)} must stay in [0.40, 0.56]`,
+    );
+  }
 });
