@@ -33,6 +33,7 @@ import {
   buildCalendarMonthGrid,
   getTransactionSyncBadge,
   stepDropletSpring,
+  computeDropletVisualState,
   createLedgerStore,
   createSyncEngine,
 } from '../app.js';
@@ -2691,4 +2692,65 @@ test('Slice W: stepDropletSpring drives acceleration stretch (>0.12) and deceler
     stationary = stepDropletSpring(stationary, 1 / 60);
     assert.equal(stationary.deform, 0);
   }
+});
+
+test('Slice X: computeDropletVisualState guarantees lensOpacity === 1 whenever cutoutActive is true (no press bleed-through)', () => {
+  // At rest (swell <= 0.015): lens inactive, no cutout, rest pill visible
+  const atRest = computeDropletVisualState({
+    x: 0,
+    swell: 0.01,
+    deform: 0,
+    trackW: 220,
+    trackH: 58,
+    reducedMotion: false,
+  });
+  assert.equal(atRest.active, false);
+  assert.equal(atRest.cutoutActive, false);
+  assert.equal(atRest.lensOpacity, 0);
+  assert.equal(atRest.restOpacity, 1);
+
+  // Reduced motion stays inactive even with swell > 0.015
+  const reduced = computeDropletVisualState({
+    x: 1,
+    swell: 0.8,
+    deform: 0.5,
+    trackW: 220,
+    trackH: 58,
+    reducedMotion: true,
+  });
+  assert.equal(reduced.active, false);
+  assert.equal(reduced.cutoutActive, false);
+  assert.equal(reduced.lensOpacity, 0);
+  assert.equal(reduced.restOpacity, 1);
+
+  // Press-down frame 1 (tiny initial swell = 0.04): cutout punches hole, so lens container MUST already be opaque (1)
+  const pressFrame1 = computeDropletVisualState({
+    x: 0,
+    swell: 0.04,
+    deform: 0,
+    trackW: 220,
+    trackH: 58,
+    reducedMotion: false,
+  });
+  assert.equal(pressFrame1.active, true);
+  assert.equal(pressFrame1.cutoutActive, true);
+  assert.equal(pressFrame1.lensOpacity, 1);
+  assert.ok(pressFrame1.rimOpacity > 0 && pressFrame1.rimOpacity < 0.2);
+
+  // Mid-glide full swell + stretch deformation
+  const midDrag = computeDropletVisualState({
+    x: 0.5,
+    swell: 1,
+    deform: 0.4,
+    trackW: 220,
+    trackH: 58,
+    reducedMotion: false,
+  });
+  assert.equal(midDrag.active, true);
+  assert.equal(midDrag.cutoutActive, true);
+  assert.equal(midDrag.lensOpacity, 1);
+  assert.equal(midDrag.rimOpacity, 1);
+  assert.equal(midDrag.deformState, 'stretch');
+  assert.equal(midDrag.cy, 29);
+  assert.ok(midDrag.curW > midDrag.curH);
 });

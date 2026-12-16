@@ -1310,14 +1310,15 @@ button:active:not(:disabled) {
 /* CRITICAL: Non-Backdrop-Root container so top-layer #glass-tab-lens floats & overflows cleanly */
 .glass-tabs {
   position: relative;
-  flex: 1;
+  flex: 0 0 auto;
+  width: clamp(196px, 56vw, 224px);
   height: 58px;
   padding: 4px;
   border-radius: 999px;
   display: grid;
   grid-template-columns: 1fr 1fr;
   align-items: center;
-  touch-action: pan-y;
+  touch-action: none;
   user-select: none;
   cursor: grab;
   overflow: visible !important;
@@ -1327,13 +1328,22 @@ button:active:not(:disabled) {
   cursor: grabbing;
 }
 
+.glass-tabs-backdrop {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: transparent;
+  backdrop-filter: blur(2.5px) saturate(145%) brightness(1.04);
+  -webkit-backdrop-filter: blur(2.5px) saturate(145%) brightness(1.04);
+  z-index: 0;
+  pointer-events: none;
+}
+
 .glass-tabs-track {
   position: absolute;
   inset: 0;
   border-radius: 999px;
   background: var(--tab-track-bg);
-  backdrop-filter: blur(2.5px) saturate(145%) brightness(1.04);
-  -webkit-backdrop-filter: blur(2.5px) saturate(145%) brightness(1.04);
   box-shadow: var(--shadow-glass);
   z-index: 1;
   pointer-events: none;
@@ -1366,16 +1376,42 @@ button:active:not(:disabled) {
 
 .glass-tabs-base-items.has-lens-cutout,
 .glass-tabs-track.has-lens-cutout {
-  -webkit-mask-image: var(--lens-hole-svg), linear-gradient(#000 0 0);
-  mask-image: var(--lens-hole-svg), linear-gradient(#000 0 0);
-  -webkit-mask-position: var(--hole-x, 0px) var(--hole-y, 0px), 0 0;
-  mask-position: var(--hole-x, 0px) var(--hole-y, 0px), 0 0;
-  -webkit-mask-size: var(--hole-w, 0px) var(--hole-h, 0px), 100% 100%;
-  mask-size: var(--hole-w, 0px) var(--hole-h, 0px), 100% 100%;
-  -webkit-mask-repeat: no-repeat, no-repeat;
-  mask-repeat: no-repeat, no-repeat;
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
+  --hr: calc(var(--hole-h, 0px) / 2);
+  --hcw: max(0px, calc(var(--hole-w, 0px) - var(--hole-h, 0px)));
+  -webkit-mask-image:
+    linear-gradient(#000 0 0),
+    radial-gradient(circle closest-side, #000 98.5%, transparent 100%),
+    linear-gradient(#000 0 0),
+    radial-gradient(circle closest-side, #000 98.5%, transparent 100%);
+  mask-image:
+    linear-gradient(#000 0 0),
+    radial-gradient(circle closest-side, #000 98.5%, transparent 100%),
+    linear-gradient(#000 0 0),
+    radial-gradient(circle closest-side, #000 98.5%, transparent 100%);
+  -webkit-mask-position:
+    0 0,
+    var(--hole-x, 0px) var(--hole-y, 0px),
+    calc(var(--hole-x, 0px) + var(--hr) - 1px) var(--hole-y, 0px),
+    calc(var(--hole-x, 0px) + var(--hcw)) var(--hole-y, 0px);
+  mask-position:
+    0 0,
+    var(--hole-x, 0px) var(--hole-y, 0px),
+    calc(var(--hole-x, 0px) + var(--hr) - 1px) var(--hole-y, 0px),
+    calc(var(--hole-x, 0px) + var(--hcw)) var(--hole-y, 0px);
+  -webkit-mask-size:
+    100% 100%,
+    var(--hole-h, 0px) var(--hole-h, 0px),
+    calc(var(--hcw) + 2px) var(--hole-h, 0px),
+    var(--hole-h, 0px) var(--hole-h, 0px);
+  mask-size:
+    100% 100%,
+    var(--hole-h, 0px) var(--hole-h, 0px),
+    calc(var(--hcw) + 2px) var(--hole-h, 0px),
+    var(--hole-h, 0px) var(--hole-h, 0px);
+  -webkit-mask-repeat: no-repeat, no-repeat, no-repeat, no-repeat;
+  mask-repeat: no-repeat, no-repeat, no-repeat, no-repeat;
+  -webkit-mask-composite: source-out, source-over, source-over;
+  mask-composite: subtract, add, add;
 }
 
 .glass-tab-lens {
@@ -1387,12 +1423,11 @@ button:active:not(:disabled) {
   border-radius: 999px;
   overflow: hidden;
   background: transparent;
-  -webkit-backdrop-filter: blur(2.5px) saturate(145%) brightness(1.04);
-  backdrop-filter: blur(2.5px) saturate(145%) brightness(1.04);
   box-shadow: var(--droplet-shadow);
   z-index: 6;
   opacity: 0;
   pointer-events: none;
+  contain: layout style;
   will-change: transform, opacity;
 }
 
@@ -1418,6 +1453,7 @@ button:active:not(:disabled) {
   -webkit-mask-composite: xor;
   mask-composite: exclude;
   pointer-events: none;
+  opacity: var(--lens-swell, 1);
   z-index: 4;
 }
 
@@ -1432,6 +1468,7 @@ button:active:not(:disabled) {
   -webkit-mask-composite: xor;
   mask-composite: exclude;
   pointer-events: none;
+  opacity: var(--lens-swell, 1);
   z-index: 5;
 }
 

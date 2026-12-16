@@ -74,3 +74,14 @@
 3. **加減速驅動的液態擠壓拉伸（`stepDropletSpring`）**：
    - 依水平速度微分 `speedAccel` 驅動阻尼形變狀態 `deform`（限制於 `[-1, 1]`）：加速呈 `細長`（`deformX > 1, deformY < 1`）、減速呈 `寬短`（`deformX < 1, deformY > 1`），停靠後完全回穩並移除挖空遮罩。
 4. **原型回收**：Validated decision 已整合至正式碼並移除 `preview-lens-optics.html`。
+
+---
+
+## v0.11.0.6 修訂補充（iOS Safari 零閃爍與緊湊膠囊寬度）
+
+1. **膠囊寬度精簡（`#glass-tabs`）**：由撐滿剩餘寬度的 `flex: 1` 改為固定緊湊寬度 `flex: 0 0 auto; width: clamp(196px, 56vw, 224px);`，並設定 `touch-action: none` 避免 iOS 手指橫移搶手勢。
+2. **消除 iOS Safari 滑動閃爍與按下瞬間透字（Root-Cause Fix）**：
+   - **分離靜態模糊層 `#glass-tabs-backdrop`**：於 `#glass-tabs` 底層新增永不被遮罩、永遠存在且尺寸不動的 `#glass-tabs-backdrop` 負責 `backdrop-filter: blur(2.5px) saturate(145%) brightness(1.04)`；同步移除 `#glass-tabs-track` 與 `#glass-tab-lens` 的 `backdrop-filter`，避免 iOS CoreAnimation `CABackdropLayer` 在動態遮罩或動態縮放上反覆重建造成閃爍。
+   - **純 CSS 四層漸層膠囊遮罩**：`.glass-tabs-track.has-lens-cutout` 與 `.glass-tabs-base-items.has-lens-cutout` 改以四層同步漸層與 `mask-composite: subtract, add, add`（`-webkit-mask-composite: source-out, source-over, source-over`）直接吃 `--hole-x/y/w/h` CSS 變數，徹底移除每幀重算 `data:image/svg+xml` 的非同步解碼空白。
+   - **固定 WebGL 畫布尺寸＋`preserveDrawingBuffer: true`**：WebGL 畫布尺寸僅於視窗／DPR 初始化或追蹤變動時配置固定最大尺寸，禁止在動畫 `render()` 內更動 `activeCanvas.width/height`；並於啟動及主題／視窗切換後預熱貼圖（`warmup()`）。
+   - **按下第一幀防透字契約（`computeDropletVisualState`）**：強制在 `cutoutActive === true` 的每一幀維持 `#glass-tab-lens` 容器 `opacity === 1`，僅讓高光偽元素 `--lens-swell` 隨 `swell` 漸變淡入，確保挖空底層瞬間水滴已完整覆蓋。

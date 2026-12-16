@@ -77,10 +77,12 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.equal(html.includes('ptr-indicator'), false, 'Pull-to-refresh must be disabled');
   assert.ok(html.includes('id="pager-track"'));
   assert.ok(html.includes('id="glass-tab-lens"'));
+  assert.ok(html.includes('id="glass-tabs-backdrop"'));
   assert.ok(html.includes('id="glass-tabs-track"'));
   assert.ok(html.includes('id="glass-tabs-base-items"'));
   assert.ok(html.includes('id="lens-optics-canvas"'));
   assert.ok(html.includes('id="glass-tab-rest"'));
+  assert.ok(html.includes('SheetFlow v0.11.0.6'));
   assert.ok(html.includes('class="living-canvas"'), 'Obsidian Silver-Gray Silk living-canvas must be present');
   assert.ok(html.includes('class="canvas-wave-svg"'), 'SVG silk waves must be present');
   assert.ok(html.includes('id="sf-silver-a"'), 'Silver silk SVG gradients must be present');
@@ -176,15 +178,41 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
     '.segmented-thumb width must align identically across 2, 3, and 5 segments via --seg-count',
   );
   assert.ok(css.includes('.status-safe-curtain'));
+  assert.ok(css.includes('.glass-tabs-backdrop'));
   assert.ok(css.includes('.glass-tabs-track'));
-  assert.ok(css.includes('.glass-tabs-base-items.has-lens-cutout'));
-  assert.ok(css.includes('.glass-tabs-track.has-lens-cutout'));
-  assert.ok(css.includes('.lens-optics-canvas'));
   assert.match(
     css,
-    /\.glass-tab-lens\s*\{[^}]*backdrop-filter:\s*blur\(2\.5px\)\s*saturate\(145%\)\s*brightness\(1\.04\)/s,
-    '.glass-tab-lens must match #glass-tabs-track 2.5px frosted blur continuity',
+    /\.glass-tabs\s*\{[^}]*flex:\s*0\s+0\s+auto;[^}]*width:\s*clamp\(196px,\s*56vw,\s*224px\)/s,
+    '.glass-tabs must use compact clamp width instead of flex: 1',
   );
+  assert.match(
+    css,
+    /\.glass-tabs\s*\{[^}]*touch-action:\s*none/s,
+    '.glass-tabs must use touch-action: none to avoid iOS horizontal drag hijacking/flicker',
+  );
+  assert.match(
+    css,
+    /\.glass-tabs-backdrop\s*\{[^}]*backdrop-filter:\s*blur\(2\.5px\)\s*saturate\(145%\)\s*brightness\(1\.04\)/s,
+    '.glass-tabs-backdrop must hold the static 2.5px frosted blur layer',
+  );
+  assert.doesNotMatch(
+    css,
+    /\.glass-tabs-track\s*\{[^}]*backdrop-filter:/s,
+    '.glass-tabs-track must not carry backdrop-filter while masked with has-lens-cutout',
+  );
+  assert.doesNotMatch(
+    css,
+    /\.glass-tab-lens\s*\{[^}]*backdrop-filter:/s,
+    '.glass-tab-lens must not carry backdrop-filter over static .glass-tabs-backdrop',
+  );
+  assert.ok(css.includes('.glass-tabs-base-items.has-lens-cutout'));
+  assert.ok(css.includes('.glass-tabs-track.has-lens-cutout'));
+  assert.ok(
+    css.includes('mask-composite: subtract, add, add'),
+    'Cutout mask must use synchronous pure-CSS 4-gradient capsule math without SVG data URIs',
+  );
+  assert.equal(css.includes('--lens-hole-svg'), false, 'Per-frame SVG mask variable --lens-hole-svg must be removed');
+  assert.ok(css.includes('.lens-optics-canvas'));
   assert.ok(css.includes('.glass-tab-rest'));
   assert.match(
     css,
@@ -227,6 +255,22 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
     'styles.css must define --safe-top and --safe-bottom overrides for iPhone 15 Pro preview',
   );
   assert.match(appSource, /safeArea[\s\S]*iphone15pro[\s\S]*preview-iphone15pro/);
+  assert.equal(appSource.includes('--lens-hole-svg'), false, 'app.js must not generate per-frame --lens-hole-svg data URIs');
+  assert.equal(appSource.includes('lastLensHoleSig'), false, 'app.js must not cache per-frame SVG hole signatures');
+  assert.match(
+    appSource,
+    /getContext\('webgl',\s*\{[^}]*preserveDrawingBuffer:\s*true/s,
+    'WebGL droplet context must enable preserveDrawingBuffer: true to prevent IOSurface flicker',
+  );
+  const renderWebglBlock = appSource.match(
+    /function render\(\{ curW, curH, cx, cy, swell \}\)[\s\S]*?if \(lensGL\.mode === 'webgl'\) \{[\s\S]*?return;\s*\}/,
+  );
+  assert.ok(renderWebglBlock, 'render() must handle WebGL branch explicitly');
+  assert.equal(
+    renderWebglBlock[0].includes('activeCanvas.width ='),
+    false,
+    'WebGL branch in render() must never mutate canvas dimensions per-frame',
+  );
 
   assert.equal(fs.existsSync(path.join(ROOT, 'preview.html')), true, 'preview.html must exist');
   const previewHtml = readText('preview.html');

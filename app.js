@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.11.0.5';
+export const APP_VERSION = '0.11.0.6';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -2439,6 +2439,75 @@ export function stepDropletSpring(phys, dt = 1 / 60) {
   };
 }
 
+/**
+ * 計算液態水滴切換每一幀的幾何與不透明度狀態：
+ * 一旦啟動挖空（cutoutActive），水滴容器即刻維持不透明（lensOpacity === 1），
+ * 防止按下第一幀尚未升滿前穿透顯示底部文字；邊框反光則由 rimOpacity 隨 swell 平滑淡入。
+ */
+export function computeDropletVisualState({
+  x = 0,
+  swell = 0,
+  deform = 0,
+  trackW = 220,
+  trackH = 58,
+  reducedMotion = false,
+} = {}) {
+  const safeTrackW = Math.max(80, Number(trackW) || 220);
+  const safeTrackH = Math.max(40, Number(trackH) || 58);
+  const slotW = (safeTrackW - 8) / 2;
+  const safeX = Number(x) || 0;
+  const safeSwell = Math.max(0, Number(swell) || 0);
+  const safeDeform = Math.max(-1, Math.min(1, Number(deform) || 0));
+  const cy = safeTrackH / 2;
+  const cx = 4 + slotW * (0.5 + safeX);
+
+  if (reducedMotion || safeSwell <= 0.015) {
+    return {
+      active: false,
+      cutoutActive: false,
+      lensOpacity: 0,
+      restOpacity: 1,
+      rimOpacity: 0,
+      x: safeX,
+      swell: safeSwell,
+      deform: 0,
+      deformState: 'neutral',
+      curW: slotW,
+      curH: 50,
+      cx,
+      cy,
+      lensLeft: 4 + slotW * safeX,
+      lensTop: (safeTrackH - 50) / 2,
+    };
+  }
+
+  const deformX = 1 + safeDeform * 0.15;
+  const deformY = 1 - safeDeform * 0.14;
+  const curW = slotW * (1 + safeSwell * 0.16) * deformX;
+  const curH = 50 * (1 + safeSwell * 0.36) * deformY;
+  const lensLeft = cx - curW / 2;
+  const lensTop = cy - curH / 2;
+  const deformState = safeDeform > 0.12 ? 'stretch' : safeDeform < -0.12 ? 'squash' : 'neutral';
+
+  return {
+    active: true,
+    cutoutActive: true,
+    lensOpacity: 1,
+    restOpacity: Math.max(0, 1 - safeSwell * 2.2),
+    rimOpacity: Math.min(1, Math.max(0, safeSwell * 1.45)),
+    x: safeX,
+    swell: safeSwell,
+    deform: safeDeform,
+    deformState,
+    curW,
+    curH,
+    cx,
+    cy,
+    lensLeft,
+    lensTop,
+  };
+}
+
 function prefersReducedMotion() {
   return (
     typeof window !== 'undefined' &&
@@ -2780,6 +2849,7 @@ function createDropletLensRenderer({
       alpha: true,
       premultipliedAlpha: true,
       antialias: true,
+      preserveDrawingBuffer: true,
     });
     if (!gl) return { mode: '2d', ctx2d: activeCanvas.getContext('2d') };
 
@@ -3107,6 +3177,12 @@ function createDropletLensRenderer({
       srcImgDataCache = ctx.getImageData(0, 0, srcCanvas.width, srcCanvas.height);
     } else {
       srcImgDataCache = null;
+      const maxLensW = Math.max(2, Math.ceil(((trackW - 8) / 2) * 1.38 * srcDpr));
+      const maxLensH = Math.max(2, Math.ceil(50 * 1.62 * srcDpr));
+      if (activeCanvas.width !== maxLensW || activeCanvas.height !== maxLensH) {
+        activeCanvas.width = maxLensW;
+        activeCanvas.height = maxLensH;
+      }
       uploadSourceTexture();
     }
     return true;
@@ -3117,18 +3193,10 @@ function createDropletLensRenderer({
     if (!rebuildSourceTexture(false)) return;
 
     const palette = getPalette();
-    const dpr = Math.min(3, window.devicePixelRatio || 2);
-    const targetW = Math.max(2, Math.round(curW * dpr));
-    const targetH = Math.max(2, Math.round(curH * dpr));
-    if (activeCanvas.width !== targetW || activeCanvas.height !== targetH) {
-      activeCanvas.width = targetW;
-      activeCanvas.height = targetH;
-    }
-
     if (lensGL.mode === 'webgl') {
       if (!lensGL.texReady) uploadSourceTexture();
       const { gl, prog } = lensGL;
-      gl.viewport(0, 0, targetW, targetH);
+      gl.viewport(0, 0, activeCanvas.width, activeCanvas.height);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.useProgram(prog);
@@ -3136,7 +3204,7 @@ function createDropletLensRenderer({
       gl.bindTexture(gl.TEXTURE_2D, lensGL.tex);
       gl.uniform1i(lensGL.uSrc, 0);
       gl.uniform2f(lensGL.uLensSize, curW, curH);
-      gl.uniform2f(lensGL.uTrackSize, srcTrackW || 291, srcTrackH || 58);
+      gl.uniform2f(lensGL.uTrackSize, srcTrackW || 220, srcTrackH || 58);
       gl.uniform2f(lensGL.uCenter, cx, cy);
       gl.uniform1f(lensGL.uSwell, swell);
       gl.uniform4fv(lensGL.uTrackFill, palette.trackFill);
@@ -3148,6 +3216,13 @@ function createDropletLensRenderer({
 
     const ctx = lensGL.ctx2d;
     if (!ctx || !srcImgDataCache) return;
+    const dpr = Math.min(3, window.devicePixelRatio || 2);
+    const targetW = Math.max(2, Math.round(curW * dpr));
+    const targetH = Math.max(2, Math.round(curH * dpr));
+    if (activeCanvas.width !== targetW || activeCanvas.height !== targetH) {
+      activeCanvas.width = targetW;
+      activeCanvas.height = targetH;
+    }
     const outImg = ctx.createImageData(targetW, targetH);
     const out = outImg.data;
     const src = srcImgDataCache.data;
@@ -3300,6 +3375,9 @@ function createDropletLensRenderer({
   }
 
   return {
+    warmup() {
+      rebuildSourceTexture(false);
+    },
     invalidate() {
       srcTrackW = 0;
     },
@@ -4151,24 +4229,29 @@ function initBrowserApp() {
     tabInners: els.tabInners,
     badgeEl: els.navQueueBadge,
   });
-  let lastLensHoleSig = '';
 
   function paintDroplet() {
     if (!els.glassTabs || !els.glassTabLens) return;
-    const trackW = els.glassTabs.clientWidth || 303;
-    const slotW = (trackW - 8) / 2;
-    const x = dropletPhys.x;
-    const swell = dropletPhys.swell;
-    const deform = dropletPhys.deform || 0;
-    const pct = (x * 100).toFixed(3);
+    const trackW = els.glassTabs.clientWidth || 220;
+    const trackH = Math.max(40, els.glassTabs.clientHeight || 58);
+    const v = computeDropletVisualState({
+      x: dropletPhys.x,
+      swell: dropletPhys.swell,
+      deform: dropletPhys.deform,
+      trackW,
+      trackH,
+      reducedMotion: prefersReducedMotion(),
+    });
+    const pct = (v.x * 100).toFixed(3);
 
     if (els.glassTabRest) {
       els.glassTabRest.style.transform = `translate3d(${pct}%, 0, 0)`;
-      els.glassTabRest.style.opacity = Math.max(0, 1 - swell * 1.4).toFixed(3);
+      els.glassTabRest.style.opacity = v.restOpacity.toFixed(3);
     }
 
-    if (prefersReducedMotion() || swell <= 0.015) {
+    if (!v.active) {
       els.glassTabLens.style.opacity = '0';
+      els.glassTabLens.style.setProperty('--lens-swell', '0');
       els.glassTabLens.removeAttribute('data-deform');
       els.glassTabLens.removeAttribute('data-deform-state');
       if (els.glassTabsBaseItems) els.glassTabsBaseItems.classList.remove('has-lens-cutout');
@@ -4180,23 +4263,13 @@ function initBrowserApp() {
       return;
     }
 
-    const deformX = 1 + deform * 0.15;
-    const deformY = 1 - deform * 0.14;
-    const curW = slotW * (1 + swell * 0.16) * deformX;
-    const curH = 50 * (1 + swell * 0.36) * deformY;
-    const cx = 4 + slotW * (0.5 + x);
-    const trackH = Math.max(40, els.glassTabs.clientHeight || 58);
-    const cy = trackH / 2;
-    const lensLeft = cx - curW / 2;
-    const lensTop = cy - curH / 2;
-
-    const deformState = deform > 0.12 ? 'stretch' : deform < -0.12 ? 'squash' : 'neutral';
-    els.glassTabLens.dataset.deform = deform.toFixed(3);
-    els.glassTabLens.dataset.deformState = deformState;
-    els.glassTabLens.style.width = `${curW.toFixed(2)}px`;
-    els.glassTabLens.style.height = `${curH.toFixed(2)}px`;
-    els.glassTabLens.style.transform = `translate3d(${lensLeft.toFixed(2)}px, ${lensTop.toFixed(2)}px, 0)`;
-    els.glassTabLens.style.opacity = Math.min(1, Math.max(0, swell * 1.55)).toFixed(3);
+    els.glassTabLens.dataset.deform = v.deform.toFixed(3);
+    els.glassTabLens.dataset.deformState = v.deformState;
+    els.glassTabLens.style.width = `${v.curW.toFixed(2)}px`;
+    els.glassTabLens.style.height = `${v.curH.toFixed(2)}px`;
+    els.glassTabLens.style.transform = `translate3d(${v.lensLeft.toFixed(2)}px, ${v.lensTop.toFixed(2)}px, 0)`;
+    els.glassTabLens.style.opacity = String(v.lensOpacity);
+    els.glassTabLens.style.setProperty('--lens-swell', v.rimOpacity.toFixed(3));
 
     for (const inner of els.tabInners) {
       inner.style.setProperty('--mag', '1');
@@ -4204,24 +4277,16 @@ function initBrowserApp() {
     }
 
     if (lensRenderer) {
-      lensRenderer.render({ curW, curH, cx, cy, swell });
+      lensRenderer.render({ curW: v.curW, curH: v.curH, cx: v.cx, cy: v.cy, swell: v.swell });
     }
 
-    const hw = Math.max(10, curW);
-    const hh = Math.max(10, curH);
-    const hr = hh / 2;
-    const sig = `${hw.toFixed(0)}x${hh.toFixed(0)}`;
-    if (sig !== lastLensHoleSig) {
-      lastLensHoleSig = sig;
-      const holeSvg = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${hw.toFixed(1)} ${hh.toFixed(1)}'%3E%3Crect x='0' y='0' width='${hw.toFixed(1)}' height='${hh.toFixed(1)}' rx='${hr.toFixed(1)}' ry='${hr.toFixed(1)}' fill='%23000'/%3E%3C/svg%3E")`;
-      if (els.glassTabsBaseItems) els.glassTabsBaseItems.style.setProperty('--lens-hole-svg', holeSvg);
-      if (els.glassTabsTrack) els.glassTabsTrack.style.setProperty('--lens-hole-svg', holeSvg);
-    }
+    const hw = Math.max(10, v.curW);
+    const hh = Math.max(10, v.curH);
     for (const maskedEl of [els.glassTabsBaseItems, els.glassTabsTrack]) {
       if (!maskedEl) continue;
       maskedEl.classList.add('has-lens-cutout');
-      maskedEl.style.setProperty('--hole-x', `${lensLeft.toFixed(2)}px`);
-      maskedEl.style.setProperty('--hole-y', `${lensTop.toFixed(2)}px`);
+      maskedEl.style.setProperty('--hole-x', `${v.lensLeft.toFixed(2)}px`);
+      maskedEl.style.setProperty('--hole-y', `${v.lensTop.toFixed(2)}px`);
       maskedEl.style.setProperty('--hole-w', `${hw.toFixed(2)}px`);
       maskedEl.style.setProperty('--hole-h', `${hh.toFixed(2)}px`);
     }
@@ -6184,13 +6249,19 @@ function initBrowserApp() {
   }
 
   window.addEventListener('resize', () => {
-    if (lensRenderer) lensRenderer.invalidate();
+    if (lensRenderer) {
+      lensRenderer.invalidate();
+      lensRenderer.warmup();
+    }
     paintDroplet();
   });
   if (typeof window.matchMedia === 'function') {
     const darkMq = window.matchMedia('(prefers-color-scheme: dark)');
     const onThemeChange = () => {
-      if (lensRenderer) lensRenderer.invalidate();
+      if (lensRenderer) {
+        lensRenderer.invalidate();
+        lensRenderer.warmup();
+      }
       paintDroplet();
     };
     if (typeof darkMq.addEventListener === 'function') {
@@ -6201,6 +6272,9 @@ function initBrowserApp() {
   els.appVersion.textContent = `SheetFlow v${APP_VERSION}`;
   renderAll();
   goToPage(0, { animate: false });
+  if (lensRenderer && typeof window.requestAnimationFrame === 'function') {
+    window.requestAnimationFrame(() => lensRenderer.warmup());
+  }
 
   if (!store.hasValidConfig()) {
     openSettingsSheet();
