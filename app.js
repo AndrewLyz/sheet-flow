@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.11.1.1';
+export const APP_VERSION = '0.11.2.1';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -856,19 +856,31 @@ export function createLedgerStore({
     return resolved;
   }
 
-  function forEachEffectiveTransaction(visitor, { month = '' } = {}) {
+  function forEachEffectiveTransaction(visitor, { month = '', year = '' } = {}) {
     const queue = readQueue();
     const queueById = new Map(queue.map((item) => [item.id, item]));
     const cache = readRemoteCache();
-    const rowSets = month
-      ? [Array.isArray(cache[month]) ? cache[month] : []]
-      : Object.values(cache);
+    const prefix = month || year;
+    const prefixLen = prefix.length;
+    const matchesPeriod = (entry) =>
+      !prefixLen || String(entry?.date || '').slice(0, prefixLen) === prefix;
+
+    let rowSets;
+    if (month) {
+      rowSets = [Array.isArray(cache[month]) ? cache[month] : []];
+    } else if (year) {
+      const yearPrefix = `${year}-`;
+      rowSets = Object.entries(cache)
+        .filter(([k]) => k.startsWith(yearPrefix))
+        .map(([, rows]) => rows);
+    } else {
+      rowSets = Object.values(cache);
+    }
 
     for (const rows of rowSets) {
       if (!Array.isArray(rows)) continue;
       for (const row of rows) {
-        if (!row || queueById.has(row.id)) continue;
-        if (month && String(row.date || '').slice(0, 7) !== month) continue;
+        if (!row || queueById.has(row.id) || !matchesPeriod(row)) continue;
         if (
           visitor(
             {
@@ -886,8 +898,7 @@ export function createLedgerStore({
     }
 
     for (const item of queue) {
-      if (item.op === QUEUE_OP.delete) continue;
-      if (month && String(item.date || '').slice(0, 7) !== month) continue;
+      if (item.op === QUEUE_OP.delete || !matchesPeriod(item)) continue;
       if (
         visitor(
           {
@@ -1632,51 +1643,85 @@ export function createLedgerStore({
     return { ...normalized };
   }
 
+  function normalizeRemoteRow(row, pendingRenames) {
+    if (!isPlainObject(row) || !row.id) return null;
+    const id = String(row.id);
+    let entry = {
+      id,
+      date: String(row.date || ''),
+      type: row.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense,
+      merchant: typeof row.merchant === 'string' ? row.merchant.trim() : '',
+      category: String(row.category || '固定與其他'),
+      amount: Math.round(Number(row.amount) || 0),
+      paymentMethod: String(row.paymentMethod || '現金'),
+      note: typeof row.note === 'string' ? row.note : '',
+      ledger: normalizeLedgerName(row.ledger),
+      syncStatus: SYNC_STATUS.synced,
+      lastError: '',
+      createdAt: String(row.syncedAt || row.createdAt || row.date || ''),
+    };
+    for (const rename of pendingRenames) {
+      entry = rewriteTxField(entry, rename.kind, rename.oldName, rename.newName);
+    }
+    return entry;
+  }
+
+  function reconcileSyncedCreates(remoteIds) {
+    if (remoteIds.size === 0) return;
+    const remaining = readQueue().filter(
+      (item) => !(item.op === QUEUE_OP.create && remoteIds.has(item.id)),
+    );
+    writeQueue(remaining);
+  }
+
   function applyRemoteMonth(month, remoteRows) {
     if (!/^\d{4}-\d{2}$/.test(String(month || ''))) return;
-    const catalogs = getCatalogs();
+    getCatalogs();
     const pendingRenames = getPendingRenames();
     const list = Array.isArray(remoteRows) ? remoteRows : [];
     const normalized = [];
     const remoteIds = new Set();
 
     for (const row of list) {
-      if (!isPlainObject(row) || !row.id) continue;
-      const id = String(row.id);
-      remoteIds.add(id);
-      let entry = {
-        id,
-        date: String(row.date || ''),
-        type: row.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense,
-        merchant: typeof row.merchant === 'string' ? row.merchant.trim() : '',
-        category: String(row.category || '固定與其他'),
-        amount: Math.round(Number(row.amount) || 0),
-        paymentMethod: String(row.paymentMethod || '現金'),
-        note: typeof row.note === 'string' ? row.note : '',
-        ledger: normalizeLedgerName(row.ledger),
-        syncStatus: SYNC_STATUS.synced,
-        lastError: '',
-        createdAt: String(row.syncedAt || row.createdAt || row.date || ''),
-      };
-      for (const rename of pendingRenames) {
-        entry = rewriteTxField(entry, rename.kind, rename.oldName, rename.newName);
-      }
+      const entry = normalizeRemoteRow(row, pendingRenames);
+      if (!entry) continue;
+      remoteIds.add(entry.id);
       normalized.push(entry);
     }
 
     const cache = readRemoteCache();
     cache[month] = normalized;
     writeRemoteCache(cache);
-
-    if (remoteIds.size > 0) {
-      const remaining = readQueue().filter(
-        (item) => !(item.op === QUEUE_OP.create && remoteIds.has(item.id)),
-      );
-      writeQueue(remaining);
-    }
+    reconcileSyncedCreates(remoteIds);
   }
 
-  function getMonthView(month, ledger = null) {
+  function applyRemoteYear(year, remoteRows) {
+    const cleanYear = String(year || '').trim();
+    if (!/^\d{4}$/.test(cleanYear)) return;
+    getCatalogs();
+    const pendingRenames = getPendingRenames();
+    const list = Array.isArray(remoteRows) ? remoteRows : [];
+    const cache = readRemoteCache();
+
+    for (let m = 1; m <= 12; m++) {
+      cache[`${cleanYear}-${String(m).padStart(2, '0')}`] = [];
+    }
+
+    const remoteIds = new Set();
+    for (const row of list) {
+      const entry = normalizeRemoteRow(row, pendingRenames);
+      if (!entry) continue;
+      const ym = entry.date.slice(0, 7);
+      if (ym.slice(0, 4) !== cleanYear || !Array.isArray(cache[ym])) continue;
+      remoteIds.add(entry.id);
+      cache[ym].push(entry);
+    }
+
+    writeRemoteCache(cache);
+    reconcileSyncedCreates(remoteIds);
+  }
+
+  function buildPeriodView(filterSpec, ledger = null) {
     const rawTarget = typeof ledger === 'string' && ledger.trim() ? ledger.trim() : '';
     const targetLedger = rawTarget ? normalizeLedgerName(rawTarget) : '';
     const filterBySubLedger = Boolean(targetLedger && targetLedger !== MASTER_LEDGER_NAME);
@@ -1686,7 +1731,7 @@ export function createLedgerStore({
         if (filterBySubLedger && tx.ledger !== targetLedger) return;
         visible.push(tx);
       },
-      { month },
+      filterSpec,
     );
 
     const transactions = visible.sort((a, b) => {
@@ -1719,7 +1764,7 @@ export function createLedgerStore({
       }));
 
     return {
-      month,
+      ...filterSpec,
       ledger: targetLedger || null,
       totalExpense,
       totalIncome,
@@ -1733,6 +1778,14 @@ export function createLedgerStore({
         (item) => item.op === QUEUE_OP.delete && item.syncStatus === SYNC_STATUS.failed,
       ),
     };
+  }
+
+  function getMonthView(month, ledger = null) {
+    return buildPeriodView({ month }, ledger);
+  }
+
+  function getYearView(year, ledger = null) {
+    return buildPeriodView({ year: String(year || '').slice(0, 4) }, ledger);
   }
 
   return {
@@ -1774,7 +1827,9 @@ export function createLedgerStore({
     updateRemoteTransaction,
     deleteRemoteTransaction,
     applyRemoteMonth,
+    applyRemoteYear,
     getMonthView,
+    getYearView,
   };
 }
 
@@ -2127,13 +2182,13 @@ export function createSyncEngine({
     return inflightSync;
   }
 
-  async function refreshMonth(month) {
+  async function refreshPeriod({ action, paramName, periodKey, getView, applyRows }) {
     if (!isOnline()) {
       return {
         ok: false,
         offline: true,
         message: '目前離線，顯示本機快取資料',
-        view: store.getMonthView(month),
+        view: getView(periodKey),
       };
     }
     if (!store.hasValidConfig()) {
@@ -2141,7 +2196,7 @@ export function createSyncEngine({
         ok: false,
         unconfigured: true,
         message: '尚未設定連線資訊，僅顯示本機資料',
-        view: store.getMonthView(month),
+        view: getView(periodKey),
       };
     }
 
@@ -2149,18 +2204,21 @@ export function createSyncEngine({
 
     const { gasUrl, token } = store.getConfig();
     try {
-      const url = buildGetUrl(gasUrl, { action: 'list', month, token });
+      const url = buildGetUrl(gasUrl, { action, [paramName]: periodKey, token });
       const res = await fetchWithTimeout(url, { method: 'GET', redirect: 'follow' });
       const data = await parseJsonResponse(res);
       if (!data.ok) {
+        const isOutdatedYear = action === 'listYear' && data.error === 'UNKNOWN_ACTION';
         return {
           ok: false,
-          error: data.error || 'LIST_FAILED',
-          message: data.message || '無法取得雲端明細',
-          view: store.getMonthView(month),
+          error: isOutdatedYear ? 'OUTDATED_GAS' : data.error || 'LIST_FAILED',
+          message: isOutdatedYear
+            ? '雲端 GAS 尚未支援整年查詢（listYear），請重新部署 Code.gs；目前先顯示本機已快取月份。'
+            : data.message || '無法取得雲端明細',
+          view: getView(periodKey),
         };
       }
-      store.applyRemoteMonth(month, data.transactions);
+      applyRows(periodKey, data.transactions);
       if (data.catalogs) {
         store.applyRemoteCatalogs(data.catalogs);
       }
@@ -2179,18 +2237,38 @@ export function createSyncEngine({
           ok: false,
           error: syncRes.error,
           message: syncRes.message || '部分設定或歷史更名同步失敗',
-          view: store.getMonthView(month),
+          view: getView(periodKey),
         };
       }
-      return { ok: true, view: store.getMonthView(month) };
+      return { ok: true, view: getView(periodKey) };
     } catch {
       return {
         ok: false,
         offline: true,
         message: '網路連線失敗或逾時，顯示本機快取資料',
-        view: store.getMonthView(month),
+        view: getView(periodKey),
       };
     }
+  }
+
+  async function refreshMonth(month) {
+    return refreshPeriod({
+      action: 'list',
+      paramName: 'month',
+      periodKey: month,
+      getView: store.getMonthView,
+      applyRows: store.applyRemoteMonth,
+    });
+  }
+
+  async function refreshYear(year) {
+    return refreshPeriod({
+      action: 'listYear',
+      paramName: 'year',
+      periodKey: String(year || '').slice(0, 4),
+      getView: store.getYearView,
+      applyRows: store.applyRemoteYear,
+    });
   }
 
   async function checkLedgerUsage(ledgerName) {
@@ -2226,6 +2304,7 @@ export function createSyncEngine({
     syncSettings,
     checkLedgerUsage,
     refreshMonth,
+    refreshYear,
   };
 }
 
@@ -2543,6 +2622,311 @@ export function computeHeaderCollapseState(scrollTop = 0, { reducedMotion = fals
   };
 }
 
+export const ANALYTICS_DIM_PALETTE = Object.freeze([
+  '#3285D4',
+  '#3EC06F',
+  '#DA8E31',
+  '#A256D4',
+  '#DC4768',
+  '#38A5BA',
+]);
+
+export const ANALYTICS_UNNAMED_MERCHANT = '未填店家';
+
+/**
+ * 精簡新台幣金額格式（無 NT$ 前綴，適合 3 欄 KPI 副標呈現 6 位數年度結餘）。
+ */
+export function formatCompactCurrency(amount) {
+  const n = Number.isFinite(amount) ? Math.trunc(amount) : 0;
+  if (n < 0) return `-$${Math.abs(n).toLocaleString('en-US')}`;
+  return `$${n.toLocaleString('en-US')}`;
+}
+
+function resolveAnalyticsDimKey(tx, dimension) {
+  if (dimension === 'payment') {
+    return String(tx?.paymentMethod || '').trim() || '現金';
+  }
+  if (dimension === 'ledger') {
+    return normalizeLedgerName(tx?.ledger);
+  }
+  return String(tx?.category || '').trim() || '固定與其他';
+}
+
+function resolveAnalyticsMerchant(tx) {
+  const m = typeof tx?.merchant === 'string' ? tx.merchant.trim() : '';
+  return m || ANALYTICS_UNNAMED_MERCHANT;
+}
+
+/**
+ * 計算分析頁多維統計模型（支援本月 / 整年、支出 / 收入、分類 / 支付方式 / 帳本、時間節奏與 Top 5 店家）。
+ */
+export function computeAnalyticsModel({
+  scope = 'month',
+  periodKey = '',
+  txType = TX_TYPE.expense,
+  dimension = 'category',
+  transactions = [],
+  prevTransactions = [],
+  todayIso = formatLocalDate(new Date()),
+} = {}) {
+  const safeScope = scope === 'year' ? 'year' : 'month';
+  const safeType = txType === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
+  const safeDim = ['category', 'payment', 'ledger'].includes(dimension) ? dimension : 'category';
+  const list = Array.isArray(transactions) ? transactions : [];
+  const prevList = Array.isArray(prevTransactions) ? prevTransactions : [];
+
+  let totalExpense = 0;
+  let totalIncome = 0;
+  const scopedList = [];
+  for (const tx of list) {
+    if (!tx) continue;
+    const amt = Math.max(0, Math.round(Number(tx.amount) || 0));
+    if (tx.type === TX_TYPE.income) {
+      totalIncome += amt;
+    } else {
+      totalExpense += amt;
+    }
+    if ((tx.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense) === safeType) {
+      scopedList.push({ ...tx, amount: amt });
+    }
+  }
+
+  let prevExpense = 0;
+  for (const tx of prevList) {
+    if (!tx || tx.type === TX_TYPE.income) continue;
+    prevExpense += Math.max(0, Math.round(Number(tx.amount) || 0));
+  }
+
+  const scopedTotal = safeType === TX_TYPE.income ? totalIncome : totalExpense;
+
+  // Elapsed denominator
+  const cleanToday = /^\d{4}-\d{2}-\d{2}$/.test(String(todayIso || ''))
+    ? todayIso
+    : formatLocalDate(new Date());
+  const cleanYear = /^\d{4}$/.test(String(periodKey || ''))
+    ? periodKey
+    : cleanToday.slice(0, 4);
+  const cleanMonth = /^\d{4}-\d{2}$/.test(String(periodKey || ''))
+    ? periodKey
+    : cleanToday.slice(0, 7);
+
+  let avgDivisor = 1;
+  let avgSubtitle = '';
+  let monthBucketCount = 30;
+  if (safeScope === 'year') {
+    const monthsElapsed =
+      cleanYear === cleanToday.slice(0, 4)
+        ? Math.max(1, Math.min(12, Number(cleanToday.slice(5, 7)) || 12))
+        : 12;
+    avgDivisor = monthsElapsed;
+    avgSubtitle = monthsElapsed < 12 ? `已累積 ${monthsElapsed} 個月` : '12 個月平均';
+  } else {
+    const [yNum, mNum] = cleanMonth.split('-').map(Number);
+    const daysInMonth = new Date(yNum, mNum, 0).getDate();
+    const isCurrentMonth = cleanMonth === cleanToday.slice(0, 7);
+    const daysElapsed = isCurrentMonth
+      ? Math.max(1, Math.min(daysInMonth, Number(cleanToday.slice(8, 10)) || daysInMonth))
+      : daysInMonth;
+    monthBucketCount = daysElapsed;
+    avgDivisor = daysElapsed;
+    avgSubtitle = isCurrentMonth ? `已累積 ${daysElapsed} 天` : `共 ${daysElapsed} 天`;
+  }
+
+  const hasBaseline = prevExpense > 0;
+  const deltaAmount = totalExpense - prevExpense;
+  const deltaPct = hasBaseline ? Math.round((deltaAmount / prevExpense) * 100) : null;
+  const balance = totalIncome - totalExpense;
+  const savingsRate = totalIncome > 0 ? Math.round((balance / totalIncome) * 100) : null;
+
+  // Multi-dimension breakdown
+  const dimGroups = new Map();
+  for (const tx of scopedList) {
+    const key = resolveAnalyticsDimKey(tx, safeDim);
+    const cur = dimGroups.get(key) || { key, amount: 0, count: 0 };
+    cur.amount += tx.amount;
+    cur.count += 1;
+    dimGroups.set(key, cur);
+  }
+  const breakdown = Array.from(dimGroups.values())
+    .filter((item) => item.amount > 0)
+    .sort((a, b) => b.amount - a.amount || b.count - a.count)
+    .map((item) => ({
+      key: item.key,
+      category: item.key,
+      amount: item.amount,
+      count: item.count,
+      percentage: scopedTotal > 0 ? Math.round((item.amount / scopedTotal) * 1000) / 10 : 0,
+    }));
+
+  // Time buckets (12 months in year mode; elapsed days in month mode)
+  const bucketTotals = new Map();
+  for (const tx of scopedList) {
+    const dateStr = String(tx.date || '');
+    const key = safeScope === 'year' ? dateStr.slice(0, 7) : dateStr.slice(0, 10);
+    if (!key) continue;
+    const cur = bucketTotals.get(key) || { total: 0, count: 0 };
+    cur.total += tx.amount;
+    cur.count += 1;
+    bucketTotals.set(key, cur);
+  }
+
+  const buckets = [];
+  if (safeScope === 'year') {
+    for (let m = 1; m <= 12; m++) {
+      const key = `${cleanYear}-${String(m).padStart(2, '0')}`;
+      const agg = bucketTotals.get(key) || { total: 0, count: 0 };
+      buckets.push({
+        key,
+        num: m,
+        tick: String(m),
+        shortLabel: `${m}月`,
+        fullLabel: `${cleanYear}年 ${m}月`,
+        total: agg.total,
+        count: agg.count,
+      });
+    }
+  } else {
+    const mNum = Number(cleanMonth.slice(5, 7));
+    for (let d = 1; d <= monthBucketCount; d++) {
+      const key = `${cleanMonth}-${String(d).padStart(2, '0')}`;
+      const agg = bucketTotals.get(key) || { total: 0, count: 0 };
+      buckets.push({
+        key,
+        num: d,
+        tick: d === 1 || d % 5 === 0 ? String(d) : '',
+        shortLabel: `${mNum}/${d}`,
+        fullLabel: `${mNum}月${d}日`,
+        total: agg.total,
+        count: agg.count,
+      });
+    }
+  }
+
+  let maxTotal = 0;
+  let peakBucket = null;
+  let sumBuckets = 0;
+  for (const b of buckets) {
+    sumBuckets += b.total;
+    if (b.total > maxTotal) {
+      maxTotal = b.total;
+      peakBucket = b;
+    }
+  }
+  const avgBucketTotal = buckets.length > 0 ? Math.round(sumBuckets / buckets.length) : 0;
+
+  // Top 5 merchants / sources
+  const merchantGroups = new Map();
+  for (const tx of scopedList) {
+    const name = resolveAnalyticsMerchant(tx);
+    const cat = String(tx.category || '').trim() || '固定與其他';
+    let entry = merchantGroups.get(name);
+    if (!entry) {
+      entry = {
+        name,
+        isUnnamed: name === ANALYTICS_UNNAMED_MERCHANT,
+        total: 0,
+        count: 0,
+        catCounts: new Map(),
+      };
+      merchantGroups.set(name, entry);
+    }
+    entry.total += tx.amount;
+    entry.count += 1;
+    entry.catCounts.set(cat, (entry.catCounts.get(cat) || 0) + 1);
+  }
+  const topMerchants = Array.from(merchantGroups.values())
+    .sort((a, b) => b.total - a.total || b.count - a.count)
+    .slice(0, 5)
+    .map((m) => {
+      let primaryCategory = '固定與其他';
+      let bestCount = -1;
+      for (const [cat, cnt] of m.catCounts.entries()) {
+        if (cnt > bestCount) {
+          bestCount = cnt;
+          primaryCategory = cat;
+        }
+      }
+      return {
+        name: m.name,
+        isUnnamed: m.isUnnamed,
+        total: m.total,
+        count: m.count,
+        category: primaryCategory,
+      };
+    });
+
+  return {
+    scope: safeScope,
+    periodKey,
+    txType: safeType,
+    dimension: safeDim,
+    totalCount: list.length,
+    scopedCount: scopedList.length,
+    totalExpense,
+    totalIncome,
+    balance,
+    scopedTotal,
+    kpi: {
+      avgExpense: Math.round(totalExpense / avgDivisor),
+      avgSubtitle,
+      comparison: {
+        hasBaseline,
+        prevExpense,
+        deltaAmount,
+        deltaPct,
+      },
+      savingsRate,
+    },
+    breakdown,
+    timeSeries: {
+      buckets,
+      avgTotal: avgBucketTotal,
+      maxTotal,
+      peakKey: peakBucket ? peakBucket.key : null,
+    },
+    topMerchants,
+  };
+}
+
+/**
+ * 依分析圖表目前選取的維度、時間桶或店家過濾明細清單。
+ */
+export function filterAnalyticsTransactions(
+  transactions = [],
+  {
+    scope = 'month',
+    txType = TX_TYPE.expense,
+    dimension = 'category',
+    selectedDimKey = null,
+    selectedBucket = null,
+    selectedMerchant = null,
+  } = {},
+) {
+  const list = Array.isArray(transactions) ? transactions : [];
+  const hasFilter = Boolean(selectedDimKey || selectedBucket || selectedMerchant);
+  if (!hasFilter) return list.slice();
+
+  const safeType = txType === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
+  return list.filter((tx) => {
+    if (!tx) return false;
+    const type = tx.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
+    if (type !== safeType) return false;
+    if (selectedDimKey) {
+      return resolveAnalyticsDimKey(tx, dimension) === selectedDimKey;
+    }
+    if (selectedBucket) {
+      const dateStr = String(tx.date || '');
+      return scope === 'year'
+        ? dateStr.slice(0, 7) === selectedBucket
+        : dateStr.slice(0, 10) === selectedBucket;
+    }
+    if (selectedMerchant) {
+      return resolveAnalyticsMerchant(tx) === selectedMerchant;
+    }
+    return true;
+  });
+}
+
 function prefersReducedMotion() {
   return (
     typeof window !== 'undefined' &&
@@ -2704,13 +3088,20 @@ function bindSwipeRow(wrapEl, fgEl) {
   fgEl.addEventListener('pointercancel', finish);
 }
 
-function renderDonutSvg(svgEl, breakdown, totalExpense, selectedCategory, onToggleCategory) {
+function renderDonutSvg(
+  svgEl,
+  breakdown,
+  totalAmount,
+  selectedKey,
+  onToggleKey,
+  resolveColor = null,
+) {
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const radius = 70;
   const circumference = 2 * Math.PI * radius;
   svgEl.replaceChildren();
 
-  if (!breakdown.length || totalExpense <= 0) {
+  if (!breakdown.length || totalAmount <= 0) {
     const emptyCircle = document.createElementNS(SVG_NS, 'circle');
     emptyCircle.setAttribute('cx', '94');
     emptyCircle.setAttribute('cy', '94');
@@ -2723,26 +3114,28 @@ function renderDonutSvg(svgEl, breakdown, totalExpense, selectedCategory, onTogg
   }
 
   let offset = 0;
-  for (const item of breakdown) {
-    const vis = getCategoryVisual(item.category);
-    const segLen = (item.amount / totalExpense) * circumference;
+  breakdown.forEach((item, idx) => {
+    const itemKey = item.key ?? item.category;
+    const color =
+      typeof resolveColor === 'function' ? resolveColor(item, idx) : getCategoryVisual(itemKey).color;
+    const segLen = (item.amount / totalAmount) * circumference;
     const circle = document.createElementNS(SVG_NS, 'circle');
     circle.setAttribute('cx', '94');
     circle.setAttribute('cy', '94');
     circle.setAttribute('r', String(radius));
-    circle.setAttribute('stroke', vis.color);
+    circle.setAttribute('stroke', color);
     circle.setAttribute('stroke-dasharray', `${Math.max(2, segLen - 2)} ${circumference}`);
     circle.setAttribute('stroke-dashoffset', String(-offset));
-    const selected = selectedCategory === item.category;
-    const dimmed = Boolean(selectedCategory && !selected);
+    const selected = selectedKey === itemKey;
+    const dimmed = Boolean(selectedKey && !selected);
     circle.setAttribute(
       'class',
       `donut-seg${selected ? ' is-selected' : ''}${dimmed ? ' is-dimmed' : ''}`,
     );
-    circle.addEventListener('click', () => onToggleCategory(item.category));
+    circle.addEventListener('click', () => onToggleKey(itemKey));
     svgEl.appendChild(circle);
     offset += segLen;
-  }
+  });
 }
 
 function initServiceWorker() {
@@ -3447,7 +3840,16 @@ function initBrowserApp() {
     selectedMonth: formatLocalDate(new Date()).slice(0, 7),
     activeLedger: store.getActiveLedger(),
     ledgerPopoverOpen: false,
-    filterCategory: null,
+    analyticsScope: 'month', // 'month' | 'year'
+    analyticsType: TX_TYPE.expense,
+    analyticsDim: 'category', // 'category' | 'payment' | 'ledger'
+    analyticsSelectedDim: null,
+    analyticsSelectedBucket: null,
+    analyticsSelectedMerchant: null,
+    analyticsShowAll: false,
+    analyticsLimit: 25,
+    syncedYears: new Set(),
+    inflightYears: new Set(),
     ledgerFilterCategory: '',
     ledgerFilterPayment: '',
     catalogTab: 'ledgers',
@@ -3498,7 +3900,31 @@ function initBrowserApp() {
     ledgerFilterSummary: document.getElementById('ledger-filter-summary'),
     viewLedger: document.getElementById('view-ledger'),
     viewAnalytics: document.getElementById('view-analytics'),
+    analyticsScopeSeg: document.getElementById('analytics-scope-seg'),
+    analyticsScopeBtns: Array.from(document.querySelectorAll('[data-analytics-scope]')),
+    analyticsKpiGrid: document.getElementById('analytics-kpi-grid'),
     analyticsCard: document.getElementById('analytics-card'),
+    analyticsDonutTitle: document.getElementById('analytics-donut-title'),
+    analyticsTypeSeg: document.getElementById('analytics-type-seg'),
+    analyticsTypeBtns: Array.from(document.querySelectorAll('[data-analytics-type]')),
+    analyticsDimSeg: document.getElementById('analytics-dim-seg'),
+    analyticsDimBtns: Array.from(document.querySelectorAll('[data-analytics-dim]')),
+    analyticsTimeCard: document.getElementById('analytics-time-card'),
+    analyticsTimeTitle: document.getElementById('analytics-time-title'),
+    analyticsTimeRange: document.getElementById('analytics-time-range'),
+    analyticsTimeCallout: document.getElementById('analytics-time-callout'),
+    analyticsAvgRule: document.getElementById('analytics-avg-rule'),
+    analyticsAvgTag: document.getElementById('analytics-avg-tag'),
+    analyticsTimeBars: document.getElementById('analytics-time-bars'),
+    analyticsMerchantsCard: document.getElementById('analytics-merchants-card'),
+    analyticsMerchantsTitle: document.getElementById('analytics-merchants-title'),
+    analyticsMerchantsList: document.getElementById('analytics-merchants-list'),
+    analyticsDrilldownCollapsed: document.getElementById('analytics-drilldown-collapsed'),
+    analyticsDrilldownHint: document.getElementById('analytics-drilldown-hint'),
+    analyticsShowAllBtn: document.getElementById('analytics-show-all-btn'),
+    analyticsDrilldownActive: document.getElementById('analytics-drilldown-active'),
+    analyticsExpandMoreWrap: document.getElementById('analytics-expand-more-wrap'),
+    analyticsExpandMoreBtn: document.getElementById('analytics-expand-more-btn'),
     summaryExpense: document.getElementById('summary-expense'),
     summaryIncome: document.getElementById('summary-income'),
     summaryBalance: document.getElementById('summary-balance'),
@@ -3926,53 +4352,497 @@ function initBrowserApp() {
     });
   }
 
-  function toggleCategoryFilter(category) {
-    state.filterCategory = state.filterCategory === category ? null : category;
-    renderAnalyticsView(store.getMonthView(state.selectedMonth, state.activeLedger));
+  const ANALYTICS_DIM_SVGS = {
+    payment:
+      '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2.5"/><line x1="2" y1="10" x2="22" y2="10"/></svg>',
+    ledger:
+      '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>',
+  };
+
+  function getAnalyticsDimVisual(key, dimension, idx) {
+    if (dimension === 'category') return getCategoryVisual(key);
+    return {
+      color: ANALYTICS_DIM_PALETTE[idx % ANALYTICS_DIM_PALETTE.length],
+      svg: ANALYTICS_DIM_SVGS[dimension] || ANALYTICS_DIM_SVGS.payment,
+    };
   }
 
-  function renderAnalyticsView(view) {
-    const activeCat = state.filterCategory
-      ? view.expenseBreakdown.find((b) => b.category === state.filterCategory)
-      : null;
+  function createAnalyticsDimBadgeEl(key, dimension, idx) {
+    if (dimension === 'category') return createCategoryBadgeEl(key, 30, 8);
+    const vis = getAnalyticsDimVisual(key, dimension, idx);
+    const badge = createEl('span', 'sf-badge');
+    badge.style.backgroundColor = vis.color;
+    badge.style.setProperty('--badge-color', vis.color);
+    badge.style.width = '30px';
+    badge.style.height = '30px';
+    badge.style.borderRadius = '8px';
+    badge.innerHTML = vis.svg;
+    return badge;
+  }
 
-    els.breakdownHint.textContent = state.filterCategory ? '再點一次取消篩選' : '點擊分類篩選明細';
+  function resetAnalyticsSelections({ keepShowAll = false } = {}) {
+    state.analyticsSelectedDim = null;
+    state.analyticsSelectedBucket = null;
+    state.analyticsSelectedMerchant = null;
+    if (!keepShowAll) state.analyticsShowAll = false;
+    state.analyticsLimit = 25;
+  }
+
+  function syncAnalyticsSegmentedUi() {
+    if (els.analyticsScopeSeg) {
+      els.analyticsScopeSeg.dataset.index = state.analyticsScope === 'year' ? '1' : '0';
+      for (const btn of els.analyticsScopeBtns) {
+        const active = btn.dataset.analyticsScope === state.analyticsScope;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-selected', String(active));
+      }
+    }
+    if (els.analyticsTypeSeg) {
+      els.analyticsTypeSeg.dataset.index = state.analyticsType === TX_TYPE.income ? '1' : '0';
+      for (const btn of els.analyticsTypeBtns) {
+        const active = btn.dataset.analyticsType === state.analyticsType;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-selected', String(active));
+      }
+    }
+    if (els.analyticsDimSeg) {
+      const dimOrder = ['category', 'payment', 'ledger'];
+      els.analyticsDimSeg.dataset.index = String(Math.max(0, dimOrder.indexOf(state.analyticsDim)));
+      for (const btn of els.analyticsDimBtns) {
+        const active = btn.dataset.analyticsDim === state.analyticsDim;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-selected', String(active));
+      }
+    }
+  }
+
+  function getAnalyticsViewData() {
+    const selectedYear = state.selectedMonth.slice(0, 4);
+    const isYear = state.analyticsScope === 'year';
+    const currentView = isYear
+      ? store.getYearView(selectedYear, state.activeLedger)
+      : store.getMonthView(state.selectedMonth, state.activeLedger);
+    const prevKey = isYear
+      ? String(Number(selectedYear) - 1)
+      : shiftYearMonth(state.selectedMonth, -1);
+    const prevView = isYear
+      ? store.getYearView(prevKey, state.activeLedger)
+      : store.getMonthView(prevKey, state.activeLedger);
+    return { isYear, selectedYear, currentView, prevView };
+  }
+
+  function toggleAnalyticsFilter({ dim = null, bucket = null, merchant = null }) {
+    state.analyticsSelectedDim = dim ? (state.analyticsSelectedDim === dim ? null : dim) : null;
+    state.analyticsSelectedBucket = bucket
+      ? state.analyticsSelectedBucket === bucket
+        ? null
+        : bucket
+      : null;
+    state.analyticsSelectedMerchant = merchant
+      ? state.analyticsSelectedMerchant === merchant
+        ? null
+        : merchant
+      : null;
+    state.analyticsLimit = 25;
+    refreshAnalyticsOnly();
+  }
+
+  function refreshAnalyticsOnly({ revealDonut = false } = {}) {
+    updateHeaderPeriodChrome();
+    if (state.activeTab === 'analytics') {
+      updateRecordsCountLabel();
+    }
+    renderAnalyticsView();
+    if (revealDonut) triggerTransientClass(els.donutSvg, 'is-revealing', 520);
+  }
+
+  async function ensureAnalyticsYearSynced(year) {
+    if (!/^\d{4}$/.test(String(year || ''))) return;
+    if (state.syncedYears.has(year) || state.inflightYears.has(year)) return;
+    if (!store.hasValidConfig() || navigator.onLine === false) return;
+    state.inflightYears.add(year);
+    state.isSyncing = true;
+    updateStatusIndicators();
+    try {
+      const res = await syncEngine.refreshYear(year);
+      if (res.ok) {
+        state.syncedYears.add(year);
+      } else if (res.error === 'OUTDATED_GAS') {
+        state.syncedYears.add(year);
+        showToast(res.message);
+      }
+    } finally {
+      state.inflightYears.delete(year);
+      state.isSyncing = false;
+      updateStatusIndicators();
+      renderAll();
+    }
+  }
+
+  function setAnalyticsScope(nextScope) {
+    const resolved = nextScope === 'year' ? 'year' : 'month';
+    if (state.analyticsScope === resolved) return;
+    state.analyticsScope = resolved;
+    resetAnalyticsSelections();
+    refreshAnalyticsOnly({ revealDonut: true });
+    if (resolved === 'year') {
+      void ensureAnalyticsYearSynced(state.selectedMonth.slice(0, 4));
+    }
+  }
+
+  function setAnalyticsType(nextType) {
+    const resolved = nextType === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
+    if (state.analyticsType === resolved) return;
+    state.analyticsType = resolved;
+    resetAnalyticsSelections();
+    refreshAnalyticsOnly({ revealDonut: true });
+  }
+
+  function setAnalyticsDim(nextDim) {
+    const resolved = ['category', 'payment', 'ledger'].includes(nextDim) ? nextDim : 'category';
+    if (state.analyticsDim === resolved) return;
+    state.analyticsDim = resolved;
+    state.analyticsSelectedDim = null;
+    state.analyticsLimit = 25;
+    refreshAnalyticsOnly({ revealDonut: true });
+  }
+
+  function renderAnalyticsKpiGrid(model) {
+    if (!els.analyticsKpiGrid) return;
+    const isYear = model.scope === 'year';
+    const avgLabel = isYear ? '月均支出' : '日均支出';
+    const cmpLabel = isYear ? '較去年變化' : '較上月變化';
+    const saveLabel = isYear ? '年度儲蓄率' : '本月儲蓄率';
+
+    const { hasBaseline, deltaAmount, deltaPct } = model.kpi.comparison;
+    const cmpSign = deltaPct !== null && deltaPct > 0 ? '+' : '';
+    const cmpValue = hasBaseline ? `${cmpSign}${deltaPct}%` : '—';
+    const cmpClass = hasBaseline ? (deltaPct <= 0 ? 'is-good' : 'is-warn') : '';
+    const cmpSub = !hasBaseline
+      ? isYear
+        ? '尚無去年紀錄'
+        : '尚無上月紀錄'
+      : state.privacy.hideExpense
+      ? MASKED_AMOUNT
+      : `${deltaAmount <= 0 ? '省' : '增'} ${formatCompactCurrency(Math.abs(deltaAmount))}`;
+
+    const saveRate = model.kpi.savingsRate;
+    const saveValue = saveRate === null ? '—' : `${saveRate}%`;
+    const saveClass = saveRate === null ? '' : saveRate >= 0 ? 'is-good' : 'is-warn';
+    const netMasked = state.privacy.hideExpense || state.privacy.hideIncome;
+    const netLabel = isYear ? '年結餘' : '結餘';
+    const saveSub = netMasked
+      ? `${netLabel} ${MASKED_AMOUNT}`
+      : `${netLabel} ${formatCompactCurrency(model.balance)}`;
+
+    const cards = [
+      {
+        label: avgLabel,
+        value: formatExpenseAmount(model.kpi.avgExpense),
+        valueCls: '',
+        sub: model.kpi.avgSubtitle,
+      },
+      {
+        label: cmpLabel,
+        value: cmpValue,
+        valueCls: cmpClass,
+        sub: cmpSub,
+      },
+      {
+        label: saveLabel,
+        value: saveValue,
+        valueCls: saveClass,
+        sub: saveSub,
+      },
+    ];
+
+    els.analyticsKpiGrid.replaceChildren();
+    for (const c of cards) {
+      const card = createEl('div', 'analytics-kpi-card lg-glass');
+      card.appendChild(createEl('span', 'analytics-kpi-label', c.label));
+      card.appendChild(
+        createEl(
+          'strong',
+          `analytics-kpi-val tabular${c.valueCls ? ` ${c.valueCls}` : ''}`,
+          c.value,
+        ),
+      );
+      card.appendChild(createEl('span', 'analytics-kpi-sub tabular', c.sub));
+      els.analyticsKpiGrid.appendChild(card);
+    }
+  }
+
+  function renderAnalyticsTimeChart(model) {
+    if (!els.analyticsTimeCard || !els.analyticsTimeBars) return;
+    const isYear = model.scope === 'year';
+    const typeLabel = model.txType;
+    const avgPrefix = isYear ? '月均' : '日均';
+    const { buckets, avgTotal, maxTotal, peakKey } = model.timeSeries;
+    const safeMax = Math.max(100, maxTotal);
+
+    if (els.analyticsTimeTitle) {
+      els.analyticsTimeTitle.textContent = isYear
+        ? `${model.periodKey} 逐月${typeLabel}趨勢`
+        : `本月每日${typeLabel}節奏`;
+    }
+    if (els.analyticsTimeRange && buckets.length > 0) {
+      const last = buckets[buckets.length - 1];
+      const mm = String(Number(model.periodKey.slice(5, 7))).padStart(2, '0');
+      els.analyticsTimeRange.textContent = isYear
+        ? '1月 – 12月'
+        : `${mm}/01 – ${mm}/${String(last.num).padStart(2, '0')}`;
+    }
+
+    if (els.analyticsAvgRule && els.analyticsAvgTag) {
+      if (maxTotal > 0) {
+        els.analyticsAvgRule.hidden = false;
+        const bottomPct = Math.min(88, Math.max(8, (avgTotal / safeMax) * 76));
+        els.analyticsAvgRule.style.bottom = `${Math.round(bottomPct + 12)}px`;
+        els.analyticsAvgTag.textContent = `${avgPrefix} ${formatTxRawAmount(model.txType, avgTotal)}`;
+      } else {
+        els.analyticsAvgRule.hidden = true;
+      }
+    }
+
+    if (els.analyticsTimeCallout) {
+      els.analyticsTimeCallout.replaceChildren();
+      const selectedBucketInfo = state.analyticsSelectedBucket
+        ? buckets.find((b) => b.key === state.analyticsSelectedBucket) || null
+        : null;
+      const peakInfo = peakKey ? buckets.find((b) => b.key === peakKey) : null;
+      const leftSpan = createEl('span', '');
+      if (selectedBucketInfo) {
+        leftSpan.append('已選 ', createEl('strong', '', selectedBucketInfo.fullLabel), ` · ${selectedBucketInfo.count} 筆`);
+        els.analyticsTimeCallout.append(
+          leftSpan,
+          createEl('strong', 'tabular', formatTxRawAmount(model.txType, selectedBucketInfo.total)),
+        );
+      } else if (peakInfo) {
+        leftSpan.append(
+          isYear ? '最高月份 ' : '最高單日 ',
+          createEl('strong', '', peakInfo.shortLabel),
+          isYear ? ' · 點長條看該月明細' : ' · 點長條看當日明細',
+        );
+        els.analyticsTimeCallout.append(
+          leftSpan,
+          createEl('strong', 'tabular', formatTxRawAmount(model.txType, peakInfo.total)),
+        );
+      } else {
+        leftSpan.textContent = isYear ? '年度尚無紀錄' : '本月尚無紀錄';
+        els.analyticsTimeCallout.appendChild(leftSpan);
+      }
+    }
+
+    els.analyticsTimeBars.style.setProperty('--bar-count', String(Math.max(1, buckets.length)));
+    els.analyticsTimeBars.classList.toggle('is-year-mode', isYear);
+    els.analyticsTimeBars.replaceChildren();
+
+    for (const b of buckets) {
+      const h = b.total > 0 ? Math.max(8, Math.round((b.total / safeMax) * 66)) : 3;
+      const isSel = state.analyticsSelectedBucket === b.key;
+      const isPeak = Boolean(peakKey && b.key === peakKey);
+      const col = createEl(
+        'button',
+        `analytics-bar-col${b.total > 0 ? ' has-value' : ''}${isPeak ? ' is-peak' : ''}${isSel ? ' is-selected' : ''}`,
+      );
+      col.type = 'button';
+      col.setAttribute('aria-label', `${b.fullLabel} ${formatTxRawAmount(model.txType, b.total)}`);
+      col.setAttribute('aria-pressed', String(isSel));
+      const rect = createEl('span', 'analytics-bar-rect');
+      rect.style.height = `${h}px`;
+      const tickText = isSel ? b.tick || String(b.num) : b.tick;
+      const tick = createEl('span', 'analytics-bar-tick tabular', tickText);
+      col.append(rect, tick);
+      col.addEventListener('click', () => toggleAnalyticsFilter({ bucket: b.key }));
+      els.analyticsTimeBars.appendChild(col);
+    }
+  }
+
+  function renderAnalyticsTopMerchants(model) {
+    if (!els.analyticsMerchantsList || !els.analyticsMerchantsTitle) return;
+    const scopeNoun = model.scope === 'year' ? '全年' : '本月';
+    const noun = model.txType === TX_TYPE.income ? '來源' : '消費店家';
+    els.analyticsMerchantsTitle.textContent = `${scopeNoun} Top 5 ${noun}`;
+    els.analyticsMerchantsList.replaceChildren();
+
+    if (model.topMerchants.length === 0) {
+      els.analyticsMerchantsList.appendChild(
+        createEl('div', 'empty-state', `${scopeNoun}尚無${model.txType}排行`),
+      );
+      return;
+    }
+
+    const maxTot = Math.max(1, model.topMerchants[0]?.total || 1);
+    model.topMerchants.forEach((m, idx) => {
+      const vis = getCategoryVisual(m.category);
+      const isSel = state.analyticsSelectedMerchant === m.name;
+      const row = createEl('button', `breakdown-row${isSel ? ' is-selected' : ''}`);
+      row.type = 'button';
+      row.appendChild(createEl('span', 'analytics-rank-num tabular', String(idx + 1)));
+      row.appendChild(createCategoryBadgeEl(m.category, 30, 8));
+
+      const info = createEl('div', 'breakdown-info');
+      const top = createEl('div', 'breakdown-top');
+      const main = createEl('span', 'breakdown-top-main');
+      main.append(
+        createEl('span', '', m.name),
+        createEl('span', 'analytics-count-chip tabular', `${m.count} 次`),
+      );
+      top.append(main, createEl('span', 'tabular', formatTxRawAmount(model.txType, m.total)));
+
+      const track = createEl('div', 'breakdown-track');
+      const fill = createEl('div', 'breakdown-fill');
+      fill.style.width = `${Math.max(6, Math.round((m.total / maxTot) * 100))}%`;
+      fill.style.backgroundColor = vis.color;
+      track.appendChild(fill);
+      info.append(top, track);
+      row.appendChild(info);
+      row.addEventListener('click', () => toggleAnalyticsFilter({ merchant: m.name }));
+      els.analyticsMerchantsList.appendChild(row);
+    });
+  }
+
+  function renderAnalyticsDrilldown(model, transactions) {
+    if (!els.analyticsDrilldownCollapsed || !els.analyticsDrilldownActive) return;
+    const isYear = model.scope === 'year';
+    if (els.analyticsDrilldownHint) {
+      els.analyticsDrilldownHint.textContent = isYear
+        ? '未套用圖表篩選（預設隱藏全年清單）'
+        : '未套用圖表篩選（預設隱藏全月清單）';
+    }
+    if (els.analyticsShowAllBtn) {
+      els.analyticsShowAllBtn.textContent = `檢視全部 ${transactions.length} 筆`;
+      els.analyticsShowAllBtn.disabled = transactions.length === 0;
+    }
+
+    const hasFilter = Boolean(
+      state.analyticsSelectedDim || state.analyticsSelectedBucket || state.analyticsSelectedMerchant,
+    );
+    const open = hasFilter || state.analyticsShowAll;
+    els.analyticsDrilldownCollapsed.hidden = open;
+    els.analyticsDrilldownActive.hidden = !open;
+    if (!open) {
+      els.analyticsFilterBanner.hidden = true;
+      els.analyticsTxGroups.replaceChildren();
+      if (els.analyticsExpandMoreWrap) els.analyticsExpandMoreWrap.hidden = true;
+      return;
+    }
+
+    const filteredTxs = filterAnalyticsTransactions(transactions, {
+      scope: model.scope,
+      txType: model.txType,
+      dimension: model.dimension,
+      selectedDimKey: state.analyticsSelectedDim,
+      selectedBucket: state.analyticsSelectedBucket,
+      selectedMerchant: state.analyticsSelectedMerchant,
+    });
+
+    let bannerLabel = `${isYear ? `${model.periodKey} 全年明細` : '全月明細'}（${filteredTxs.length} 筆）`;
+    if (state.analyticsSelectedDim) {
+      bannerLabel = `篩選：${state.analyticsSelectedDim}（${filteredTxs.length} 筆）`;
+    } else if (state.analyticsSelectedBucket) {
+      const bucketInfo = model.timeSeries.buckets.find((b) => b.key === state.analyticsSelectedBucket);
+      const bucketText = bucketInfo ? bucketInfo.fullLabel : state.analyticsSelectedBucket;
+      bannerLabel = `篩選：${bucketText}（${filteredTxs.length} 筆）`;
+    } else if (state.analyticsSelectedMerchant) {
+      bannerLabel = `篩選店家：${state.analyticsSelectedMerchant}（${filteredTxs.length} 筆）`;
+    }
+
+    els.analyticsFilterBanner.hidden = false;
+    els.analyticsFilterBanner.replaceChildren();
+    els.analyticsFilterBanner.appendChild(createEl('span', '', bannerLabel));
+    const clearBtn = createEl('button', 'filter-clear-btn', '收合明細');
+    clearBtn.type = 'button';
+    clearBtn.addEventListener('click', () => {
+      resetAnalyticsSelections();
+      refreshAnalyticsOnly();
+    });
+    els.analyticsFilterBanner.appendChild(clearBtn);
+
+    const visibleTxs = filteredTxs.slice(0, state.analyticsLimit);
+    const remaining = filteredTxs.length - visibleTxs.length;
+    renderTxGroupList(els.analyticsTxGroups, visibleTxs, '此篩選條件目前沒有明細');
+
+    if (els.analyticsExpandMoreWrap && els.analyticsExpandMoreBtn) {
+      if (remaining > 0) {
+        els.analyticsExpandMoreWrap.hidden = false;
+        els.analyticsExpandMoreBtn.textContent = `展開剩餘 ${remaining} 筆（共 ${filteredTxs.length} 筆）`;
+      } else {
+        els.analyticsExpandMoreWrap.hidden = true;
+      }
+    }
+  }
+
+  function renderAnalyticsView() {
+    syncAnalyticsSegmentedUi();
+    const { isYear, selectedYear, currentView, prevView } = getAnalyticsViewData();
+    const periodKey = isYear ? selectedYear : state.selectedMonth;
+    const model = computeAnalyticsModel({
+      scope: state.analyticsScope,
+      periodKey,
+      txType: state.analyticsType,
+      dimension: state.analyticsDim,
+      transactions: currentView.transactions,
+      prevTransactions: prevView.transactions,
+      todayIso: formatLocalDate(new Date()),
+    });
+
+    const dimLabelMap = { category: '分類', payment: '支付方式', ledger: '帳本' };
+    if (els.analyticsDonutTitle) {
+      els.analyticsDonutTitle.textContent = `${model.txType}${dimLabelMap[model.dimension]}佔比`;
+    }
+    const activeItem = state.analyticsSelectedDim
+      ? model.breakdown.find((b) => b.key === state.analyticsSelectedDim) || null
+      : null;
+    if (els.breakdownHint) {
+      els.breakdownHint.textContent = activeItem ? '再點一次取消篩選' : '點擊圖表或項目篩選';
+    }
+
+    const resolveSliceColor = (item, idx) =>
+      getAnalyticsDimVisual(item.key, model.dimension, idx).color;
+    const onToggleDim = (key) => toggleAnalyticsFilter({ dim: key });
+
     renderDonutSvg(
       els.donutSvg,
-      view.expenseBreakdown,
-      view.totalExpense,
-      state.filterCategory,
-      toggleCategoryFilter,
+      model.breakdown,
+      model.scopedTotal,
+      state.analyticsSelectedDim,
+      onToggleDim,
+      resolveSliceColor,
     );
 
-    els.donutCenterLabel.textContent = activeCat
-      ? `${activeCat.category}（${activeCat.percentage}%）`
-      : '本月總支出';
-    els.donutCenterValue.textContent = formatExpenseAmount(
-      activeCat ? activeCat.amount : view.totalExpense,
+    const scopeNoun = isYear ? '全年總' : '本月總';
+    els.donutCenterLabel.textContent = activeItem
+      ? `${activeItem.key}（${activeItem.percentage}%）`
+      : `${scopeNoun}${model.txType}`;
+    els.donutCenterValue.textContent = formatTxRawAmount(
+      model.txType,
+      activeItem ? activeItem.amount : model.scopedTotal,
     );
 
     els.breakdownList.replaceChildren();
-    if (view.expenseBreakdown.length === 0) {
-      els.breakdownList.appendChild(createEl('div', 'empty-state', '本月尚無支出紀錄'));
+    if (model.breakdown.length === 0) {
+      els.breakdownList.appendChild(
+        createEl('div', 'empty-state', `${isYear ? '本年' : '本月'}尚無${model.txType}紀錄`),
+      );
     } else {
-      for (const item of view.expenseBreakdown) {
-        const vis = getCategoryVisual(item.category);
+      model.breakdown.forEach((item, idx) => {
+        const vis = getAnalyticsDimVisual(item.key, model.dimension, idx);
         const row = createEl(
           'button',
-          `breakdown-row${state.filterCategory === item.category ? ' is-selected' : ''}`,
+          `breakdown-row${state.analyticsSelectedDim === item.key ? ' is-selected' : ''}`,
         );
         row.type = 'button';
-        row.appendChild(createCategoryBadgeEl(item.category, 30, 8));
+        row.appendChild(createAnalyticsDimBadgeEl(item.key, model.dimension, idx));
 
         const info = createEl('div', 'breakdown-info');
         const top = createEl('div', 'breakdown-top');
-        top.appendChild(createEl('span', '', item.category));
+        top.appendChild(createEl('span', '', item.key));
         top.appendChild(
           createEl(
             'span',
             'tabular',
-            `${formatExpenseAmount(item.amount)}（${item.percentage}%）`,
+            `${formatTxRawAmount(model.txType, item.amount)}（${item.percentage}%）`,
           ),
         );
         const track = createEl('div', 'breakdown-track');
@@ -3982,34 +4852,15 @@ function initBrowserApp() {
         track.appendChild(fill);
         info.append(top, track);
         row.appendChild(info);
-        row.addEventListener('click', () => toggleCategoryFilter(item.category));
+        row.addEventListener('click', () => onToggleDim(item.key));
         els.breakdownList.appendChild(row);
-      }
-    }
-
-    els.analyticsFilterBanner.replaceChildren();
-    if (state.filterCategory) {
-      els.analyticsFilterBanner.hidden = false;
-      els.analyticsFilterBanner.appendChild(
-        createEl('span', '', `已篩選分類：${state.filterCategory}（支出）`),
-      );
-      const clearBtn = createEl('button', 'filter-clear-btn', '顯示全部');
-      clearBtn.type = 'button';
-      clearBtn.addEventListener('click', () => {
-        state.filterCategory = null;
-        renderAnalyticsView(view);
       });
-      els.analyticsFilterBanner.appendChild(clearBtn);
-    } else {
-      els.analyticsFilterBanner.hidden = true;
     }
 
-    const filteredTxs = state.filterCategory
-      ? view.transactions.filter(
-          (t) => t.type === TX_TYPE.expense && t.category === state.filterCategory,
-        )
-      : view.transactions;
-    renderTxGroupList(els.analyticsTxGroups, filteredTxs, '此分類目前沒有明細');
+    renderAnalyticsKpiGrid(model);
+    renderAnalyticsTimeChart(model);
+    renderAnalyticsTopMerchants(model);
+    renderAnalyticsDrilldown(model, currentView.transactions);
   }
 
   function animateCurrencyRoll(el, key, targetValue, signed = false) {
@@ -4129,10 +4980,21 @@ function initBrowserApp() {
     els.ledgerFilterSummary.appendChild(resetBtn);
   }
 
+  function updateHeaderPeriodChrome() {
+    if (!els.monthLabel) return;
+    if (state.activeTab === 'analytics' && state.analyticsScope === 'year') {
+      els.monthLabel.textContent = `${state.selectedMonth.slice(0, 4)}年 全年`;
+    } else {
+      els.monthLabel.textContent = formatMonthPillLabel(state.selectedMonth);
+    }
+  }
+
   function updateRecordsCountLabel(view, filteredCount, isLedgerFiltered) {
     els.recordsCount.textContent =
       state.activeTab === 'analytics'
-        ? '支出分布'
+        ? state.analyticsScope === 'year'
+          ? '年度分析'
+          : '本月分析'
         : isLedgerFiltered
         ? `篩選 ${filteredCount} / ${view.transactions.length} 筆`
         : `共 ${view.transactions.length} 筆`;
@@ -4193,7 +5055,7 @@ function initBrowserApp() {
         closeLedgerPopover();
         if (ledgerName !== state.activeLedger) {
           state.activeLedger = store.setActiveLedger(ledgerName);
-          state.filterCategory = null;
+          resetAnalyticsSelections();
           state.ledgerFilterCategory = '';
           state.ledgerFilterPayment = '';
           renderAll({ animateCurrency: true });
@@ -4222,7 +5084,7 @@ function initBrowserApp() {
         })
       : view.transactions;
 
-    els.monthLabel.textContent = formatMonthPillLabel(state.selectedMonth);
+    updateHeaderPeriodChrome();
     els.monthPicker.value = state.selectedMonth;
     els.headerTitle.textContent = state.activeLedger;
     if (els.compactLedgerTitle) els.compactLedgerTitle.textContent = state.activeLedger;
@@ -4272,7 +5134,7 @@ function initBrowserApp() {
         : '此月份尚無明細，點右下角「＋」開始記一筆',
       animateDirection !== 0,
     );
-    renderAnalyticsView(view);
+    renderAnalyticsView();
 
     if (animateDirection !== 0) {
       const dirCls = animateDirection > 0 ? 'slide-from-right' : 'slide-from-left';
@@ -4495,8 +5357,12 @@ function initBrowserApp() {
         }).length
       : view.transactions.length;
     updateRecordsCountLabel(view, filteredCount, isLedgerFiltered);
+    updateHeaderPeriodChrome();
     if (target === 1 && prevPage !== 1) {
       triggerTransientClass(els.donutSvg, 'is-revealing', 520);
+      if (state.analyticsScope === 'year') {
+        void ensureAnalyticsYearSynced(state.selectedMonth.slice(0, 4));
+      }
     }
     syncHeaderCollapse();
   }
@@ -4967,22 +5833,46 @@ function initBrowserApp() {
             if (isLedgersTab) {
               if (state.activeLedger === name) state.activeLedger = trimmedNext;
               if (state.sheetLedger === name) state.sheetLedger = trimmedNext;
+              if (state.analyticsDim === 'ledger' && state.analyticsSelectedDim === name) {
+                state.analyticsSelectedDim = trimmedNext;
+              }
             } else if (state.catalogTab === 'expenseCategories') {
-              if (state.filterCategory === name) state.filterCategory = trimmedNext;
+              if (
+                state.analyticsDim === 'category' &&
+                state.analyticsType === TX_TYPE.expense &&
+                state.analyticsSelectedDim === name
+              ) {
+                state.analyticsSelectedDim = trimmedNext;
+              }
               if (state.ledgerFilterCategory === name) state.ledgerFilterCategory = trimmedNext;
               if (state.sheetType === TX_TYPE.expense && state.sheetCategory === name) {
                 state.sheetCategory = trimmedNext;
               }
             } else if (state.catalogTab === 'incomeCategories') {
+              if (
+                state.analyticsDim === 'category' &&
+                state.analyticsType === TX_TYPE.income &&
+                state.analyticsSelectedDim === name
+              ) {
+                state.analyticsSelectedDim = trimmedNext;
+              }
               if (state.ledgerFilterCategory === name) state.ledgerFilterCategory = trimmedNext;
               if (state.sheetType === TX_TYPE.income && state.sheetCategory === name) {
                 state.sheetCategory = trimmedNext;
               }
             } else if (state.catalogTab === 'paymentMethods') {
+              if (state.analyticsDim === 'payment' && state.analyticsSelectedDim === name) {
+                state.analyticsSelectedDim = trimmedNext;
+              }
               if (state.ledgerFilterPayment === name) state.ledgerFilterPayment = trimmedNext;
               if (state.sheetPayment === name) state.sheetPayment = trimmedNext;
-            } else if (isMerchantsTab && els.editMerchant && els.editMerchant.value.trim() === name) {
-              els.editMerchant.value = trimmedNext;
+            } else if (isMerchantsTab) {
+              if (state.analyticsSelectedMerchant === name) {
+                state.analyticsSelectedMerchant = trimmedNext;
+              }
+              if (els.editMerchant && els.editMerchant.value.trim() === name) {
+                els.editMerchant.value = trimmedNext;
+              }
             }
             state.editingCatalogName = null;
             renderCatalogManager();
@@ -5723,7 +6613,13 @@ function initBrowserApp() {
 
     els.pagerViewport.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
-      if (e.target.closest('button, input, a, .donut-seg, .filter-chip-row')) return;
+      if (
+        e.target.closest(
+          'button, input, a, .donut-seg, .filter-chip-row, .segmented, .analytics-seg-row, .analytics-time-bars',
+        )
+      ) {
+        return;
+      }
       startX = e.clientX;
       startY = e.clientY;
       lastX = e.clientX;
@@ -5800,11 +6696,20 @@ function initBrowserApp() {
   function changeMonth(nextMonth) {
     const dir = computeMonthSlideDirection(state.selectedMonth, nextMonth);
     if (dir === 0) return;
+    const prevYear = state.selectedMonth.slice(0, 4);
+    const nextYear = String(nextMonth).slice(0, 4);
     state.selectedMonth = nextMonth;
-    state.filterCategory = null;
+    resetAnalyticsSelections();
     state.ledgerFilterCategory = '';
     state.ledgerFilterPayment = '';
     renderAll({ animateDirection: dir, animateCurrency: true });
+    if (
+      state.activeTab === 'analytics' &&
+      state.analyticsScope === 'year' &&
+      prevYear !== nextYear
+    ) {
+      void ensureAnalyticsYearSynced(nextYear);
+    }
   }
 
   function bindTopHeaderSwipe() {
@@ -5873,7 +6778,9 @@ function initBrowserApp() {
         const dx = (e.clientX ?? startX) - startX;
         const dir = resolveHeaderMonthSwipe(dx, 36);
         if (dir !== 0) {
-          changeMonth(shiftYearMonth(state.selectedMonth, dir));
+          const stepMonths =
+            state.activeTab === 'analytics' && state.analyticsScope === 'year' ? dir * 12 : dir;
+          changeMonth(shiftYearMonth(state.selectedMonth, stepMonths));
         }
       }
       window.setTimeout(() => {
@@ -5908,7 +6815,14 @@ function initBrowserApp() {
     state.isSyncing = true;
     updateStatusIndicators();
     try {
-      const res = await syncEngine.refreshMonth(state.selectedMonth);
+      const isYearScope = state.activeTab === 'analytics' && state.analyticsScope === 'year';
+      const targetYear = state.selectedMonth.slice(0, 4);
+      const res = isYearScope
+        ? await syncEngine.refreshYear(targetYear)
+        : await syncEngine.refreshMonth(state.selectedMonth);
+      if (isYearScope && res.ok) {
+        state.syncedYears.add(targetYear);
+      }
       renderAll();
       showToast(res.ok ? '已同步最新帳本' : res.message || '同步未完成');
     } finally {
@@ -6242,10 +7156,48 @@ function initBrowserApp() {
   bindTopHeaderSwipe();
   bindSettingsPagerSwipe();
   bindEditorTypeSwipe();
+  for (const btn of els.analyticsScopeBtns) {
+    btn.addEventListener('click', () => setAnalyticsScope(btn.dataset.analyticsScope));
+  }
+  for (const btn of els.analyticsTypeBtns) {
+    btn.addEventListener('click', () => setAnalyticsType(btn.dataset.analyticsType));
+  }
+  for (const btn of els.analyticsDimBtns) {
+    btn.addEventListener('click', () => setAnalyticsDim(btn.dataset.analyticsDim));
+  }
+  if (els.analyticsShowAllBtn) {
+    els.analyticsShowAllBtn.addEventListener('click', () => {
+      state.analyticsShowAll = true;
+      state.analyticsLimit = 25;
+      refreshAnalyticsOnly();
+    });
+  }
+  if (els.analyticsExpandMoreBtn) {
+    els.analyticsExpandMoreBtn.addEventListener('click', () => {
+      state.analyticsLimit = Number.MAX_SAFE_INTEGER;
+      renderAnalyticsView();
+    });
+  }
+
   bindSegmentedDrag(els.editTypeSeg, {
     count: 2,
     getIndex: () => (state.sheetType === TX_TYPE.income ? 1 : 0),
     onSelect: (idx) => setEditorType(idx === 1 ? TX_TYPE.income : TX_TYPE.expense),
+  });
+  bindSegmentedDrag(els.analyticsScopeSeg, {
+    count: 2,
+    getIndex: () => (state.analyticsScope === 'year' ? 1 : 0),
+    onSelect: (idx) => setAnalyticsScope(idx === 1 ? 'year' : 'month'),
+  });
+  bindSegmentedDrag(els.analyticsTypeSeg, {
+    count: 2,
+    getIndex: () => (state.analyticsType === TX_TYPE.income ? 1 : 0),
+    onSelect: (idx) => setAnalyticsType(idx === 1 ? TX_TYPE.income : TX_TYPE.expense),
+  });
+  bindSegmentedDrag(els.analyticsDimSeg, {
+    count: 3,
+    getIndex: () => Math.max(0, ['category', 'payment', 'ledger'].indexOf(state.analyticsDim)),
+    onSelect: (idx) => setAnalyticsDim(['category', 'payment', 'ledger'][idx] || 'category'),
   });
   bindSegmentedDrag(els.settingsTabSeg, {
     count: 3,

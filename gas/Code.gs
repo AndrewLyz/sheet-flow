@@ -32,6 +32,7 @@ function setupSheet() {
  * 處理 GET 請求：
  * - ?action=ping&token=...               測試連線與密鑰驗證
  * - ?action=list&month=YYYY-MM&token=... 拉取指定月份明細
+ * - ?action=listYear&year=YYYY&token=... 拉取指定年份全年明細
  * - ?action=settings&token=...           拉取自訂帳本、分類、支付與店家設定
  * - ?action=ledgerUsage&ledger=...&token=... 查詢特定帳本之雲端明細筆數
  */
@@ -70,6 +71,26 @@ function doGet(e) {
         ok: true,
         action: 'list',
         month: month,
+        transactions: transactions,
+        catalogs: catalogs,
+      });
+    }
+
+    if (action === 'listYear') {
+      const year = String(params.year || '').trim();
+      if (!/^\d{4}$/.test(year)) {
+        return jsonResponse_({
+          ok: false,
+          error: 'INVALID_YEAR',
+          message: 'year 參數格式須為 YYYY',
+        });
+      }
+      const catalogs = readSettingsCatalogs_();
+      const transactions = readYearTransactions_(sheet, year);
+      return jsonResponse_({
+        ok: true,
+        action: 'listYear',
+        year: year,
         transactions: transactions,
         catalogs: catalogs,
       });
@@ -649,15 +670,16 @@ function getExistingIds_(sheet) {
 }
 
 /**
- * 依指定月份（YYYY-MM）讀取試算表明細。
+ * 依日期前綴（YYYY-MM 或 YYYY）讀取試算表明細。
  */
-function readMonthTransactions_(sheet, month) {
+function readTransactionsByDatePrefix_(sheet, datePrefix) {
   const lastRow = sheet.getLastRow();
   if (lastRow <= 1) return [];
 
   const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone() || 'Asia/Taipei';
   const rows = sheet.getRange(2, 1, lastRow - 1, HEADERS.length).getValues();
   const result = [];
+  const prefixLen = datePrefix.length;
 
   for (var i = 0; i < rows.length; i++) {
     const row = rows[i];
@@ -665,7 +687,7 @@ function readMonthTransactions_(sheet, month) {
     if (!id) continue;
 
     const dateStr = normalizeDateCell_(row[1], tz);
-    if (dateStr.slice(0, 7) !== month) continue;
+    if (dateStr.slice(0, prefixLen) !== datePrefix) continue;
 
     result.push({
       id: id,
@@ -682,6 +704,20 @@ function readMonthTransactions_(sheet, month) {
   }
 
   return result;
+}
+
+/**
+ * 依指定月份（YYYY-MM）讀取試算表明細。
+ */
+function readMonthTransactions_(sheet, month) {
+  return readTransactionsByDatePrefix_(sheet, month);
+}
+
+/**
+ * 依指定年份（YYYY）讀取試算表全年明細。
+ */
+function readYearTransactions_(sheet, year) {
+  return readTransactionsByDatePrefix_(sheet, year);
 }
 
 function countLedgerTransactions_(sheet, targetLedger) {

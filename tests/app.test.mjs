@@ -36,6 +36,11 @@ import {
   stepDropletSpring,
   computeDropletVisualState,
   computeHeaderCollapseState,
+  ANALYTICS_DIM_PALETTE,
+  ANALYTICS_UNNAMED_MERCHANT,
+  formatCompactCurrency,
+  computeAnalyticsModel,
+  filterAnalyticsTransactions,
   createLedgerStore,
   createSyncEngine,
 } from '../app.js';
@@ -2969,4 +2974,338 @@ test('Slice AA: computeHeaderCollapseState drives iOS large-title collapse and t
   assert.equal(rmCollapsed.collapsed, true);
   assert.equal(rmCollapsed.largeTranslateY, 0);
   assert.equal(rmCollapsed.compactTranslateY, 0);
+});
+
+test('Slice AB: store.applyRemoteYear partitions 12 months cleanly and getYearView aggregates with queue overlay', () => {
+  const store = createLedgerStore({ storage: createMemoryStorage() });
+
+  // Prior year (2025) & stale 2026-03 cache
+  store.applyRemoteMonth('2025-12', [
+    {
+      id: 'y25-1',
+      date: '2025-12-31',
+      type: '支出',
+      merchant: '跨年餐廳',
+      category: '飲食',
+      amount: 999,
+      paymentMethod: '現金',
+      ledger: '總帳本',
+    },
+  ]);
+  store.applyRemoteMonth('2026-03', [
+    {
+      id: 'stale-2603',
+      date: '2026-03-01',
+      type: '支出',
+      merchant: '舊紀錄',
+      category: '飲食',
+      amount: 500,
+      paymentMethod: '現金',
+      ledger: '總帳本',
+    },
+  ]);
+
+  // Pending local create matching an incoming remote ID + local pending edit & delete + another local-only create
+  const pendingDup = store.addTransaction({
+    date: '2026-02-10',
+    type: '支出',
+    merchant: '全聯福利中心',
+    category: '居住日用',
+    amount: 600,
+    paymentMethod: '儲值卡',
+    ledger: '總帳本',
+  });
+  const localOnly = store.addTransaction({
+    date: '2026-08-05',
+    type: '支出',
+    merchant: '高鐵',
+    category: '交通',
+    amount: 1490,
+    paymentMethod: '信用卡',
+    ledger: '出差公帳',
+  });
+
+  store.applyRemoteYear('2026', [
+    {
+      id: pendingDup.id,
+      date: '2026-02-10',
+      type: '支出',
+      merchant: '全聯福利中心',
+      category: '居住日用',
+      amount: 600,
+      paymentMethod: '儲值卡',
+      ledger: '總帳本',
+    },
+    {
+      id: 'r-jan-inc',
+      date: '2026-01-05',
+      type: '收入',
+      merchant: '科技公司',
+      category: '薪資',
+      amount: 50000,
+      paymentMethod: '轉帳',
+      ledger: '總帳本',
+    },
+    {
+      id: 'r-dec-exp',
+      date: '2026-12-16',
+      type: '支出',
+      merchant: '路易莎咖啡',
+      category: '飲食',
+      amount: 120,
+      paymentMethod: '數位扣款',
+      ledger: '總帳本',
+    },
+    {
+      id: 'r-dec-del',
+      date: '2026-12-10',
+      type: '支出',
+      merchant: '將被刪除',
+      category: '飲食',
+      amount: 300,
+      paymentMethod: '現金',
+      ledger: '總帳本',
+    },
+  ]);
+
+  // Queue item matching r-dec-del deleted locally; pendingDup removed because remote confirmed it
+  assert.equal(store.getQueue().some((q) => q.id === pendingDup.id), false);
+  assert.equal(store.getQueue().some((q) => q.id === localOnly.id), true);
+
+  store.queueDeleteTransaction('r-dec-del');
+
+  // 2025 cache untouched, stale 2026-03 cleared
+  assert.equal(store.getMonthView('2025-12').totalExpense, 999);
+  assert.equal(store.getMonthView('2026-03').transactions.length, 0);
+  assert.equal(store.getMonthView('2026-02').totalExpense, 600);
+  assert.equal(store.getMonthView('2026-12').totalExpense, 120);
+
+  const masterYear = store.getYearView('2026', '總帳本');
+  assert.equal(masterYear.year, '2026');
+  assert.equal(masterYear.totalIncome, 50000);
+  assert.equal(masterYear.totalExpense, 600 + 1490 + 120);
+  assert.equal(masterYear.balance, 50000 - (600 + 1490 + 120));
+  assert.equal(masterYear.transactions.length, 4);
+  assert.deepEqual(
+    masterYear.transactions.map((t) => t.date),
+    ['2026-12-16', '2026-08-05', '2026-02-10', '2026-01-05'],
+  );
+  assert.equal(masterYear.expenseBreakdown[0].category, '交通');
+  assert.equal(masterYear.expenseBreakdown[0].amount, 1490);
+
+  const bizYear = store.getYearView('2026', '出差公帳');
+  assert.equal(bizYear.ledger, '出差公帳');
+  assert.equal(bizYear.transactions.length, 1);
+  assert.equal(bizYear.totalExpense, 1490);
+  assert.equal(bizYear.totalIncome, 0);
+});
+
+test('Slice AC: createSyncEngine.refreshYear syncs pending, pulls listYear, and handles offline/unconfigured/UNKNOWN_ACTION', async () => {
+  const unconfStore = createLedgerStore({ storage: createMemoryStorage() });
+  const unconfEngine = createSyncEngine({ store: unconfStore, isOnline: () => true });
+  const unconfRes = await unconfEngine.refreshYear('2026');
+  assert.equal(unconfRes.ok, false);
+  assert.equal(unconfRes.unconfigured, true);
+  assert.equal(unconfRes.view.year, '2026');
+
+  const store = createLedgerStore({ storage: createMemoryStorage() });
+  store.saveConfig({
+    gasUrl: 'https://script.google.com/macros/s/AKfycbTestMock123/exec',
+    token: 'secret-token-123',
+  });
+
+  const offEngine = createSyncEngine({ store, isOnline: () => false });
+  const offRes = await offEngine.refreshYear('2026');
+  assert.equal(offRes.ok, false);
+  assert.equal(offRes.offline, true);
+  assert.equal(offRes.view.year, '2026');
+
+  // Online listYear success
+  const seenUrls = [];
+  const okEngine = createSyncEngine({
+    store,
+    isOnline: () => true,
+    fetchImpl: async (url) => {
+      seenUrls.push(String(url));
+      return {
+        ok: true,
+        json: async () => ({
+          ok: true,
+          action: 'listYear',
+          year: '2026',
+          transactions: [
+            {
+              id: 'yr-1',
+              date: '2026-02-14',
+              type: '支出',
+              merchant: '全聯福利中心',
+              category: '居住日用',
+              amount: 880,
+              paymentMethod: '儲值卡',
+              ledger: '總帳本',
+            },
+            {
+              id: 'yr-2',
+              date: '2026-11-11',
+              type: '支出',
+              merchant: 'Momo',
+              category: '個人打理',
+              amount: 2100,
+              paymentMethod: '信用卡',
+              ledger: '總帳本',
+            },
+          ],
+          catalogs: {
+            ledgers: ['總帳本', '投資組合'],
+            expenseCategories: ['飲食', '居住日用', '個人打理'],
+            incomeCategories: ['薪資'],
+            paymentMethods: ['現金', '信用卡', '儲值卡'],
+          },
+        }),
+      };
+    },
+  });
+
+  const okRes = await okEngine.refreshYear('2026');
+  assert.equal(okRes.ok, true);
+  assert.ok(seenUrls.some((u) => u.includes('action=listYear') && u.includes('year=2026')));
+  assert.equal(okRes.view.transactions.length, 2);
+  assert.equal(okRes.view.totalExpense, 2980);
+  assert.equal(store.getCatalogs().ledgers.includes('投資組合'), true);
+
+  // Older GAS returning UNKNOWN_ACTION degrades to OUTDATED_GAS without wiping cache
+  const outdatedEngine = createSyncEngine({
+    store,
+    isOnline: () => true,
+    fetchImpl: async () => ({
+      ok: true,
+      json: async () => ({
+        ok: false,
+        error: 'UNKNOWN_ACTION',
+        message: '不支援的 action 參數',
+      }),
+    }),
+  });
+  const outdatedRes = await outdatedEngine.refreshYear('2026');
+  assert.equal(outdatedRes.ok, false);
+  assert.equal(outdatedRes.error, 'OUTDATED_GAS');
+  assert.equal(outdatedRes.view.totalExpense, 2980);
+});
+
+test('Slice AD: pure analytics engine computes monthly/yearly KPIs, multi-dim breakdown, time series, top merchants, and filtering', () => {
+  assert.equal(formatCompactCurrency(530465), '$530,465');
+  assert.equal(formatCompactCurrency(-12300), '-$12,300');
+  assert.equal(formatCompactCurrency(0), '$0');
+
+  const decTxs = [
+    { id: '1', date: '2026-12-01', type: '支出', merchant: '全聯福利中心', category: '居住日用', amount: 640, paymentMethod: '儲值卡', ledger: '總帳本' },
+    { id: '2', date: '2026-12-05', type: '收入', merchant: '科技公司', category: '薪資', amount: 46000, paymentMethod: '轉帳', ledger: '總帳本' },
+    { id: '3', date: '2026-12-06', type: '支出', merchant: '全聯福利中心', category: '居住日用', amount: 520, paymentMethod: '儲值卡', ledger: '總帳本' },
+    { id: '4', date: '2026-12-10', type: '支出', merchant: '', category: '飲食', amount: 180, paymentMethod: '現金', ledger: '聚餐基金' },
+    { id: '5', date: '2026-12-16', type: '支出', merchant: '路易莎咖啡', category: '飲食', amount: 140, paymentMethod: '數位扣款', ledger: '總帳本' },
+  ];
+  const novTxs = [
+    { id: 'n1', date: '2026-11-12', type: '支出', merchant: '餐廳', category: '飲食', amount: 2000, paymentMethod: '信用卡', ledger: '總帳本' },
+  ];
+
+  // Monthly model on current partial month (today 2026-12-16 -> 16 days elapsed)
+  const monthModel = computeAnalyticsModel({
+    scope: 'month',
+    periodKey: '2026-12',
+    txType: '支出',
+    dimension: 'payment',
+    transactions: decTxs,
+    prevTransactions: novTxs,
+    todayIso: '2026-12-16',
+  });
+  assert.equal(monthModel.scope, 'month');
+  assert.equal(monthModel.totalExpense, 1480);
+  assert.equal(monthModel.totalIncome, 46000);
+  assert.equal(monthModel.balance, 44520);
+  assert.equal(monthModel.scopedTotal, 1480);
+  assert.equal(monthModel.kpi.avgExpense, Math.round(1480 / 16));
+  assert.equal(monthModel.kpi.avgSubtitle, '已累積 16 天');
+  assert.equal(monthModel.kpi.comparison.hasBaseline, true);
+  assert.equal(monthModel.kpi.comparison.deltaPct, -26);
+  assert.equal(monthModel.kpi.comparison.deltaAmount, -520);
+  assert.equal(monthModel.kpi.savingsRate, 97);
+
+  // Payment breakdown
+  assert.deepEqual(
+    monthModel.breakdown.map((b) => [b.key, b.amount, b.count]),
+    [
+      ['儲值卡', 1160, 2],
+      ['現金', 180, 1],
+      ['數位扣款', 140, 1],
+    ],
+  );
+
+  // 16 daily buckets for current month
+  assert.equal(monthModel.timeSeries.buckets.length, 16);
+  assert.equal(monthModel.timeSeries.buckets[0].key, '2026-12-01');
+  assert.equal(monthModel.timeSeries.buckets[15].key, '2026-12-16');
+  assert.equal(monthModel.timeSeries.peakKey, '2026-12-01');
+
+  // Unnamed merchant aggregates under ANALYTICS_UNNAMED_MERCHANT
+  assert.equal(monthModel.topMerchants[0].name, '全聯福利中心');
+  assert.equal(monthModel.topMerchants[0].count, 2);
+  assert.equal(monthModel.topMerchants[0].total, 1160);
+  assert.equal(monthModel.topMerchants[1].name, ANALYTICS_UNNAMED_MERCHANT);
+  assert.equal(monthModel.topMerchants[1].isUnnamed, true);
+
+  // Filtering checks in monthly & yearly mode
+  assert.equal(
+    filterAnalyticsTransactions(decTxs, { scope: 'month', txType: '支出', dimension: 'payment', selectedDimKey: '儲值卡' }).length,
+    2,
+  );
+  assert.equal(
+    filterAnalyticsTransactions(decTxs, { scope: 'month', txType: '支出', selectedBucket: '2026-12-16' }).length,
+    1,
+  );
+  assert.equal(
+    filterAnalyticsTransactions(decTxs, { scope: 'month', txType: '支出', selectedMerchant: ANALYTICS_UNNAMED_MERCHANT }).length,
+    1,
+  );
+
+  // Yearly mode (2026 with baseline 2025, partial year 2026-03 vs full 2026-12)
+  const y26 = [
+    ...decTxs,
+    { id: 'y1', date: '2026-02-08', type: '支出', merchant: '威秀影城', category: '運動娛樂', amount: 2400, paymentMethod: '信用卡', ledger: '總帳本' },
+    { id: 'y2', date: '2026-02-12', type: '收入', merchant: '年終獎金', category: '獎金', amount: 68000, paymentMethod: '轉帳', ledger: '總帳本' },
+  ];
+  const yearFull = computeAnalyticsModel({
+    scope: 'year',
+    periodKey: '2026',
+    txType: '支出',
+    dimension: 'ledger',
+    transactions: y26,
+    prevTransactions: [],
+    todayIso: '2026-12-20',
+  });
+  assert.equal(yearFull.kpi.avgSubtitle, '12 個月平均');
+  assert.equal(yearFull.kpi.avgExpense, Math.round(3880 / 12));
+  assert.equal(yearFull.kpi.comparison.hasBaseline, false);
+  assert.equal(yearFull.kpi.comparison.deltaPct, null);
+  assert.equal(yearFull.timeSeries.buckets.length, 12);
+  assert.deepEqual(yearFull.timeSeries.buckets.map((b) => b.tick), ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12']);
+  assert.equal(yearFull.timeSeries.peakKey, '2026-02');
+  assert.equal(
+    filterAnalyticsTransactions(y26, { scope: 'year', txType: '支出', selectedBucket: '2026-02' }).length,
+    1,
+  );
+  assert.equal(yearFull.breakdown[0].key, '總帳本');
+
+  // Earlier in year (e.g. March 10 -> 3 elapsed months average)
+  const yearMarch = computeAnalyticsModel({
+    scope: 'year',
+    periodKey: '2026',
+    txType: '收入',
+    dimension: 'category',
+    transactions: y26,
+    prevTransactions: [],
+    todayIso: '2026-03-10',
+  });
+  assert.equal(yearMarch.kpi.avgSubtitle, '已累積 3 個月');
+  assert.equal(yearMarch.scopedTotal, 114000);
+  assert.equal(ANALYTICS_DIM_PALETTE.length >= 6, true);
 });

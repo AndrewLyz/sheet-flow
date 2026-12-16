@@ -126,16 +126,38 @@
             <div id="tx-groups" class="tx-groups"></div>
           </section>
 
-          <!-- 頁面 1：圓環圖分析與分類篩選 -->
-          <section id="view-analytics" class="pager-page scroll-area" aria-label="支出分析">
-            <div id="analytics-card" class="analytics-card">
+          <!-- 頁面 1：多維分析（本月 / 整年切換 + KPI + 圓環 + 時間趨勢 + Top 5 + 按需明細） -->
+          <section id="view-analytics" class="pager-page scroll-area" aria-label="多維帳務分析">
+            <div id="analytics-scope-seg" class="segmented analytics-scope-seg" data-index="0" style="--seg-count: 2;" role="tablist" aria-label="統計時間範圍">
+              <div class="segmented-thumb"></div>
+              <button type="button" class="segmented-btn is-active" data-analytics-scope="month" role="tab" aria-selected="true">本月</button>
+              <button type="button" class="segmented-btn" data-analytics-scope="year" role="tab" aria-selected="false">整年</button>
+            </div>
+
+            <section id="analytics-kpi-grid" class="analytics-kpi-grid" aria-label="關鍵統計摘要"></section>
+
+            <div id="analytics-card" class="analytics-card lg-glass">
               <div class="analytics-head">
-                <h2>支出分類佔比</h2>
+                <h2 id="analytics-donut-title">支出分類佔比</h2>
                 <span id="breakdown-hint" class="analytics-hint">點擊分類篩選明細</span>
               </div>
 
+              <div class="analytics-seg-row">
+                <div id="analytics-type-seg" class="segmented analytics-type-seg" data-index="0" style="--seg-count: 2;" role="tablist" aria-label="收支切換">
+                  <div class="segmented-thumb"></div>
+                  <button type="button" class="segmented-btn is-active" data-analytics-type="支出" role="tab" aria-selected="true">支出</button>
+                  <button type="button" class="segmented-btn" data-analytics-type="收入" role="tab" aria-selected="false">收入</button>
+                </div>
+                <div id="analytics-dim-seg" class="segmented analytics-dim-seg" data-index="0" style="--seg-count: 3;" role="tablist" aria-label="分析維度">
+                  <div class="segmented-thumb"></div>
+                  <button type="button" class="segmented-btn is-active" data-analytics-dim="category" role="tab" aria-selected="true">分類</button>
+                  <button type="button" class="segmented-btn" data-analytics-dim="payment" role="tab" aria-selected="false">支付方式</button>
+                  <button type="button" class="segmented-btn" data-analytics-dim="ledger" role="tab" aria-selected="false">帳本</button>
+                </div>
+              </div>
+
               <div class="donut-wrap">
-                <svg id="donut-svg" class="donut-svg" viewBox="0 0 188 188" role="img" aria-label="本月支出分類圓環圖"></svg>
+                <svg id="donut-svg" class="donut-svg" viewBox="0 0 188 188" role="img" aria-label="多維分析圓環圖"></svg>
                 <div class="donut-center">
                   <span id="donut-center-label" class="donut-center-label">本月總支出</span>
                   <strong id="donut-center-value" class="donut-center-value tabular">NT$ 0</strong>
@@ -145,8 +167,39 @@
               <div id="breakdown-list" class="breakdown-list"></div>
             </div>
 
-            <div id="analytics-filter-banner" class="filter-banner" hidden></div>
-            <div id="analytics-tx-groups" class="tx-groups"></div>
+            <section id="analytics-time-card" class="analytics-card lg-glass" aria-label="時間趨勢分析">
+              <div class="analytics-head">
+                <h2 id="analytics-time-title">本月每日支出節奏</h2>
+                <span id="analytics-time-range" class="analytics-hint tabular"></span>
+              </div>
+              <div id="analytics-time-callout" class="analytics-time-callout"></div>
+              <div class="analytics-time-chart-wrap">
+                <div id="analytics-avg-rule" class="analytics-avg-rule" hidden><span id="analytics-avg-tag" class="analytics-avg-tag tabular"></span></div>
+                <div id="analytics-time-bars" class="analytics-time-bars"></div>
+              </div>
+            </section>
+
+            <section id="analytics-merchants-card" class="analytics-card lg-glass" aria-label="Top 5 店家排行">
+              <div class="analytics-head">
+                <h2 id="analytics-merchants-title">本月 Top 5 消費店家</h2>
+                <span class="analytics-hint">點擊看明細</span>
+              </div>
+              <div id="analytics-merchants-list" class="breakdown-list"></div>
+            </section>
+
+            <section id="analytics-drilldown" aria-label="分析明細列表">
+              <div id="analytics-drilldown-collapsed" class="analytics-drilldown-bar">
+                <span id="analytics-drilldown-hint" class="analytics-drilldown-hint">未套用圖表篩選（預設收合清單）</span>
+                <button type="button" id="analytics-show-all-btn" class="filter-clear-btn">檢視全部 0 筆</button>
+              </div>
+              <div id="analytics-drilldown-active" hidden>
+                <div id="analytics-filter-banner" class="filter-banner" hidden></div>
+                <div id="analytics-tx-groups" class="tx-groups"></div>
+                <div id="analytics-expand-more-wrap" class="analytics-expand-more-wrap" hidden>
+                  <button type="button" id="analytics-expand-more-btn" class="filter-clear-btn">展開剩餘明細</button>
+                </div>
+              </div>
+            </section>
           </section>
         </div>
       </div>
@@ -400,7 +453,7 @@
               </section>
 
               <div class="version-footer">
-                <p id="app-version" class="app-version">SheetFlow v0.11.1.1</p>
+                <p id="app-version" class="app-version">SheetFlow v0.11.2.1</p>
                 <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
               </div>
             </div>

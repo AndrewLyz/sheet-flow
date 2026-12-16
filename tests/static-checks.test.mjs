@@ -84,7 +84,15 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.11.1.1'));
+  assert.ok(html.includes('SheetFlow v0.11.2.1'));
+  assert.ok(html.includes('id="analytics-scope-seg"'));
+  assert.ok(html.includes('id="analytics-kpi-grid"'));
+  assert.ok(html.includes('id="analytics-type-seg"'));
+  assert.ok(html.includes('id="analytics-dim-seg"'));
+  assert.ok(html.includes('id="analytics-time-card"'));
+  assert.ok(html.includes('id="analytics-time-bars"'));
+  assert.ok(html.includes('id="analytics-merchants-card"'));
+  assert.ok(html.includes('id="analytics-drilldown-collapsed"'));
   assert.doesNotMatch(
     html,
     /id="calc-submit-btn"[^>]*\bdisabled\b/,
@@ -347,6 +355,8 @@ test('Slice 6: gas/Code.gs implements setupSheet, LockService, token auth, ping,
   assert.ok(gs.includes('merchants'));
   assert.ok(gs.includes('ping'));
   assert.ok(gs.includes('list'));
+  assert.ok(gs.includes('listYear'));
+  assert.ok(gs.includes('readYearTransactions_'));
   assert.ok(gs.includes('sanitizeCell_'));
   assert.ok(gs.includes('sanitizeCell_(id)'));
   assert.ok(gs.includes("action === 'update'") || gs.includes('action === "update"'));
