@@ -82,7 +82,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tabs-base-items"'));
   assert.ok(html.includes('id="lens-optics-canvas"'));
   assert.ok(html.includes('id="glass-tab-rest"'));
-  assert.ok(html.includes('SheetFlow v0.11.0.9'));
+  assert.ok(html.includes('SheetFlow v0.11.1.0'));
   assert.doesNotMatch(
     html,
     /id="calc-submit-btn"[^>]*\bdisabled\b/,

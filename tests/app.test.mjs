@@ -2910,24 +2910,26 @@ function hexToHsl(hex) {
   return { s, l };
 }
 
-test('Slice Z: CATEGORY_VISUALS uses a balanced mid-saturation mineral palette', () => {
+test('Slice Z: CATEGORY_VISUALS uses Tier C soft-clear (~62%) palette', () => {
   const entries = Object.entries(CATEGORY_VISUALS);
   assert.ok(entries.length >= 10);
+  assert.equal(CATEGORY_VISUALS['飲食'].color, '#DA8E31');
+  assert.equal(CATEGORY_VISUALS['交通'].color, '#3285D4');
   for (const [name, vis] of entries) {
     const { s, l } = hexToHsl(vis.color);
     assert.ok(
-      s <= 0.56,
-      `Category "${name}" color ${vis.color} saturation ${s.toFixed(3)} exceeds 0.56 ceiling`,
+      s <= 0.72,
+      `Category "${name}" color ${vis.color} saturation ${s.toFixed(3)} exceeds 0.72 ceiling`,
     );
     if (name !== '固定與其他' && name !== '其他') {
       assert.ok(
-        s >= 0.35,
-        `Category "${name}" color ${vis.color} saturation ${s.toFixed(3)} below 0.35 floor`,
+        s >= 0.48,
+        `Category "${name}" color ${vis.color} saturation ${s.toFixed(3)} below 0.48 floor`,
       );
     }
     assert.ok(
-      l >= 0.44 && l <= 0.56,
-      `Category "${name}" color ${vis.color} lightness ${l.toFixed(3)} must stay in [0.44, 0.56]`,
+      l >= 0.45 && l <= 0.60,
+      `Category "${name}" color ${vis.color} lightness ${l.toFixed(3)} must stay in [0.45, 0.60]`,
     );
   }
 });
