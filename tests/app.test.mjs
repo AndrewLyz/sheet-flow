@@ -34,6 +34,7 @@ import {
   buildCalendarMonthGrid,
   buildCalendarYearRange,
   resolveCalendarYearMonthSelection,
+  computeYearListScrollTop,
   getTransactionSyncBadge,
   stepDropletSpring,
   computeDropletVisualState,
@@ -3331,4 +3332,37 @@ test('Slice AE: buildCalendarYearRange and resolveCalendarYearMonthSelection sup
   assert.equal(resolveCalendarYearMonthSelection('2026-12', { year: 2018, month: 11 }), '2018-11');
   assert.equal(resolveCalendarYearMonthSelection('2026-12', { month: 15 }), '2026-12');
   assert.equal(resolveCalendarYearMonthSelection('2026-12', { year: 1899 }), '2026-12');
+});
+
+test('Slice AF: computeYearListScrollTop preserves scrollTop when clicking visible years and centers on open', () => {
+  assert.equal(
+    computeYearListScrollTop({
+      centerYear: false,
+      prevScrollTop: 142,
+      itemOffsetTop: 228,
+      itemHeight: 34,
+      containerHeight: 260,
+    }),
+    142,
+  );
+  assert.equal(
+    computeYearListScrollTop({
+      centerYear: true,
+      prevScrollTop: 0,
+      itemOffsetTop: 228,
+      itemHeight: 34,
+      containerHeight: 260,
+    }),
+    115,
+  );
+  assert.equal(
+    computeYearListScrollTop({
+      centerYear: true,
+      prevScrollTop: 80,
+      itemOffsetTop: 12,
+      itemHeight: 34,
+      containerHeight: 260,
+    }),
+    0,
+  );
 });

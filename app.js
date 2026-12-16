@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.11.2.2';
+export const APP_VERSION = '0.11.2.3';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -401,6 +401,26 @@ export function resolveCalendarYearMonthSelection(
   }
 
   return `${nextYear}-${String(nextMonth).padStart(2, '0')}`;
+}
+
+/**
+ * 計算年份清單捲動位置：僅在明確置中（如初開彈窗／箭頭切年）時將選中年份置中，
+ * 直接點選清單內年份時保留目前 scrollTop 避免畫面跳動。
+ */
+export function computeYearListScrollTop({
+  centerYear = false,
+  prevScrollTop = 0,
+  itemOffsetTop = 0,
+  itemHeight = 34,
+  containerHeight = 260,
+} = {}) {
+  if (!centerYear) {
+    return Math.max(0, Number(prevScrollTop) || 0);
+  }
+  const offset = Number(itemOffsetTop) || 0;
+  const h = Math.max(1, Number(itemHeight) || 34);
+  const cH = Math.max(1, Number(containerHeight) || 260);
+  return Math.max(0, Math.round(offset - (cH - h) / 2));
 }
 
 export const MERCHANT_FREQ_WINDOW_DAYS = 14;
@@ -3925,6 +3945,7 @@ function initBrowserApp() {
     sheetNote: '',
     calendarMonth: formatLocalDate(new Date()).slice(0, 7),
     calendarViewMode: 'days', // 'days' | 'ym'
+    calendarContext: 'editor', // 'editor' | 'period'
     toastTimer: null,
     pendingDeleteFlush: null,
     suppressTabClick: false,
@@ -3939,7 +3960,6 @@ function initBrowserApp() {
     headerLeft: document.getElementById('header-left'),
     monthPill: document.getElementById('month-pill'),
     monthLabel: document.getElementById('month-label'),
-    monthPicker: document.getElementById('month-picker'),
     compactLedgerBtn: document.getElementById('compact-ledger-btn'),
     compactLedgerTitle: document.getElementById('compact-ledger-title'),
     syncNowBtn: document.getElementById('sync-now-btn'),
@@ -5149,7 +5169,6 @@ function initBrowserApp() {
       : view.transactions;
 
     updateHeaderPeriodChrome();
-    els.monthPicker.value = state.selectedMonth;
     els.headerTitle.textContent = state.activeLedger;
     if (els.compactLedgerTitle) els.compactLedgerTitle.textContent = state.activeLedger;
     renderLedgerPopover();
@@ -5726,9 +5745,16 @@ function initBrowserApp() {
     renderEditorSheet();
   }
 
-  function renderCalendarYearMonthPicker(curYear, curMonth, todayYear, todayMonth) {
+  function renderCalendarYearMonthPicker(
+    curYear,
+    curMonth,
+    todayYear,
+    todayMonth,
+    { centerYear = false } = {},
+  ) {
     if (!els.calYearList || !els.calMonthGrid) return;
     const years = buildCalendarYearRange(todayYear, { selectedYear: curYear });
+    const prevScrollTop = els.calYearList.scrollTop;
     els.calYearList.replaceChildren();
     let selectedYearEl = null;
 
@@ -5741,7 +5767,7 @@ function initBrowserApp() {
       btn.setAttribute('aria-selected', String(selected));
       btn.addEventListener('click', () => {
         state.calendarMonth = resolveCalendarYearMonthSelection(state.calendarMonth, { year: y });
-        renderCalendarModal();
+        renderCalendarModal({ centerYear: false });
       });
       if (selected) selectedYearEl = btn;
       els.calYearList.appendChild(btn);
@@ -5758,32 +5784,43 @@ function initBrowserApp() {
       btn.setAttribute('role', 'option');
       btn.setAttribute('aria-selected', String(selected));
       btn.addEventListener('click', () => {
-        state.calendarMonth = resolveCalendarYearMonthSelection(state.calendarMonth, { month: m });
+        const nextYm = resolveCalendarYearMonthSelection(state.calendarMonth, { month: m });
+        if (state.calendarContext === 'period') {
+          changeMonth(nextYm);
+          closeDateModal();
+          return;
+        }
+        state.calendarMonth = nextYm;
         state.calendarViewMode = 'days';
         renderCalendarModal();
       });
       els.calMonthGrid.appendChild(btn);
     }
 
-    if (selectedYearEl) {
-      const targetTop =
-        selectedYearEl.offsetTop -
-        (els.calYearList.clientHeight - selectedYearEl.offsetHeight) / 2;
-      els.calYearList.scrollTop = Math.max(0, targetTop);
-    }
+    els.calYearList.scrollTop = computeYearListScrollTop({
+      centerYear,
+      prevScrollTop,
+      itemOffsetTop: selectedYearEl ? selectedYearEl.offsetTop : 0,
+      itemHeight: selectedYearEl ? selectedYearEl.offsetHeight : 34,
+      containerHeight: els.calYearList.clientHeight,
+    });
   }
 
-  function renderCalendarModal() {
+  function renderCalendarModal({ centerYear = false } = {}) {
     if (!els.calDaysGrid || !els.calMonthTitle) return;
     const grid = buildCalendarMonthGrid(state.calendarMonth);
     const today = formatLocalDate(new Date());
     const [todayYear, todayMonth] = today.split('-').map(Number);
-    const isYmMode = state.calendarViewMode === 'ym';
+    const isPeriodContext = state.calendarContext === 'period';
+    const isAnnualPeriod =
+      isPeriodContext && state.activeTab === 'analytics' && state.analyticsScope === 'year';
+    const isYmMode = isPeriodContext || state.calendarViewMode === 'ym';
 
-    els.calMonthTitle.textContent = grid.label;
+    els.calMonthTitle.textContent = isAnnualPeriod ? `${grid.year}年 全年` : grid.label;
     if (els.calMonthToggleBtn) {
-      els.calMonthToggleBtn.classList.toggle('is-open', isYmMode);
-      els.calMonthToggleBtn.setAttribute('aria-expanded', String(isYmMode));
+      els.calMonthToggleBtn.disabled = isPeriodContext;
+      els.calMonthToggleBtn.classList.toggle('is-open', !isPeriodContext && isYmMode);
+      els.calMonthToggleBtn.setAttribute('aria-expanded', String(!isPeriodContext && isYmMode));
     }
     if (els.calPrevMonthBtn) {
       els.calPrevMonthBtn.setAttribute('aria-label', isYmMode ? '上一年' : '上個月');
@@ -5791,13 +5828,16 @@ function initBrowserApp() {
     if (els.calNextMonthBtn) {
       els.calNextMonthBtn.setAttribute('aria-label', isYmMode ? '下一年' : '下個月');
     }
+    if (els.calTodayBtn) {
+      els.calTodayBtn.textContent = isPeriodContext ? (isAnnualPeriod ? '今年' : '本月') : '今天';
+    }
 
     if (els.calWeekdays) els.calWeekdays.hidden = isYmMode;
     els.calDaysGrid.hidden = isYmMode;
     if (els.calYmPicker) els.calYmPicker.hidden = !isYmMode;
 
     if (isYmMode) {
-      renderCalendarYearMonthPicker(grid.year, grid.month, todayYear, todayMonth);
+      renderCalendarYearMonthPicker(grid.year, grid.month, todayYear, todayMonth, { centerYear });
       return;
     }
 
@@ -5820,17 +5860,30 @@ function initBrowserApp() {
   function openDateModal() {
     if (!els.dateModal) return;
     closeSheetLedgerMenu();
+    state.calendarContext = 'editor';
     state.calendarMonth = resolveYearMonth(state.sheetDate);
     state.calendarViewMode = 'days';
-    renderCalendarModal();
     if (els.editDateBtn) els.editDateBtn.setAttribute('aria-expanded', 'true');
     els.dateModal.hidden = false;
+    renderCalendarModal();
+  }
+
+  function openPeriodModal() {
+    if (!els.dateModal || state.suppressHeaderClick) return;
+    closeLedgerPopover();
+    state.calendarContext = 'period';
+    state.calendarMonth = resolveYearMonth(state.selectedMonth);
+    state.calendarViewMode = 'ym';
+    if (els.monthPill) els.monthPill.setAttribute('aria-expanded', 'true');
+    els.dateModal.hidden = false;
+    renderCalendarModal({ centerYear: true });
   }
 
   function closeDateModal() {
     if (!els.dateModal || els.dateModal.hidden) return;
     els.dateModal.hidden = true;
     if (els.editDateBtn) els.editDateBtn.setAttribute('aria-expanded', 'false');
+    if (els.monthPill) els.monthPill.setAttribute('aria-expanded', 'false');
   }
 
   function presentEditorSheet(merchant, note) {
@@ -6987,15 +7040,9 @@ function initBrowserApp() {
     els.compactLedgerBtn.addEventListener('click', toggleLedgerPopover);
   }
 
-  const syncMonthPicker = () => {
-    if (/^\d{4}-\d{2}$/.test(els.monthPicker.value)) {
-      changeMonth(els.monthPicker.value);
-    } else {
-      els.monthPicker.value = state.selectedMonth;
-    }
-  };
-  els.monthPicker.addEventListener('change', syncMonthPicker);
-  els.monthPicker.addEventListener('blur', syncMonthPicker);
+  if (els.monthPill) {
+    els.monthPill.addEventListener('click', openPeriodModal);
+  }
   els.syncNowBtn.addEventListener('click', () => void triggerFullSync());
 
   for (const eyeBtn of [els.toggleHideExpense, els.toggleHideIncome, els.toggleHideAll]) {
@@ -7024,14 +7071,16 @@ function initBrowserApp() {
     els.editDateBtn.addEventListener('click', openDateModal);
   }
   const shiftCalendarModal = (dir) => {
-    const step = (state.calendarViewMode === 'ym' ? 12 : 1) * dir;
+    const isYm = state.calendarContext === 'period' || state.calendarViewMode === 'ym';
+    const step = (isYm ? 12 : 1) * dir;
     state.calendarMonth = shiftYearMonth(state.calendarMonth, step);
-    renderCalendarModal();
+    renderCalendarModal({ centerYear: isYm });
   };
   if (els.calMonthToggleBtn) {
     els.calMonthToggleBtn.addEventListener('click', () => {
+      if (state.calendarContext === 'period') return;
       state.calendarViewMode = state.calendarViewMode === 'ym' ? 'days' : 'ym';
-      renderCalendarModal();
+      renderCalendarModal({ centerYear: state.calendarViewMode === 'ym' });
     });
   }
   if (els.calPrevMonthBtn) {
@@ -7041,10 +7090,23 @@ function initBrowserApp() {
     els.calNextMonthBtn.addEventListener('click', () => shiftCalendarModal(1));
   }
   if (els.calTodayBtn) {
-    els.calTodayBtn.addEventListener('click', () => selectCalendarDate(formatLocalDate(new Date())));
+    els.calTodayBtn.addEventListener('click', () => {
+      const today = formatLocalDate(new Date());
+      if (state.calendarContext === 'period') {
+        changeMonth(today.slice(0, 7));
+        closeDateModal();
+        return;
+      }
+      selectCalendarDate(today);
+    });
   }
   if (els.calDoneBtn) {
-    els.calDoneBtn.addEventListener('click', closeDateModal);
+    els.calDoneBtn.addEventListener('click', () => {
+      if (state.calendarContext === 'period') {
+        changeMonth(state.calendarMonth);
+      }
+      closeDateModal();
+    });
   }
   if (els.dateModal) {
     els.dateModal.addEventListener('click', (e) => {

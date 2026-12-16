@@ -517,32 +517,12 @@ button:active:not(:disabled) {
   pointer-events: auto;
 }
 
-.month-label-wrap {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-}
-
 .month-label {
   display: block;
   width: 100%;
   padding: 0 2px;
   text-align: center;
   white-space: nowrap;
-}
-
-.month-picker-overlay {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  width: 100%;
-  height: 100%;
-  font-size: 16px;
-  cursor: pointer;
 }
 
 .icon-circle-btn {
@@ -3235,6 +3215,23 @@ button:active:not(:disabled) {
   color: var(--blue);
 }
 
+.cal-month-toggle-btn:disabled {
+  opacity: 1;
+  cursor: default;
+}
+
+.cal-month-toggle-btn:disabled:active {
+  transform: none;
+}
+
+.cal-month-toggle-btn:disabled:hover {
+  background: none;
+}
+
+.cal-month-toggle-btn:disabled .cal-month-chevron {
+  display: none;
+}
+
 .cal-month-title {
   line-height: 1;
 }
@@ -3256,6 +3253,7 @@ button:active:not(:disabled) {
 }
 
 .cal-year-list {
+  position: relative;
   height: 100%;
   overflow-y: auto;
   display: flex;

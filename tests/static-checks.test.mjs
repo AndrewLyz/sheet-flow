@@ -84,7 +84,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.11.2.2'));
+  assert.ok(html.includes('SheetFlow v0.11.2.3'));
   assert.ok(html.includes('id="analytics-scope-seg"'));
   assert.ok(html.includes('id="analytics-kpi-grid"'));
   assert.ok(html.includes('id="analytics-type-seg"'));
@@ -139,6 +139,8 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="cal-year-list"'));
   assert.ok(html.includes('id="cal-month-grid"'));
   assert.doesNotMatch(html, /<input[^>]*id="edit-date"[^>]*type="date"/i);
+  assert.doesNotMatch(html, /<input[^>]*id="month-picker"[^>]*type="month"/i);
+  assert.match(html, /<button[^>]*id="month-pill"/i);
   assert.ok(html.includes('data-catalog-kind="ledgers"'));
   assert.ok(html.includes('data-catalog-kind="merchants"'));
   assert.equal(html.includes('id="prev-month-btn"'), false, 'Month arrows must be removed in favor of header swipe');

@@ -48,12 +48,9 @@
       <header id="top-header" class="top-header">
         <div class="header-row">
           <div id="header-left" class="header-left">
-            <div id="month-pill" class="month-pill glass-pill lg-glass">
-              <label class="month-label-wrap" aria-label="選擇帳務月份">
-                <span id="month-label" class="month-label tabular">2026年 12月</span>
-                <input id="month-picker" type="month" class="month-picker-overlay" aria-label="切換帳務月份">
-              </label>
-            </div>
+            <button type="button" id="month-pill" class="month-pill glass-pill lg-glass" aria-haspopup="dialog" aria-expanded="false" aria-label="選擇帳務年月">
+              <span id="month-label" class="month-label tabular">2026年 12月</span>
+            </button>
             <button type="button" id="compact-ledger-btn" class="compact-ledger-pill glass-pill lg-glass" aria-haspopup="listbox" aria-expanded="false">
               <span id="compact-ledger-title" class="compact-ledger-title">總帳本</span>
               <svg class="ledger-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
@@ -453,7 +450,7 @@
               </section>
 
               <div class="version-footer">
-                <p id="app-version" class="app-version">SheetFlow v0.11.2.2</p>
+                <p id="app-version" class="app-version">SheetFlow v0.11.2.3</p>
                 <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
               </div>
             </div>
