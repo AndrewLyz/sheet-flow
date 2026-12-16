@@ -84,7 +84,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.11.2.3'));
+  assert.ok(html.includes('SheetFlow v0.11.2.4'));
   assert.ok(html.includes('id="analytics-scope-seg"'));
   assert.ok(html.includes('id="analytics-kpi-grid"'));
   assert.ok(html.includes('id="analytics-type-seg"'));
@@ -111,7 +111,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.equal(html.includes('data-quick-date'), false, 'Quick-date pills removed; default date is today');
   assert.ok(html.includes('id="edit-merchant"'));
   assert.ok(html.includes('id="merchant-chips"'));
-  assert.ok(html.includes('id="ledger-filter-bar"'));
+  assert.equal(html.includes('id="ledger-filter-bar"'), false, 'Ledger filter bar must be removed');
   assert.ok(html.includes('id="catalog-manager"'));
   assert.ok(html.includes('id="settings-tab-seg"'));
   assert.ok(html.includes('id="settings-pager-track"'));

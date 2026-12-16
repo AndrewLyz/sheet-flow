@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.11.2.3';
+export const APP_VERSION = '0.11.2.4';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -3021,42 +3021,223 @@ function triggerTransientClass(el, className, durationMs = 340) {
   window.setTimeout(() => el.classList.remove(className), durationMs);
 }
 
-function attachSheetDrag(grabEl, panelEl, onDismiss, onProgress = null) {
-  if (!grabEl || !panelEl) return;
-  let startY = 0;
-  let dy = 0;
-  let active = false;
+/**
+ * 計算 Bottom Sheet 向下拖曳關閉仲裁狀態：
+ * 支援頂部把手立即拖曳，或於內部捲動位於頂端時自表身任一處向下滑動關閉（水平滑動／內部捲動互不衝突）。
+ */
+export function computeSheetDismissState({
+  dy = 0,
+  dx = 0,
+  vy = 0,
+  fromGrab = false,
+  scrollTop = 0,
+  dragging = false,
+} = {}) {
+  const numDy = Number(dy) || 0;
+  const numDx = Number(dx) || 0;
+  const numVy = Number(vy) || 0;
+  const numScrollTop = Math.max(0, Number(scrollTop) || 0);
+  const startThreshold = fromGrab ? 0 : 10;
+  const makeDragResult = (rawDragY) => {
+    const dragY = Math.max(0, rawDragY);
+    const shouldDismiss = dragY > 85 || (dragY > 36 && numVy >= 0.45);
+    return { action: 'drag', dragY, shouldDismiss };
+  };
 
-  grabEl.addEventListener('pointerdown', (e) => {
-    if (e.target.closest('button, .segmented')) return;
-    startY = e.clientY;
-    dy = 0;
-    active = true;
-    panelEl.style.transition = 'none';
-    if (typeof grabEl.setPointerCapture === 'function') {
-      try {
-        grabEl.setPointerCapture(e.pointerId);
-      } catch {
-        // 測試或部分瀏覽器不支援 pointer capture 時安全忽略
+  if (dragging || fromGrab) {
+    return makeDragResult(numDy - startThreshold);
+  }
+  if (Math.abs(numDx) > 10 && Math.abs(numDx) >= Math.abs(numDy)) {
+    return { action: 'lockout', dragY: 0, shouldDismiss: false };
+  }
+  if (numDy < -6 && Math.abs(numDy) > Math.abs(numDx)) {
+    return { action: 'lockout', dragY: 0, shouldDismiss: false };
+  }
+  if (numScrollTop > 1) {
+    return { action: 'ignore', dragY: 0, shouldDismiss: false };
+  }
+  if (numDy >= startThreshold && numDy > Math.abs(numDx) * 1.15) {
+    return makeDragResult(numDy - startThreshold);
+  }
+
+  return { action: 'pending', dragY: 0, shouldDismiss: false };
+}
+
+function findVerticalScrollTop(target, rootEl) {
+  let node = target;
+  while (node && node !== rootEl) {
+    if (
+      typeof node.scrollHeight === 'number' &&
+      typeof node.clientHeight === 'number' &&
+      node.scrollHeight > node.clientHeight + 1
+    ) {
+      const ov =
+        typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+          ? window.getComputedStyle(node).overflowY
+          : '';
+      if (ov === 'auto' || ov === 'scroll') {
+        return node.scrollTop || 0;
       }
     }
-  });
+    node = node.parentElement;
+  }
+  return rootEl && rootEl.scrollHeight > rootEl.clientHeight + 1 ? rootEl.scrollTop || 0 : 0;
+}
 
-  grabEl.addEventListener('pointermove', (e) => {
-    if (!active) return;
-    dy = Math.max(0, e.clientY - startY);
-    panelEl.style.transform = `translateY(${dy}px)`;
-    if (onProgress) {
-      const ratio = Math.min(1, dy / 260);
-      onProgress(ratio);
+function attachSheetDrag(
+  grabEl,
+  panelEl,
+  onDismiss,
+  onProgress = null,
+  { fullPanel = false, ignoreSelector = '' } = {},
+) {
+  if (!grabEl || !panelEl) return;
+  const triggerEl = fullPanel ? panelEl : grabEl;
+  let startX = 0;
+  let startY = 0;
+  let lastY = 0;
+  let lastTime = 0;
+  let vy = 0;
+  let rawDy = 0;
+  let dragY = 0;
+  let fromGrab = false;
+  let active = false;
+  let lockedOut = false;
+  let dragging = false;
+  let suppressClick = false;
+  let suppressTimer = null;
+
+  const capturePointer = (pointerId) => {
+    if (typeof triggerEl.setPointerCapture !== 'function') return;
+    try {
+      triggerEl.setPointerCapture(pointerId);
+    } catch {
+      // 測試或部分瀏覽器不支援 pointer capture 時安全忽略
+    }
+  };
+
+  triggerEl.addEventListener(
+    'click',
+    (e) => {
+      if (!suppressClick) return;
+      e.preventDefault();
+      e.stopPropagation();
+    },
+    true,
+  );
+
+  triggerEl.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    if (ignoreSelector && e.target.closest(ignoreSelector)) return;
+    fromGrab = Boolean(grabEl.contains(e.target));
+    if (fromGrab && e.target.closest('button, .segmented')) return;
+    if (!fullPanel && !fromGrab) return;
+    if (!fromGrab && findVerticalScrollTop(e.target, panelEl) > 1) return;
+
+    if (suppressTimer) {
+      window.clearTimeout(suppressTimer);
+      suppressTimer = null;
+    }
+    suppressClick = false;
+    startX = e.clientX;
+    startY = e.clientY;
+    lastY = e.clientY;
+    lastTime = performance.now();
+    vy = 0;
+    rawDy = 0;
+    dragY = 0;
+    active = true;
+    lockedOut = false;
+    dragging = false;
+
+    if (fromGrab) {
+      dragging = true;
+      panelEl.style.transition = 'none';
+      capturePointer(e.pointerId);
     }
   });
+
+  triggerEl.addEventListener('pointermove', (e) => {
+    if (!active || lockedOut) return;
+    const curDx = e.clientX - startX;
+    const curDy = e.clientY - startY;
+    const now = performance.now();
+    const dt = Math.max(1, now - lastTime);
+    vy = (e.clientY - lastY) / dt;
+    lastY = e.clientY;
+    lastTime = now;
+
+    const scrollTop = dragging || fromGrab ? 0 : findVerticalScrollTop(e.target, panelEl);
+    const verdict = computeSheetDismissState({
+      dy: curDy,
+      dx: curDx,
+      vy,
+      fromGrab,
+      scrollTop,
+      dragging,
+    });
+
+    if (verdict.action === 'lockout') {
+      lockedOut = true;
+      active = false;
+      return;
+    }
+    if (verdict.action !== 'drag') return;
+
+    if (!dragging) {
+      dragging = true;
+      suppressClick = true;
+      if (document.activeElement && typeof document.activeElement.blur === 'function') {
+        document.activeElement.blur();
+      }
+      panelEl.style.transition = 'none';
+      capturePointer(e.pointerId);
+    }
+
+    rawDy = curDy;
+    dragY = verdict.dragY;
+    panelEl.style.transform = `translateY(${dragY}px)`;
+    if (onProgress) {
+      onProgress(Math.min(1, dragY / 260));
+    }
+  });
+
+  if (fullPanel) {
+    triggerEl.addEventListener(
+      'touchmove',
+      (e) => {
+        if (dragging && e.cancelable) {
+          e.preventDefault();
+        }
+      },
+      { passive: false },
+    );
+  }
 
   const finish = () => {
     if (!active) return;
     active = false;
     panelEl.style.transition = '';
-    if (dy > 85) {
+    const wasDragging = dragging;
+    dragging = false;
+
+    if (wasDragging && suppressClick) {
+      suppressTimer = window.setTimeout(() => {
+        suppressClick = false;
+        suppressTimer = null;
+      }, 120);
+    }
+
+    if (!wasDragging) return;
+
+    const effectiveVy = performance.now() - lastTime > 90 ? 0 : vy;
+    const finalState = computeSheetDismissState({
+      dy: rawDy,
+      vy: effectiveVy,
+      fromGrab,
+      dragging: true,
+    });
+    if (finalState.shouldDismiss) {
       if (onProgress) onProgress(null);
       onDismiss();
     } else {
@@ -3065,8 +3246,8 @@ function attachSheetDrag(grabEl, panelEl, onDismiss, onProgress = null) {
     }
   };
 
-  grabEl.addEventListener('pointerup', finish);
-  grabEl.addEventListener('pointercancel', finish);
+  triggerEl.addEventListener('pointerup', finish);
+  triggerEl.addEventListener('pointercancel', finish);
 }
 
 /**
@@ -3928,8 +4109,6 @@ function initBrowserApp() {
     analyticsLimit: 25,
     syncedYears: new Set(),
     inflightYears: new Set(),
-    ledgerFilterCategory: '',
-    ledgerFilterPayment: '',
     catalogTab: 'ledgers',
     editingCatalogName: null,
     settingsTabIndex: 0,
@@ -3943,6 +4122,7 @@ function initBrowserApp() {
     sheetPayment: store.getLastPaymentMethod(),
     sheetDate: formatLocalDate(new Date()),
     sheetNote: '',
+    noteDraftOriginal: '',
     calendarMonth: formatLocalDate(new Date()).slice(0, 7),
     calendarViewMode: 'days', // 'days' | 'ym'
     calendarContext: 'editor', // 'editor' | 'period'
@@ -3974,9 +4154,6 @@ function initBrowserApp() {
     pagerTrack: document.getElementById('pager-track'),
     recordsStatusBanner: document.getElementById('records-status-banner'),
     ledgerSummaryStrip: document.getElementById('ledger-summary-strip'),
-    ledgerCatFilters: document.getElementById('ledger-cat-filters'),
-    ledgerPayFilters: document.getElementById('ledger-pay-filters'),
-    ledgerFilterSummary: document.getElementById('ledger-filter-summary'),
     viewLedger: document.getElementById('view-ledger'),
     viewAnalytics: document.getElementById('view-analytics'),
     analyticsScopeSeg: document.getElementById('analytics-scope-seg'),
@@ -4377,7 +4554,9 @@ function initBrowserApp() {
         );
         delUnderlay.innerHTML =
           '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg><span>刪除</span>';
-        delUnderlay.addEventListener('click', () => handleDeleteWithUndo(tx));
+        delUnderlay.addEventListener('click', () =>
+          void confirmAndDeleteTransaction(tx, { fromSwipeRow: true }),
+        );
 
         const fg = createEl('div', 'tx-row-fg');
         fg.appendChild(createCategoryBadgeEl(tx.category, 36, 10));
@@ -4977,93 +5156,6 @@ function initBrowserApp() {
     window.requestAnimationFrame(step);
   }
 
-  function renderLedgerFilterBar(view, filteredTxs) {
-    if (!els.ledgerCatFilters || !els.ledgerPayFilters || !els.ledgerFilterSummary) return;
-
-    const catalogs = store.getCatalogs();
-    const catSet = new Set([
-      ...catalogs.expenseCategories,
-      ...catalogs.incomeCategories,
-      ...view.transactions.map((t) => t.category).filter(Boolean),
-    ]);
-    const paySet = new Set([
-      ...catalogs.paymentMethods,
-      ...view.transactions.map((t) => t.paymentMethod).filter(Boolean),
-    ]);
-
-    els.ledgerCatFilters.replaceChildren();
-    const catOptions = [{ value: '', label: '全部分類' }].concat(
-      Array.from(catSet).map((c) => ({ value: c, label: c })),
-    );
-    for (const opt of catOptions) {
-      const active = state.ledgerFilterCategory === opt.value;
-      const btn = createEl('button', `filter-chip${active ? ' is-active' : ''}`, opt.label);
-      btn.type = 'button';
-      btn.addEventListener('click', () => {
-        state.ledgerFilterCategory =
-          opt.value && state.ledgerFilterCategory === opt.value ? '' : opt.value;
-        renderAll();
-      });
-      els.ledgerCatFilters.appendChild(btn);
-    }
-
-    els.ledgerPayFilters.replaceChildren();
-    const payOptions = [{ value: '', label: '全部方式' }].concat(
-      Array.from(paySet).map((p) => ({ value: p, label: p })),
-    );
-    for (const opt of payOptions) {
-      const active = state.ledgerFilterPayment === opt.value;
-      const btn = createEl('button', `filter-chip${active ? ' is-active' : ''}`, opt.label);
-      btn.type = 'button';
-      btn.addEventListener('click', () => {
-        state.ledgerFilterPayment =
-          opt.value && state.ledgerFilterPayment === opt.value ? '' : opt.value;
-        renderAll();
-      });
-      els.ledgerPayFilters.appendChild(btn);
-    }
-
-    const isFiltered = Boolean(state.ledgerFilterCategory || state.ledgerFilterPayment);
-    els.ledgerFilterSummary.replaceChildren();
-    if (!isFiltered) {
-      els.ledgerFilterSummary.hidden = true;
-      return;
-    }
-
-    els.ledgerFilterSummary.hidden = false;
-    const parts = [];
-    if (state.ledgerFilterCategory) parts.push(`分類：${state.ledgerFilterCategory}`);
-    if (state.ledgerFilterPayment) parts.push(`方式：${state.ledgerFilterPayment}`);
-    const filteredExp = filteredTxs
-      .filter((t) => t.type !== TX_TYPE.income)
-      .reduce((sum, t) => sum + t.amount, 0);
-    const filteredInc = filteredTxs
-      .filter((t) => t.type === TX_TYPE.income)
-      .reduce((sum, t) => sum + t.amount, 0);
-    const amountParts = [];
-    if (filteredExp > 0 || filteredInc === 0) {
-      amountParts.push(`支出 ${formatExpenseAmount(filteredExp)}`);
-    }
-    if (filteredInc > 0) {
-      amountParts.push(`收入 ${formatIncomeAmount(filteredInc)}`);
-    }
-    els.ledgerFilterSummary.appendChild(
-      createEl(
-        'span',
-        '',
-        `篩選（${parts.join(' · ')}）：${filteredTxs.length} 筆 · ${amountParts.join(' · ')}`,
-      ),
-    );
-    const resetBtn = createEl('button', 'filter-clear-btn', '清除');
-    resetBtn.type = 'button';
-    resetBtn.addEventListener('click', () => {
-      state.ledgerFilterCategory = '';
-      state.ledgerFilterPayment = '';
-      renderAll();
-    });
-    els.ledgerFilterSummary.appendChild(resetBtn);
-  }
-
   function updateHeaderPeriodChrome() {
     if (!els.monthLabel) return;
     if (state.activeTab === 'analytics' && state.analyticsScope === 'year') {
@@ -5073,14 +5165,12 @@ function initBrowserApp() {
     }
   }
 
-  function updateRecordsCountLabel(view, filteredCount, isLedgerFiltered) {
+  function updateRecordsCountLabel(view) {
     els.recordsCount.textContent =
       state.activeTab === 'analytics'
         ? state.analyticsScope === 'year'
           ? '年度分析'
           : '本月分析'
-        : isLedgerFiltered
-        ? `篩選 ${filteredCount} / ${view.transactions.length} 筆`
         : `共 ${view.transactions.length} 筆`;
   }
 
@@ -5140,8 +5230,6 @@ function initBrowserApp() {
         if (ledgerName !== state.activeLedger) {
           state.activeLedger = store.setActiveLedger(ledgerName);
           resetAnalyticsSelections();
-          state.ledgerFilterCategory = '';
-          state.ledgerFilterPayment = '';
           renderAll({ animateCurrency: true });
         }
       });
@@ -5160,19 +5248,12 @@ function initBrowserApp() {
   function renderAll({ animateDirection = 0, animateCurrency = false, revealDonut = false } = {}) {
     state.activeLedger = store.getActiveLedger();
     const view = store.getMonthView(state.selectedMonth, state.activeLedger);
-    const isLedgerFiltered = Boolean(state.ledgerFilterCategory || state.ledgerFilterPayment);
-    const filteredLedgerTxs = isLedgerFiltered
-      ? filterTransactions(view.transactions, {
-          category: state.ledgerFilterCategory || null,
-          paymentMethod: state.ledgerFilterPayment || null,
-        })
-      : view.transactions;
 
     updateHeaderPeriodChrome();
     els.headerTitle.textContent = state.activeLedger;
     if (els.compactLedgerTitle) els.compactLedgerTitle.textContent = state.activeLedger;
     renderLedgerPopover();
-    updateRecordsCountLabel(view, filteredLedgerTxs.length, isLedgerFiltered);
+    updateRecordsCountLabel(view);
 
     renderPrivacyButtons();
     const balanceHidden = state.privacy.hideExpense || state.privacy.hideIncome;
@@ -5206,15 +5287,12 @@ function initBrowserApp() {
 
     renderStatusBanner(view);
     updateStatusIndicators();
-    renderLedgerFilterBar(view, filteredLedgerTxs);
 
     // 雙頁並排保持最新狀態，支援即時跟手橫向滑動預覽下一頁
     renderTxGroupList(
       els.txGroups,
-      filteredLedgerTxs,
-      isLedgerFiltered
-        ? '沒有符合此篩選條件的明細'
-        : '此月份尚無明細，點右下角「＋」開始記一筆',
+      view.transactions,
+      '此月份尚無明細，點右下角「＋」開始記一筆',
       animateDirection !== 0,
     );
     renderAnalyticsView();
@@ -5432,14 +5510,7 @@ function initBrowserApp() {
       btn.setAttribute('aria-selected', String(active));
     }
     const view = store.getMonthView(state.selectedMonth, state.activeLedger);
-    const isLedgerFiltered = Boolean(state.ledgerFilterCategory || state.ledgerFilterPayment);
-    const filteredCount = isLedgerFiltered
-      ? filterTransactions(view.transactions, {
-          category: state.ledgerFilterCategory || null,
-          paymentMethod: state.ledgerFilterPayment || null,
-        }).length
-      : view.transactions.length;
-    updateRecordsCountLabel(view, filteredCount, isLedgerFiltered);
+    updateRecordsCountLabel(view);
     updateHeaderPeriodChrome();
     if (target === 1 && prevPage !== 1) {
       triggerTransientClass(els.donutSvg, 'is-revealing', 520);
@@ -5452,6 +5523,27 @@ function initBrowserApp() {
 
   function switchTab(tab) {
     goToPage(tab === 'analytics' ? 1 : 0);
+  }
+
+  async function confirmAndDeleteTransaction(
+    tx,
+    { fromSwipeRow = false, closeEditorAfter = false } = {},
+  ) {
+    if (!tx) return;
+    const label = tx.merchant ? `${tx.merchant} · ${tx.category}` : tx.category;
+    const amtText = formatTxRawAmount(tx.type, tx.amount);
+    const confirmed = await openConfirmDialog({
+      title: '刪除此筆紀錄？',
+      message: `確定要刪除「${label} · ${amtText}」嗎？`,
+      confirmLabel: '刪除',
+      danger: true,
+    });
+    if (!confirmed) {
+      if (fromSwipeRow) closeAllOpenSwipeRows();
+      return;
+    }
+    if (closeEditorAfter) closeEditSheet();
+    handleDeleteWithUndo(tx);
   }
 
   function handleDeleteWithUndo(tx) {
@@ -5715,24 +5807,38 @@ function initBrowserApp() {
   function openNoteModal() {
     if (!els.noteModal || !els.editNote) return;
     closeSheetLedgerMenu();
+    state.noteDraftOriginal = state.sheetNote;
     els.editNote.value = state.sheetNote;
     updateNoteCharCount();
     els.noteModal.hidden = false;
-    // 須於使用者點擊同步堆疊內呼叫 focus()，iOS Safari 才會自動彈出虛擬鍵盤
-    els.editNote.focus();
+    // 須於使用者點擊同步堆疊內呼叫 focus()，iOS Safari 才會自動彈出虛擬鍵盤；
+    // 並於下一幀重設游標至尾端，避免 iOS 初次對焦時游標錯位。
+    els.editNote.focus({ preventScroll: true });
     const len = els.editNote.value.length;
     if (typeof els.editNote.setSelectionRange === 'function') {
       els.editNote.setSelectionRange(len, len);
+      if (typeof window.requestAnimationFrame === 'function') {
+        window.requestAnimationFrame(() => {
+          if (!els.noteModal.hidden && document.activeElement === els.editNote) {
+            const end = els.editNote.value.length;
+            els.editNote.setSelectionRange(end, end);
+          }
+        });
+      }
     }
   }
 
-  function closeNoteModal(save = false) {
+  function closeNoteModal(save = true) {
     if (!els.noteModal || els.noteModal.hidden) return;
     if (save && els.editNote) {
       state.sheetNote = els.editNote.value;
-      renderEditorSheet();
-    } else if (els.editNote) {
-      els.editNote.value = state.sheetNote;
+    } else {
+      state.sheetNote = state.noteDraftOriginal;
+      if (els.editNote) els.editNote.value = state.sheetNote;
+    }
+    renderEditorSheet();
+    if (els.editNote && typeof els.editNote.blur === 'function') {
+      els.editNote.blur();
     }
     els.noteModal.hidden = true;
   }
@@ -6032,7 +6138,6 @@ function initBrowserApp() {
               ) {
                 state.analyticsSelectedDim = trimmedNext;
               }
-              if (state.ledgerFilterCategory === name) state.ledgerFilterCategory = trimmedNext;
               if (state.sheetType === TX_TYPE.expense && state.sheetCategory === name) {
                 state.sheetCategory = trimmedNext;
               }
@@ -6044,7 +6149,6 @@ function initBrowserApp() {
               ) {
                 state.analyticsSelectedDim = trimmedNext;
               }
-              if (state.ledgerFilterCategory === name) state.ledgerFilterCategory = trimmedNext;
               if (state.sheetType === TX_TYPE.income && state.sheetCategory === name) {
                 state.sheetCategory = trimmedNext;
               }
@@ -6052,7 +6156,6 @@ function initBrowserApp() {
               if (state.analyticsDim === 'payment' && state.analyticsSelectedDim === name) {
                 state.analyticsSelectedDim = trimmedNext;
               }
-              if (state.ledgerFilterPayment === name) state.ledgerFilterPayment = trimmedNext;
               if (state.sheetPayment === name) state.sheetPayment = trimmedNext;
             } else if (isMerchantsTab) {
               if (state.analyticsSelectedMerchant === name) {
@@ -6213,22 +6316,46 @@ function initBrowserApp() {
     const kind = state.catalogTab;
     const isMerchantsTab = kind === 'merchants';
     const isLedgersTab = kind === 'ledgers';
+    const kindTitleMap = {
+      expenseCategories: '支出分類',
+      incomeCategories: '收入分類',
+      paymentMethods: '支付方式',
+    };
     try {
+      let confirmSpec;
+      if (isLedgersTab) {
+        const hasLocalTxs = store.hasLedgerTransactions(name);
+        confirmSpec = {
+          title: `刪除帳本「${name}」？`,
+          message: hasLocalTxs
+            ? `刪除後，「${name}」原本的紀錄將一併搬移至「${MASTER_LEDGER_NAME}」，確定要刪除嗎？`
+            : `確定要刪除帳本「${name}」嗎？若其他月份尚有紀錄，將一併搬移至「${MASTER_LEDGER_NAME}」。`,
+          confirmLabel: '刪除並搬移',
+          danger: true,
+        };
+      } else if (isMerchantsTab) {
+        confirmSpec = {
+          title: `刪除店家紀錄「${name}」？`,
+          message: '刪除後將不再出現於常用店家建議（既有明細不會被刪除）。確定要刪除嗎？',
+          confirmLabel: '刪除',
+          danger: true,
+        };
+      } else {
+        const kindLabel = kindTitleMap[kind] || '項目';
+        confirmSpec = {
+          title: `刪除${kindLabel}「${name}」？`,
+          message: '刪除後將從選項清單移除（既有歷史紀錄仍會保留）。確定要刪除嗎？',
+          confirmLabel: '刪除',
+          danger: true,
+        };
+      }
+
+      const confirmed = await openConfirmDialog(confirmSpec);
+      if (!confirmed) return;
+
       if (isMerchantsTab) {
         store.deleteMerchantHistory(name);
       } else {
-        if (isLedgersTab) {
-          const hasLocalTxs = store.hasLedgerTransactions(name);
-          const confirmed = await openConfirmDialog({
-            title: `刪除帳本「${name}」？`,
-            message: hasLocalTxs
-              ? `刪除後，「${name}」原本的紀錄將一併搬移至「${MASTER_LEDGER_NAME}」，確定要刪除嗎？`
-              : `確定要刪除帳本「${name}」嗎？若其他月份尚有紀錄，將一併搬移至「${MASTER_LEDGER_NAME}」。`,
-            confirmLabel: '刪除並搬移',
-            danger: true,
-          });
-          if (!confirmed) return;
-        }
         store.deleteCatalogItem(kind, name);
         if (isLedgersTab) {
           state.activeLedger = store.getActiveLedger();
@@ -6803,7 +6930,7 @@ function initBrowserApp() {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
       if (
         e.target.closest(
-          'button, input, a, .donut-seg, .filter-chip-row, .segmented, .analytics-seg-row, .analytics-time-bars',
+          'button, input, a, .donut-seg, .segmented, .analytics-seg-row, .analytics-time-bars',
         )
       ) {
         return;
@@ -6888,8 +7015,6 @@ function initBrowserApp() {
     const nextYear = String(nextMonth).slice(0, 4);
     state.selectedMonth = nextMonth;
     resetAnalyticsSelections();
-    state.ledgerFilterCategory = '';
-    state.ledgerFilterPayment = '';
     renderAll({ animateDirection: dir, animateCurrency: true });
     if (
       state.activeTab === 'analytics' &&
@@ -7118,13 +7243,19 @@ function initBrowserApp() {
     els.editNoteTrigger.addEventListener('click', openNoteModal);
   }
   if (els.editNote) {
-    els.editNote.addEventListener('input', updateNoteCharCount);
+    els.editNote.addEventListener('input', () => {
+      state.sheetNote = els.editNote.value;
+      updateNoteCharCount();
+      renderEditorSheet();
+    });
   }
   if (els.noteClearBtn && els.editNote) {
     els.noteClearBtn.addEventListener('click', () => {
       els.editNote.value = '';
+      state.sheetNote = '';
       updateNoteCharCount();
-      els.editNote.focus();
+      renderEditorSheet();
+      els.editNote.focus({ preventScroll: true });
     });
   }
   if (els.noteCancelBtn) {
@@ -7135,7 +7266,7 @@ function initBrowserApp() {
   }
   if (els.noteModal) {
     els.noteModal.addEventListener('click', (e) => {
-      if (e.target === els.noteModal) closeNoteModal(false);
+      if (e.target === els.noteModal) closeNoteModal(true);
     });
   }
 
@@ -7211,9 +7342,7 @@ function initBrowserApp() {
   els.editCancelBtn.addEventListener('click', closeEditSheet);
   els.editDeleteBtn.addEventListener('click', () => {
     if (!state.editingTx) return;
-    const target = state.editingTx;
-    closeEditSheet();
-    handleDeleteWithUndo(target);
+    void confirmAndDeleteTransaction(state.editingTx, { closeEditorAfter: true });
   });
   els.editRevertBtn.addEventListener('click', () => {
     if (!state.editingTx) return;
@@ -7237,7 +7366,7 @@ function initBrowserApp() {
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     if (els.confirmModal && !els.confirmModal.hidden) resolveConfirmDialog(false);
-    else if (els.noteModal && !els.noteModal.hidden) closeNoteModal(false);
+    else if (els.noteModal && !els.noteModal.hidden) closeNoteModal(true);
     else if (els.dateModal && !els.dateModal.hidden) closeDateModal();
     else if (state.sheetLedgerMenuOpen) closeSheetLedgerMenu();
     else if (state.ledgerPopoverOpen) closeLedgerPopover();
@@ -7301,7 +7430,14 @@ function initBrowserApp() {
     }
   });
 
-  els.clearConfigBtn.addEventListener('click', () => {
+  els.clearConfigBtn.addEventListener('click', async () => {
+    const confirmed = await openConfirmDialog({
+      title: '清除本機連線設定？',
+      message: '確定要清除此裝置的 GAS 網址與密鑰嗎？（本機待同步佇列將會保留）',
+      confirmLabel: '清除',
+      danger: true,
+    });
+    if (!confirmed) return;
     store.clearConfig();
     els.connectionResult.hidden = true;
     renderSettingsSheet();
@@ -7346,7 +7482,13 @@ function initBrowserApp() {
     });
   }
 
-  attachSheetDrag(els.editSheetGrab, els.editSheetPanel, closeEditSheet, interpolateStageDepth);
+  attachSheetDrag(
+    els.editSheetGrab,
+    els.editSheetPanel,
+    closeEditSheet,
+    interpolateStageDepth,
+    { fullPanel: true, ignoreSelector: '#sheet-ledger-menu' },
+  );
   attachSheetDrag(
     els.settingsSheetGrab,
     els.settingsSheetPanel,

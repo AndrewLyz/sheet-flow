@@ -35,6 +35,7 @@ import {
   buildCalendarYearRange,
   resolveCalendarYearMonthSelection,
   computeYearListScrollTop,
+  computeSheetDismissState,
   getTransactionSyncBadge,
   stepDropletSpring,
   computeDropletVisualState,
@@ -3364,5 +3365,40 @@ test('Slice AF: computeYearListScrollTop preserves scrollTop when clicking visib
       containerHeight: 260,
     }),
     0,
+  );
+});
+
+test('Slice AG: computeSheetDismissState resolves grab handle vs full-panel downward drag dismissal', () => {
+  assert.deepEqual(
+    computeSheetDismissState({ dy: 6, dx: 0, vy: 0, fromGrab: true, scrollTop: 0, dragging: false }),
+    { action: 'drag', dragY: 6, shouldDismiss: false },
+  );
+  assert.deepEqual(
+    computeSheetDismissState({ dy: 30, dx: 0, vy: 0, fromGrab: false, scrollTop: 24, dragging: false }),
+    { action: 'ignore', dragY: 0, shouldDismiss: false },
+  );
+  assert.deepEqual(
+    computeSheetDismissState({ dy: 8, dx: 24, vy: 0, fromGrab: false, scrollTop: 0, dragging: false }),
+    { action: 'lockout', dragY: 0, shouldDismiss: false },
+  );
+  assert.deepEqual(
+    computeSheetDismissState({ dy: -12, dx: 2, vy: 0, fromGrab: false, scrollTop: 0, dragging: false }),
+    { action: 'lockout', dragY: 0, shouldDismiss: false },
+  );
+  assert.deepEqual(
+    computeSheetDismissState({ dy: 20, dx: 3, vy: 0, fromGrab: false, scrollTop: 0, dragging: false }),
+    { action: 'drag', dragY: 10, shouldDismiss: false },
+  );
+  assert.equal(
+    computeSheetDismissState({ dy: 110, dx: 0, vy: 0.1, fromGrab: false, scrollTop: 0, dragging: true }).shouldDismiss,
+    true,
+  );
+  assert.equal(
+    computeSheetDismissState({ dy: 55, dx: 0, vy: 0.7, fromGrab: false, scrollTop: 0, dragging: true }).shouldDismiss,
+    true,
+  );
+  assert.equal(
+    computeSheetDismissState({ dy: 40, dx: 0, vy: 0.1, fromGrab: false, scrollTop: 0, dragging: true }).shouldDismiss,
+    false,
   );
 });
