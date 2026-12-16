@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.11.0.6';
+export const APP_VERSION = '0.11.0.7';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -456,8 +456,8 @@ function validateTransactionFields(
   if (!cleanCategory) {
     throw new Error('請選擇支出／收入分類');
   }
-  if (!Number.isSafeInteger(amount) || amount <= 0) {
-    throw new Error('金額必須為大於 0 的新台幣整數');
+  if (!Number.isSafeInteger(amount) || amount < 0) {
+    throw new Error('金額必須為大於或等於 0 的新台幣整數');
   }
   const cleanPayment = typeof paymentMethod === 'string' ? paymentMethod.trim().slice(0, 30) : '';
   if (!cleanPayment) {
@@ -3800,9 +3800,19 @@ function initBrowserApp() {
       }
       const header = createEl('div', 'day-header');
       header.appendChild(createEl('span', '', group.label));
+      const hasExpense = group.items.some((tx) => tx.type !== TX_TYPE.income);
+      const hasIncome = group.items.some((tx) => tx.type === TX_TYPE.income);
       const rightParts = [];
-      if (group.dayExpense > 0) rightParts.push(`支出 ${formatExpenseAmount(group.dayExpense)}`);
-      if (group.dayIncome > 0) rightParts.push(`收入 ${formatIncomeAmount(group.dayIncome)}`);
+      if (group.dayExpense > 0 || (hasExpense && !hasIncome)) {
+        rightParts.push(`支出 ${formatExpenseAmount(group.dayExpense)}`);
+      }
+      if (group.dayIncome > 0 || (hasIncome && !hasExpense)) {
+        rightParts.push(`收入 ${formatIncomeAmount(group.dayIncome)}`);
+      }
+      if (rightParts.length === 0) {
+        if (hasExpense) rightParts.push(`支出 ${formatExpenseAmount(0)}`);
+        if (hasIncome) rightParts.push(`收入 ${formatIncomeAmount(0)}`);
+      }
       header.appendChild(createEl('span', 'tabular', rightParts.join(' · ')));
       section.appendChild(header);
 
@@ -4647,7 +4657,7 @@ function initBrowserApp() {
     }
 
     els.calcSubmitBtn.textContent = '✓';
-    els.calcSubmitBtn.disabled = !calc.hasOperator() && calc.getValue() <= 0;
+    els.calcSubmitBtn.disabled = !calc.hasOperator() && calc.getValue() < 0;
   }
 
   function setStageDepth(open) {

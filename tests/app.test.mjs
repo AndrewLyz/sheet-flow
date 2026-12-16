@@ -177,14 +177,24 @@ test('Slice 3: createLedgerStore validates transactions and manages Sync Queue l
     idGenerator: () => `tx-${++seq}`,
   });
 
-  // Validation guards
+  // Validation guards: negative and non-integer amounts must still throw
   assert.throws(() =>
     store.addTransaction({
       date: '2026-12-08',
       type: '支出',
       merchant: '早餐店',
       category: '飲食',
-      amount: 0,
+      amount: -1,
+      paymentMethod: '現金',
+    }),
+  );
+  assert.throws(() =>
+    store.addTransaction({
+      date: '2026-12-08',
+      type: '支出',
+      merchant: '早餐店',
+      category: '飲食',
+      amount: 12.5,
       paymentMethod: '現金',
     }),
   );
@@ -2753,4 +2763,134 @@ test('Slice X: computeDropletVisualState guarantees lensOpacity === 1 whenever c
   assert.equal(midDrag.deformState, 'stretch');
   assert.equal(midDrag.cy, 29);
   assert.ok(midDrag.curW > midDrag.curH);
+});
+
+test('Slice Y: supports 0-dollar transactions for create, edit, month totals/breakdown, and GAS sync flush', async () => {
+  const storage = createMemoryStorage();
+  let seq = 0;
+  const store = createLedgerStore({
+    storage,
+    clock: () => `2026-12-16T12:00:0${seq}.000Z`,
+    idGenerator: () => `tx-zero-${++seq}`,
+  });
+  store.saveConfig({
+    gasUrl: 'https://script.google.com/macros/s/test/exec',
+    token: 'token-0',
+  });
+
+  const zeroExpense = store.addTransaction({
+    date: '2026-12-16',
+    type: '支出',
+    merchant: '試吃',
+    category: '飲食',
+    amount: 0,
+    paymentMethod: '現金',
+    note: '免費兌換',
+  });
+  assert.equal(zeroExpense.amount, 0);
+
+  const zeroIncome = store.addTransaction({
+    date: '2026-12-16',
+    type: '收入',
+    merchant: '',
+    category: '獎金',
+    amount: 0,
+    paymentMethod: '數位扣款',
+  });
+  assert.equal(zeroIncome.amount, 0);
+
+  const paid = store.addTransaction({
+    date: '2026-12-16',
+    type: '支出',
+    merchant: '咖啡廳',
+    category: '飲食',
+    amount: 120,
+    paymentMethod: '現金',
+  });
+  const editedToZero = store.queueEditTransaction(paid.id, {
+    date: '2026-12-16',
+    type: '支出',
+    merchant: '咖啡廳',
+    category: '飲食',
+    amount: 0,
+    paymentMethod: '現金',
+    note: '點數全額折抵',
+  });
+  assert.equal(editedToZero.amount, 0);
+
+  const view = store.getMonthView('2026-12');
+  assert.equal(view.transactions.length, 3);
+  assert.equal(view.totalExpense, 0);
+  assert.equal(view.totalIncome, 0);
+  assert.equal(view.balance, 0);
+  assert.deepEqual(view.expenseBreakdown, []);
+
+  const posted = [];
+  const engine = createSyncEngine({
+    store,
+    isOnline: () => true,
+    fetchImpl: async (_url, opts) => {
+      if (opts && opts.body) posted.push(JSON.parse(opts.body));
+      const body = opts && opts.body ? JSON.parse(opts.body) : {};
+      if (body.action === 'update') {
+        return { ok: true, json: async () => ({ ok: true, action: 'update', syncTime: '2026-12-16T12:01:00Z' }) };
+      }
+      if (Array.isArray(body.transactions)) {
+        return {
+          ok: true,
+          json: async () => ({
+            ok: true,
+            insertedIds: body.transactions.map((x) => x.id),
+            syncTime: '2026-12-16T12:01:00Z',
+          }),
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          ok: true,
+          items: [
+            { ...zeroExpense, id: zeroExpense.id },
+            { ...zeroIncome, id: zeroIncome.id },
+            { ...editedToZero, id: editedToZero.id },
+          ],
+          settings: store.getCatalogs(),
+        }),
+      };
+    },
+  });
+
+  const syncRes = await engine.syncPending();
+  assert.equal(syncRes.ok, true);
+  assert.equal(store.getQueue().length, 0);
+  assert.equal(posted[0].transactions.length, 3);
+  assert.equal(posted[0].transactions.every((item) => item.amount === 0), true);
+
+  // Editing an already-synced remote tx to 0 also syncs cleanly
+  store.applyRemoteMonth('2026-12', [
+    {
+      id: zeroExpense.id,
+      date: '2026-12-16',
+      type: '支出',
+      merchant: '試吃',
+      category: '飲食',
+      amount: 50,
+      paymentMethod: '現金',
+      note: '',
+      ledger: '總帳本',
+    },
+  ]);
+  store.queueEditTransaction(zeroExpense.id, {
+    date: '2026-12-16',
+    type: '支出',
+    merchant: '試吃',
+    category: '飲食',
+    amount: 0,
+    paymentMethod: '現金',
+    note: '改為 0 元',
+  });
+  const editSyncRes = await engine.syncPending();
+  assert.equal(editSyncRes.ok, true);
+  assert.equal(posted[1].action, 'update');
+  assert.equal(posted[1].transaction.amount, 0);
 });

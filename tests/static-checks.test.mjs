@@ -82,7 +82,12 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tabs-base-items"'));
   assert.ok(html.includes('id="lens-optics-canvas"'));
   assert.ok(html.includes('id="glass-tab-rest"'));
-  assert.ok(html.includes('SheetFlow v0.11.0.6'));
+  assert.ok(html.includes('SheetFlow v0.11.0.7'));
+  assert.doesNotMatch(
+    html,
+    /id="calc-submit-btn"[^>]*\bdisabled\b/,
+    'Submit button must not start disabled so 0-dollar transactions can be submitted immediately',
+  );
   assert.ok(html.includes('class="living-canvas"'), 'Obsidian Silver-Gray Silk living-canvas must be present');
   assert.ok(html.includes('class="canvas-wave-svg"'), 'SVG silk waves must be present');
   assert.ok(html.includes('id="sf-silver-a"'), 'Silver silk SVG gradients must be present');
@@ -344,6 +349,9 @@ test('Slice 6: gas/Code.gs implements setupSheet, LockService, token auth, ping,
   assert.ok(gs.includes("action === 'delete'") || gs.includes('action === "delete"'));
   assert.ok(gs.includes('deleteRow'));
   assert.ok(gs.includes('NOT_FOUND'));
+  assert.ok(gs.includes('parseNonNegativeAmount_'), 'gas/Code.gs must validate non-negative integer amounts (>= 0)');
+  assert.equal(gs.includes('if (amount <= 0)'), false, 'gas/Code.gs must allow amount === 0 on create');
+  assert.equal(gs.includes('if (!id || amount <= 0)'), false, 'gas/Code.gs must allow amount === 0 on update');
 });
 
 test('Slice 6: README.md documents GAS deployment, GitHub Pages, iOS PWA, and Stored-Value Card rule', () => {

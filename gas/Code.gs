@@ -203,8 +203,8 @@ function doPost(e) {
         continue;
       }
 
-      const amount = Math.round(Number(tx.amount) || 0);
-      if (amount <= 0) continue;
+      const amount = parseNonNegativeAmount_(tx.amount);
+      if (amount < 0) continue;
 
       existingIds[id] = true;
       insertedIds.push(id);
@@ -233,15 +233,23 @@ function doPost(e) {
   }
 }
 
+function parseNonNegativeAmount_(value) {
+  if (value === '' || value === null || value === undefined) return -1;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return -1;
+  const rounded = Math.round(n);
+  return rounded >= 0 ? rounded : -1;
+}
+
 function handleUpdate_(sheet, payload, syncTime) {
   const tx = (payload && payload.transaction) || {};
   const id = String(tx.id || '').trim();
-  const amount = Math.round(Number(tx.amount) || 0);
-  if (!id || amount <= 0) {
+  const amount = parseNonNegativeAmount_(tx.amount);
+  if (!id || amount < 0) {
     return {
       ok: false,
       error: 'INVALID_TRANSACTION',
-      message: '更新資料缺少有效 ID 或正整數金額',
+      message: '更新資料缺少有效 ID 或非負整數金額',
     };
   }
 
