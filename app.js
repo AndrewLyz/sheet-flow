@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.11.1.0';
+export const APP_VERSION = '0.11.1.1';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -2508,6 +2508,41 @@ export function computeDropletVisualState({
   };
 }
 
+/**
+ * 計算頂部帳本大標題隨頁面捲動收合與漸進霧化幕狀態（方案 A）：
+ * scrollTop >= 38px 視為進入收合態（大標題淡出、緊湊帳本膠囊進駐頂列）。
+ */
+export function computeHeaderCollapseState(scrollTop = 0, { reducedMotion = false } = {}) {
+  const y = Math.max(0, Number(scrollTop) || 0);
+  if (reducedMotion) {
+    const collapsed = y >= 26;
+    return {
+      progress: collapsed ? 1 : 0,
+      collapsed,
+      largeOpacity: collapsed ? 0 : 1,
+      largeTranslateY: 0,
+      compactOpacity: collapsed ? 1 : 0,
+      compactTranslateY: 0,
+      compactScale: 1,
+      curtainOpacity: collapsed ? 1 : 0.65,
+    };
+  }
+  const progress = Math.max(0, Math.min(1, y / 52));
+  const largeOpacity = Math.max(0, 1 - progress * 1.45);
+  const largeTranslateY = Number((-progress * 18).toFixed(2));
+  const compactProgress = Math.max(0, Math.min(1, (progress - 0.35) / 0.65));
+  return {
+    progress,
+    collapsed: y >= 38,
+    largeOpacity,
+    largeTranslateY,
+    compactOpacity: Number(compactProgress.toFixed(3)),
+    compactTranslateY: Number(((1 - compactProgress) * 6).toFixed(2)),
+    compactScale: Number((0.94 + compactProgress * 0.06).toFixed(3)),
+    curtainOpacity: Number((0.65 + progress * 0.35).toFixed(3)),
+  };
+}
+
 function prefersReducedMotion() {
   return (
     typeof window !== 'undefined' &&
@@ -3438,13 +3473,18 @@ function initBrowserApp() {
 
   const els = {
     appStage: document.getElementById('app-stage'),
+    headerCurtain: document.getElementById('header-curtain'),
     topHeader: document.getElementById('top-header'),
+    headerLeft: document.getElementById('header-left'),
     monthPill: document.getElementById('month-pill'),
     monthLabel: document.getElementById('month-label'),
     monthPicker: document.getElementById('month-picker'),
+    compactLedgerBtn: document.getElementById('compact-ledger-btn'),
+    compactLedgerTitle: document.getElementById('compact-ledger-title'),
     syncNowBtn: document.getElementById('sync-now-btn'),
     syncPillText: document.getElementById('sync-pill-text'),
     openSettingsBtn: document.getElementById('open-settings-btn'),
+    largeTitleRow: document.getElementById('large-title-row'),
     ledgerSwitcherBtn: document.getElementById('ledger-switcher-btn'),
     headerTitle: document.getElementById('header-title'),
     ledgerPopover: document.getElementById('ledger-popover'),
@@ -4098,11 +4138,39 @@ function initBrowserApp() {
         : `共 ${view.transactions.length} 筆`;
   }
 
+  function setLedgerPopoverExpanded(expanded) {
+    if (els.ledgerSwitcherBtn) els.ledgerSwitcherBtn.setAttribute('aria-expanded', String(expanded));
+    if (els.compactLedgerBtn) els.compactLedgerBtn.setAttribute('aria-expanded', String(expanded));
+  }
+
   function closeLedgerPopover() {
     if (!state.ledgerPopoverOpen) return;
     state.ledgerPopoverOpen = false;
     if (els.ledgerPopover) els.ledgerPopover.hidden = true;
-    if (els.ledgerSwitcherBtn) els.ledgerSwitcherBtn.setAttribute('aria-expanded', 'false');
+    setLedgerPopoverExpanded(false);
+  }
+
+  function toggleLedgerPopover() {
+    if (state.suppressHeaderClick) return;
+    state.ledgerPopoverOpen = !state.ledgerPopoverOpen;
+    if (els.ledgerPopover) els.ledgerPopover.hidden = !state.ledgerPopoverOpen;
+    setLedgerPopoverExpanded(state.ledgerPopoverOpen);
+  }
+
+  function syncHeaderCollapse() {
+    if (!els.topHeader) return;
+    const activeScroller = state.currentPage === 1 ? els.viewAnalytics : els.viewLedger;
+    const scrollTop = activeScroller ? activeScroller.scrollTop : 0;
+    const h = computeHeaderCollapseState(scrollTop, { reducedMotion: prefersReducedMotion() });
+    els.topHeader.style.setProperty('--large-op', h.largeOpacity.toFixed(3));
+    els.topHeader.style.setProperty('--large-ty', `${h.largeTranslateY}px`);
+    els.topHeader.style.setProperty('--compact-op', String(h.compactOpacity));
+    els.topHeader.style.setProperty('--compact-ty', `${h.compactTranslateY}px`);
+    els.topHeader.style.setProperty('--compact-scale', String(h.compactScale));
+    els.topHeader.classList.toggle('is-collapsed', h.collapsed);
+    if (els.headerCurtain) {
+      els.headerCurtain.style.setProperty('--curtain-opacity', String(h.curtainOpacity));
+    }
   }
 
   function renderLedgerPopover() {
@@ -4157,6 +4225,7 @@ function initBrowserApp() {
     els.monthLabel.textContent = formatMonthPillLabel(state.selectedMonth);
     els.monthPicker.value = state.selectedMonth;
     els.headerTitle.textContent = state.activeLedger;
+    if (els.compactLedgerTitle) els.compactLedgerTitle.textContent = state.activeLedger;
     renderLedgerPopover();
     updateRecordsCountLabel(view, filteredLedgerTxs.length, isLedgerFiltered);
 
@@ -4429,6 +4498,7 @@ function initBrowserApp() {
     if (target === 1 && prevPage !== 1) {
       triggerTransientClass(els.donutSvg, 'is-revealing', 520);
     }
+    syncHeaderCollapse();
   }
 
   function switchTab(tab) {
@@ -5747,7 +5817,8 @@ function initBrowserApp() {
 
     const resetVisualDrag = () => {
       els.topHeader.classList.remove('is-swiping');
-      if (els.monthPill) els.monthPill.style.transform = '';
+      if (els.headerLeft) els.headerLeft.style.transform = '';
+      else if (els.monthPill) els.monthPill.style.transform = '';
       if (els.ledgerSwitcherBtn) els.ledgerSwitcherBtn.style.transform = '';
     };
 
@@ -5785,7 +5856,8 @@ function initBrowserApp() {
         }
       }
       const offset = Math.max(-24, Math.min(24, dx * 0.25));
-      if (els.monthPill) els.monthPill.style.transform = `translate3d(${offset.toFixed(1)}px, 0, 0)`;
+      if (els.headerLeft) els.headerLeft.style.transform = `translate3d(${offset.toFixed(1)}px, 0, 0)`;
+      else if (els.monthPill) els.monthPill.style.transform = `translate3d(${offset.toFixed(1)}px, 0, 0)`;
       if (els.ledgerSwitcherBtn) {
         els.ledgerSwitcherBtn.style.transform = `translate3d(${offset.toFixed(1)}px, 0, 0)`;
       }
@@ -5860,12 +5932,10 @@ function initBrowserApp() {
   });
 
   if (els.ledgerSwitcherBtn) {
-    els.ledgerSwitcherBtn.addEventListener('click', () => {
-      if (state.suppressHeaderClick) return;
-      state.ledgerPopoverOpen = !state.ledgerPopoverOpen;
-      if (els.ledgerPopover) els.ledgerPopover.hidden = !state.ledgerPopoverOpen;
-      els.ledgerSwitcherBtn.setAttribute('aria-expanded', String(state.ledgerPopoverOpen));
-    });
+    els.ledgerSwitcherBtn.addEventListener('click', toggleLedgerPopover);
+  }
+  if (els.compactLedgerBtn) {
+    els.compactLedgerBtn.addEventListener('click', toggleLedgerPopover);
   }
 
   const syncMonthPicker = () => {
@@ -6202,7 +6272,7 @@ function initBrowserApp() {
       }
       if (
         state.ledgerPopoverOpen &&
-        !e.target.closest('.ledger-switcher-wrap')
+        !e.target.closest('.ledger-switcher-wrap, #compact-ledger-btn, #ledger-popover')
       ) {
         closeLedgerPopover();
       }
@@ -6215,10 +6285,24 @@ function initBrowserApp() {
     true,
   );
   if (els.viewLedger) {
-    els.viewLedger.addEventListener('scroll', () => closeAllOpenSwipeRows(), { passive: true });
+    els.viewLedger.addEventListener(
+      'scroll',
+      () => {
+        closeAllOpenSwipeRows();
+        syncHeaderCollapse();
+      },
+      { passive: true },
+    );
   }
   if (els.viewAnalytics) {
-    els.viewAnalytics.addEventListener('scroll', () => closeAllOpenSwipeRows(), { passive: true });
+    els.viewAnalytics.addEventListener(
+      'scroll',
+      () => {
+        closeAllOpenSwipeRows();
+        syncHeaderCollapse();
+      },
+      { passive: true },
+    );
   }
 
   const swUpdater = initServiceWorker();

@@ -41,17 +41,23 @@
 
     <!-- 主視窗舞台（開啟 Sheet 時具 iOS 景深縮放過渡） -->
     <div id="app-stage" class="app-stage">
-      <!-- 頂部狀態列柔光安全遮罩（保持 iOS 狀態列清晰易讀） -->
-      <div class="status-safe-curtain" aria-hidden="true"></div>
+      <!-- 頂部狀態列柔光安全遮罩（保持 iOS 狀態列清晰與標題下方漸進霧化） -->
+      <div id="header-curtain" class="status-safe-curtain" aria-hidden="true"></div>
 
-      <!-- 懸浮 Liquid Glass 頂部列（C+ 透明膠囊群＋全頂部橫滑切月＋帳本切換） -->
+      <!-- 懸浮 Liquid Glass 頂部列（C+ 透明膠囊群＋全頂部橫滑切月＋捲動收合帳本） -->
       <header id="top-header" class="top-header">
         <div class="header-row">
-          <div id="month-pill" class="month-pill glass-pill lg-glass">
-            <label class="month-label-wrap" aria-label="選擇帳務月份">
-              <span id="month-label" class="month-label tabular">2026年 12月</span>
-              <input id="month-picker" type="month" class="month-picker-overlay" aria-label="切換帳務月份">
-            </label>
+          <div id="header-left" class="header-left">
+            <div id="month-pill" class="month-pill glass-pill lg-glass">
+              <label class="month-label-wrap" aria-label="選擇帳務月份">
+                <span id="month-label" class="month-label tabular">2026年 12月</span>
+                <input id="month-picker" type="month" class="month-picker-overlay" aria-label="切換帳務月份">
+              </label>
+            </div>
+            <button type="button" id="compact-ledger-btn" class="compact-ledger-pill glass-pill lg-glass" aria-haspopup="listbox" aria-expanded="false">
+              <span id="compact-ledger-title" class="compact-ledger-title">總帳本</span>
+              <svg class="ledger-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
           </div>
 
           <div class="header-actions">
@@ -65,16 +71,17 @@
           </div>
         </div>
 
-        <div class="large-title-row">
+        <div id="large-title-row" class="large-title-row">
           <div class="ledger-switcher-wrap">
             <button type="button" id="ledger-switcher-btn" class="ledger-switcher-btn" aria-haspopup="listbox" aria-expanded="false">
               <h1 id="header-title" class="large-title">總帳本</h1>
               <svg class="ledger-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
             </button>
-            <div id="ledger-popover" class="ledger-popover glass-pill" role="listbox" aria-label="切換帳本" hidden></div>
           </div>
           <span id="records-count" class="header-count tabular">0 筆</span>
         </div>
+
+        <div id="ledger-popover" class="ledger-popover glass-pill" role="listbox" aria-label="切換帳本" hidden></div>
       </header>
 
       <!-- 水平滑動雙頁軌道（明細 ↔ 分析） -->
@@ -393,7 +400,7 @@
               </section>
 
               <div class="version-footer">
-                <p id="app-version" class="app-version">SheetFlow v0.11.1.0</p>
+                <p id="app-version" class="app-version">SheetFlow v0.11.1.1</p>
                 <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
               </div>
             </div>

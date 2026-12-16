@@ -85,3 +85,11 @@
    - **純 CSS 四層漸層膠囊遮罩**：`.glass-tabs-track.has-lens-cutout` 與 `.glass-tabs-base-items.has-lens-cutout` 改以四層同步漸層與 `mask-composite: subtract, add, add`（`-webkit-mask-composite: source-out, source-over, source-over`）直接吃 `--hole-x/y/w/h` CSS 變數，徹底移除每幀重算 `data:image/svg+xml` 的非同步解碼空白。
    - **固定 WebGL 畫布尺寸＋`preserveDrawingBuffer: true`**：WebGL 畫布尺寸僅於視窗／DPR 初始化或追蹤變動時配置固定最大尺寸，禁止在動畫 `render()` 內更動 `activeCanvas.width/height`；並於啟動及主題／視窗切換後預熱貼圖（`warmup()`）。
    - **按下第一幀防透字契約（`computeDropletVisualState`）**：強制在 `cutoutActive === true` 的每一幀維持 `#glass-tab-lens` 容器 `opacity === 1`，僅讓高光偽元素 `--lens-swell` 隨 `swell` 漸變淡入，確保挖空底層瞬間水滴已完整覆蓋。
+
+---
+
+## v0.11.1.0 & v0.11.1.1 修訂補充（Tier C 配色與方案 A 捲動收合大標題）
+
+1. **分類圖示 C 方案（`~62%` 柔和清透，v0.11.1.0）**：將 `CATEGORY_VISUALS` 與 `CUSTOM_BADGE_PALETTE` 調整為介於霧彩與原生霓虹之間的柔和清透色盤（例如 `飲食 #DA8E31`、`交通 #3285D4`、`居住日用 #3EC06F`），兼顧暗色玻璃底色下的辨識度與柔和質感。
+2. **方案 A · iOS 原生大標題隨捲動收合（v0.11.1.1）**：
+   - 新增 `computeHeaderCollapseState()` 與 `#compact-ledger-btn`、`#header-curtain`；於頂端時保持完整大標題 `總帳本 ⌄` 與筆數，往下捲動時平滑淡出大標題、將 `總帳本 ⌄` 收合進頂端第一列的 Liquid Glass 膠囊並加強 `backdrop-filter: blur(12px)` 漸層霧化幕，徹底避免與捲上來的明細白字重疊，同時保持 `#ledger-popover` 可從雙入口正常展開。

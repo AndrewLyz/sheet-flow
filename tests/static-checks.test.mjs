@@ -82,7 +82,9 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tabs-base-items"'));
   assert.ok(html.includes('id="lens-optics-canvas"'));
   assert.ok(html.includes('id="glass-tab-rest"'));
-  assert.ok(html.includes('SheetFlow v0.11.1.0'));
+  assert.ok(html.includes('id="compact-ledger-btn"'));
+  assert.ok(html.includes('id="compact-ledger-title"'));
+  assert.ok(html.includes('SheetFlow v0.11.1.1'));
   assert.doesNotMatch(
     html,
     /id="calc-submit-btn"[^>]*\bdisabled\b/,
@@ -183,6 +185,8 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
     '.segmented-thumb width must align identically across 2, 3, and 5 segments via --seg-count',
   );
   assert.ok(css.includes('.status-safe-curtain'));
+  assert.ok(css.includes('.compact-ledger-pill'));
+  assert.ok(css.includes('.top-header.is-collapsed'));
   assert.ok(css.includes('.glass-tabs-backdrop'));
   assert.ok(css.includes('.glass-tabs-track'));
   assert.match(

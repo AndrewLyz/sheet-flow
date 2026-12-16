@@ -73,6 +73,7 @@
   --ambient-bottom: radial-gradient(68% 48% at 74% 64%, rgba(212, 216, 228, 0.34), transparent 72%),
     radial-gradient(60% 45% at 18% 84%, rgba(255, 255, 255, 0.42), transparent 72%);
   --status-fade-top: rgba(242, 242, 247, 0.90);
+  --status-fade-mid: rgba(242, 242, 247, 0.64);
   --wave-opacity: 0.16;
   --grain-opacity: 0.018;
   --text-primary: #141B36;
@@ -198,6 +199,7 @@
     --ambient-bottom: radial-gradient(68% 48% at 74% 62%, rgba(175, 180, 192, 0.11), transparent 72%),
       radial-gradient(60% 45% at 18% 86%, rgba(210, 214, 224, 0.08), transparent 72%);
     --status-fade-top: rgba(7, 7, 9, 0.84);
+    --status-fade-mid: rgba(7, 7, 9, 0.70);
     --wave-opacity: 0.44;
     --grain-opacity: 0.032;
     --text-primary: #FFFFFF;
@@ -350,20 +352,23 @@ button:active:not(:disabled) {
   100% { transform: translate3d(12px, -16px, 0) scale(1.06); }
 }
 
-/* Status-Bar Safe Luminance Curtain (softens scrolled content under Dynamic Island without obscuring header pills) */
+/* Status-Bar Safe Luminance & Progressive Header Blur Curtain */
 .status-safe-curtain {
   position: absolute;
   top: 0;
   left: 0;
   right: 0;
-  height: 58px;
+  height: calc(var(--safe-top) + 64px);
   pointer-events: none;
   z-index: 22;
-  background: linear-gradient(180deg, var(--status-fade-top) 0%, rgba(0, 0, 0, 0) 100%);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 56%, transparent 100%);
-  mask-image: linear-gradient(180deg, #000 0%, #000 56%, transparent 100%);
+  opacity: var(--curtain-opacity, 0.65);
+  background: linear-gradient(180deg, var(--status-fade-top) 0%, var(--status-fade-mid) 56%, rgba(0, 0, 0, 0) 100%);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 58%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 58%, transparent 100%);
+  transition: opacity 120ms linear;
+  will-change: opacity;
 }
 
 /* Optical Liquid Glass Specular Rim Helper (static 1.15px bevel, zero cursor tracking) */
@@ -421,7 +426,7 @@ button:active:not(:disabled) {
   box-shadow: var(--shadow-glass);
 }
 
-/* Floating Liquid Glass Top Header (transparent over scroll content; horizontal swipe switches month) */
+/* Floating Liquid Glass Top Header (iOS native collapsible large title + month swipe) */
 .top-header {
   position: absolute;
   top: 0;
@@ -430,28 +435,39 @@ button:active:not(:disabled) {
   z-index: 25;
   background: transparent;
   padding: calc(8px + var(--safe-top)) 16px 6px;
-  touch-action: pan-y;
-  overscroll-behavior: none;
+  pointer-events: none;
   user-select: none;
-  cursor: grab;
-}
-
-.top-header.is-swiping {
-  cursor: grabbing;
 }
 
 .header-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
   min-height: 36px;
+  pointer-events: auto;
+  touch-action: pan-y;
+  overscroll-behavior: none;
+  cursor: grab;
+}
+
+.top-header.is-swiping .header-row,
+.top-header.is-swiping .large-title-row {
+  cursor: grabbing;
+}
+
+.header-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  transition: transform 220ms var(--spring);
 }
 
 .header-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   flex-shrink: 0;
 }
 
@@ -460,13 +476,45 @@ button:active:not(:disabled) {
   align-items: center;
   justify-content: center;
   gap: 2px;
-  width: 112px;
+  width: 108px;
   flex-shrink: 0;
   border-radius: 999px;
-  padding: 5px 10px;
+  padding: 5px 8px;
   font-size: 13px;
   font-weight: 600;
   transition: transform 220ms var(--spring);
+}
+
+.compact-ledger-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  max-width: 96px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+  opacity: var(--compact-op, 0);
+  transform: translate3d(0, var(--compact-ty, 6px), 0) scale(var(--compact-scale, 0.94));
+  pointer-events: none;
+  transition: opacity 90ms linear, transform 120ms ease-out;
+}
+
+.compact-ledger-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compact-ledger-pill[aria-expanded="true"] .ledger-chevron {
+  transform: rotate(180deg);
+}
+
+.top-header.is-collapsed .compact-ledger-pill {
+  pointer-events: auto;
 }
 
 .month-label-wrap {
@@ -559,7 +607,16 @@ button:active:not(:disabled) {
   justify-content: space-between;
   gap: 12px;
   margin-top: 6px;
-  transition: transform 220ms var(--spring);
+  pointer-events: auto;
+  touch-action: pan-y;
+  opacity: var(--large-op, 1);
+  transform: translate3d(0, var(--large-ty, 0px), 0);
+  transform-origin: left top;
+  transition: opacity 90ms linear, transform 90ms linear;
+}
+
+.top-header.is-collapsed .large-title-row {
+  pointer-events: none;
 }
 
 .ledger-switcher-wrap {
@@ -607,21 +664,27 @@ button:active:not(:disabled) {
 
 .ledger-popover {
   position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
+  top: calc(100% + 2px);
+  left: 16px;
   min-width: 196px;
-  max-width: 260px;
+  max-width: 244px;
   padding: 6px;
   border-radius: 18px;
   background: var(--bg-glass-pill);
   backdrop-filter: saturate(200%) blur(24px);
   -webkit-backdrop-filter: saturate(200%) blur(24px);
   z-index: 45;
+  pointer-events: auto;
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.24), 0 0 0 0.8px var(--glass-border);
   display: flex;
   flex-direction: column;
   gap: 2px;
   animation: cardFloatIn 180ms var(--spring);
+}
+
+.top-header.is-collapsed .ledger-popover {
+  top: calc(var(--safe-top) + 46px);
+  left: 128px;
 }
 
 .ledger-option-btn {

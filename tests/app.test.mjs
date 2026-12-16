@@ -35,6 +35,7 @@ import {
   getTransactionSyncBadge,
   stepDropletSpring,
   computeDropletVisualState,
+  computeHeaderCollapseState,
   createLedgerStore,
   createSyncEngine,
 } from '../app.js';
@@ -2932,4 +2933,40 @@ test('Slice Z: CATEGORY_VISUALS uses Tier C soft-clear (~62%) palette', () => {
       `Category "${name}" color ${vis.color} lightness ${l.toFixed(3)} must stay in [0.45, 0.60]`,
     );
   }
+});
+
+test('Slice AA: computeHeaderCollapseState drives iOS large-title collapse and top blur curtain progression', () => {
+  const atTop = computeHeaderCollapseState(0);
+  assert.equal(atTop.progress, 0);
+  assert.equal(atTop.collapsed, false);
+  assert.equal(atTop.largeOpacity, 1);
+  assert.equal(atTop.largeTranslateY, 0);
+  assert.equal(atTop.compactOpacity, 0);
+  assert.equal(atTop.curtainOpacity, 0.65);
+
+  const mid = computeHeaderCollapseState(26);
+  assert.equal(mid.progress, 0.5);
+  assert.ok(mid.largeOpacity < 0.5);
+  assert.ok(mid.compactOpacity > 0 && mid.compactOpacity < 1);
+  assert.equal(mid.collapsed, false);
+
+  const deep = computeHeaderCollapseState(180);
+  assert.equal(deep.progress, 1);
+  assert.equal(deep.collapsed, true);
+  assert.equal(deep.largeOpacity, 0);
+  assert.equal(deep.largeTranslateY, -18);
+  assert.equal(deep.compactOpacity, 1);
+  assert.equal(deep.compactTranslateY, 0);
+  assert.equal(deep.compactScale, 1);
+  assert.equal(deep.curtainOpacity, 1);
+
+  const rmUncollapsed = computeHeaderCollapseState(10, { reducedMotion: true });
+  assert.equal(rmUncollapsed.progress, 0);
+  assert.equal(rmUncollapsed.collapsed, false);
+
+  const rmCollapsed = computeHeaderCollapseState(30, { reducedMotion: true });
+  assert.equal(rmCollapsed.progress, 1);
+  assert.equal(rmCollapsed.collapsed, true);
+  assert.equal(rmCollapsed.largeTranslateY, 0);
+  assert.equal(rmCollapsed.compactTranslateY, 0);
 });
