@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.11.2.5';
+export const APP_VERSION = '0.11.3.0';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -256,8 +256,10 @@ export function groupTransactionsByDate(transactions, todayIso = formatLocalDate
       const [y, m, d] = date.split('-').map(Number);
       const dt = new Date(y, m - 1, d);
       const w = WEEKDAY_LABELS[dt.getDay()];
+      const currentYear = String(todayIso || '').slice(0, 4);
       if (date === todayIso) label = `今天 · ${m}月${d}日（週${w}）`;
       else if (date === yesterdayIso) label = `昨天 · ${m}月${d}日（週${w}）`;
+      else if (currentYear && String(y) !== currentYear) label = `${y}年${m}月${d}日（週${w}）`;
       else label = `${m}月${d}日（週${w}）`;
     }
 
@@ -580,6 +582,7 @@ export function createCalculatorKeypad() {
   const OP_DISPLAY_MAP = { '+': '+', '-': '−', '*': '×', '/': '÷' };
   let tokens = [];
   let currentInput = '0';
+  let pendingReplace = false;
 
   function getAllTokens() {
     return currentInput !== '' ? [...tokens, currentInput] : [...tokens];
@@ -616,6 +619,11 @@ export function createCalculatorKeypad() {
   return {
     pressDigit(ch) {
       if (typeof ch !== 'string' || !/^(?:[0-9]|00|000)$/.test(ch)) return;
+      if (pendingReplace) {
+        pendingReplace = false;
+        currentInput = /^0+$/.test(ch) ? '0' : ch;
+        return;
+      }
       if (currentInput === '0' || currentInput === '') {
         currentInput = /^0+$/.test(ch) ? '0' : ch;
         return;
@@ -626,6 +634,7 @@ export function createCalculatorKeypad() {
     },
     pressOperator(op) {
       if (!ALLOWED_OPS.has(op)) return;
+      pendingReplace = false;
       if (currentInput !== '') {
         tokens.push(currentInput, op);
         currentInput = '';
@@ -634,6 +643,7 @@ export function createCalculatorKeypad() {
       }
     },
     backspace() {
+      pendingReplace = false;
       if (currentInput.length > 1) {
         currentInput = currentInput.slice(0, -1);
       } else if (currentInput.length === 1 && tokens.length > 0) {
@@ -646,15 +656,30 @@ export function createCalculatorKeypad() {
       }
     },
     clear() {
+      pendingReplace = false;
       tokens = [];
       currentInput = '0';
     },
-    setValue(amount) {
+    setValue(amount, { replaceOnDigit = false } = {}) {
       const n = Number.isFinite(amount) ? Math.max(0, Math.trunc(amount)) : 0;
       tokens = [];
       currentInput = String(n).slice(0, MAX_DIGITS);
+      pendingReplace = Boolean(replaceOnDigit);
+    },
+    isPendingReplace() {
+      return pendingReplace;
+    },
+    getSnapshot() {
+      return { tokens: [...tokens], currentInput, pendingReplace };
+    },
+    restoreSnapshot(snap) {
+      if (!snap || !Array.isArray(snap.tokens)) return;
+      tokens = [...snap.tokens];
+      currentInput = typeof snap.currentInput === 'string' ? snap.currentInput : '0';
+      pendingReplace = Boolean(snap.pendingReplace);
     },
     evaluate() {
+      pendingReplace = false;
       const result = Math.max(0, Math.min(MAX_VALUE, computeRawValue()));
       tokens = [];
       currentInput = String(result);
@@ -751,6 +776,81 @@ function cloneNotesMap(map) {
     res[k] = [...v];
   }
   return res;
+}
+
+/**
+ * 判斷單筆交易是否符合空白分隔之多關鍵字 AND 搜尋條件（比對店家、備註、分類、支付、帳本、日期與金額）。
+ */
+export function matchesTransactionSearch(tx, rawQuery) {
+  if (!tx || typeof rawQuery !== 'string') return false;
+  const tokens = rawQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return false;
+  const amountNum = Math.max(0, Math.round(Number(tx.amount) || 0));
+  const amountPlain = String(amountNum);
+  const amountFormatted = formatCurrency(amountNum).toLowerCase();
+  const haystack = [
+    tx.merchant,
+    tx.note,
+    tx.category,
+    tx.paymentMethod,
+    normalizeLedgerName(tx.ledger),
+    tx.date,
+    tx.type,
+    amountPlain,
+    amountFormatted,
+  ]
+    .map((v) => String(v || '').toLowerCase())
+    .join(' ');
+
+  return tokens.every((tok) => {
+    if (haystack.includes(tok)) return true;
+    const normalizedNum = tok.replace(/^(?:nt\$?|[$＄])/i, '').replace(/[,，\s]/g, '');
+    return /^\d+$/.test(normalizedNum) && amountPlain.includes(normalizedNum);
+  });
+}
+
+/**
+ * 依關鍵字、收支類型與帳本過濾交易清單，降冪排序並計算符合筆數與收支小計。
+ */
+export function filterAndSummarizeSearchTransactions(
+  transactions = [],
+  { query = '', txType = 'all', ledger = MASTER_LEDGER_NAME } = {},
+) {
+  const list = Array.isArray(transactions) ? transactions : [];
+  const safeType = txType === TX_TYPE.expense || txType === TX_TYPE.income ? txType : 'all';
+  const targetLedger = normalizeLedgerName(ledger);
+  const filterByLedger = Boolean(targetLedger && targetLedger !== MASTER_LEDGER_NAME);
+  const matched = [];
+  let totalExpense = 0;
+  let totalIncome = 0;
+
+  for (const tx of list) {
+    if (!tx) continue;
+    const normType = tx.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
+    if (safeType !== 'all' && normType !== safeType) continue;
+    const normLedger = normalizeLedgerName(tx.ledger);
+    if (filterByLedger && normLedger !== targetLedger) continue;
+    if (!matchesTransactionSearch(tx, query)) continue;
+    const amt = Math.max(0, Math.round(Number(tx.amount) || 0));
+    const normalized = { ...tx, type: normType, amount: amt, ledger: normLedger };
+    matched.push(normalized);
+    if (normType === TX_TYPE.income) totalIncome += amt;
+    else totalExpense += amt;
+  }
+
+  matched.sort((a, b) => {
+    const dateCmp = String(b.date || '').localeCompare(String(a.date || ''));
+    if (dateCmp !== 0) return dateCmp;
+    return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+  });
+
+  return {
+    transactions: matched,
+    count: matched.length,
+    totalExpense,
+    totalIncome,
+    balance: totalIncome - totalExpense,
+  };
 }
 
 /**
@@ -2056,6 +2156,72 @@ export function createLedgerStore({
     };
   }
 
+  function getLatestMerchantNoteAmount(merchantName, note) {
+    const cleanMerchant = typeof merchantName === 'string' ? merchantName.trim().slice(0, 60) : '';
+    const cleanNote = typeof note === 'string' ? note.trim().slice(0, 200) : '';
+    if (!cleanMerchant || !cleanNote) return null;
+    let best = null;
+    let bestKey = '';
+    forEachEffectiveTransaction((tx) => {
+      if (String(tx?.merchant || '').trim() !== cleanMerchant) return;
+      const txNote = typeof tx?.note === 'string' ? tx.note.trim().slice(0, 200) : '';
+      if (txNote !== cleanNote) return;
+      const recencyKey = `${String(tx.date || '')}|${tx.createdAt || ''}`;
+      if (best === null || recencyKey > bestKey) {
+        best = Math.max(0, Math.round(Number(tx.amount) || 0));
+        bestKey = recencyKey;
+      }
+    });
+    return best;
+  }
+
+  function ensureRemoteTransactionCached(tx) {
+    if (!isPlainObject(tx) || !tx.id) return null;
+    const id = String(tx.id).trim();
+    if (!id) return null;
+    const cache = readRemoteCache();
+    const existing = findInRemoteCache(cache, id);
+    if (existing) return { ...existing };
+    try {
+      const valid = validateTransactionFields(tx);
+      const normalized = upsertInRemoteCache(cache, { ...tx, id, ...valid });
+      if (normalized) writeRemoteCache(cache);
+      return normalized ? { ...normalized } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function searchLocalTransactions(options = {}) {
+    const effective = [];
+    forEachEffectiveTransaction((tx) => effective.push(tx));
+    return filterAndSummarizeSearchTransactions(effective, options);
+  }
+
+  function mergeCloudSearchResults(remoteRows, options = {}) {
+    getCatalogs();
+    const pendingRenames = getPendingRenames();
+    const queue = readQueue();
+    const queueById = new Map(queue.map((item) => [item.id, item]));
+    const byId = new Map();
+
+    forEachEffectiveTransaction((tx) => {
+      byId.set(tx.id, tx);
+    });
+
+    const list = Array.isArray(remoteRows) ? remoteRows : [];
+    for (const row of list) {
+      const entry = normalizeRemoteRow(row, pendingRenames);
+      if (!entry) continue;
+      if (queueById.has(entry.id)) continue;
+      if (!byId.has(entry.id)) {
+        byId.set(entry.id, entry);
+      }
+    }
+
+    return filterAndSummarizeSearchTransactions(Array.from(byId.values()), options);
+  }
+
   function getMonthView(month, ledger = null) {
     return buildPeriodView({ month }, ledger);
   }
@@ -2091,6 +2257,10 @@ export function createLedgerStore({
     renameMerchantNoteHistory,
     deleteMerchantNoteHistory,
     getMerchantNoteSuggestions,
+    getLatestMerchantNoteAmount,
+    ensureRemoteTransactionCached,
+    searchLocalTransactions,
+    mergeCloudSearchResults,
     getPendingRenames,
     removePendingRename,
     getQueue,
@@ -2580,6 +2750,50 @@ export function createSyncEngine({
     }
   }
 
+  async function searchCloud({ query = '', limit = 200 } = {}) {
+    const cleanQuery = typeof query === 'string' ? query.trim().slice(0, 100) : '';
+    if (!cleanQuery) {
+      return { ok: true, query: '', transactions: [], totalMatched: 0, truncated: false };
+    }
+    if (!isOnline()) {
+      return { ok: false, offline: true, message: '目前離線，僅顯示本機已快取紀錄' };
+    }
+    if (!store.hasValidConfig()) {
+      return { ok: false, unconfigured: true, message: '尚未設定連線資訊，僅顯示本機紀錄' };
+    }
+    const safeLimit = Math.max(1, Math.min(300, Math.trunc(Number(limit) || 200)));
+    const { gasUrl, token } = store.getConfig();
+    try {
+      const url = buildGetUrl(gasUrl, {
+        action: 'search',
+        q: cleanQuery,
+        limit: safeLimit,
+        token,
+      });
+      const res = await fetchWithTimeout(url, { method: 'GET', redirect: 'follow' });
+      const data = await parseJsonResponse(res);
+      if (!data.ok) {
+        const isOutdated = data.error === 'UNKNOWN_ACTION';
+        return {
+          ok: false,
+          error: isOutdated ? 'OUTDATED_GAS' : data.error || 'SEARCH_FAILED',
+          message: isOutdated
+            ? '雲端 GAS 尚未支援全域搜尋（search），請更新 Code.gs；目前先顯示本機紀錄。'
+            : data.message || '雲端搜尋失敗',
+        };
+      }
+      return {
+        ok: true,
+        query: cleanQuery,
+        transactions: Array.isArray(data.transactions) ? data.transactions : [],
+        totalMatched: Number(data.totalMatched) || 0,
+        truncated: Boolean(data.truncated),
+      };
+    } catch {
+      return { ok: false, offline: true, message: '雲端搜尋逾時或離線，目前顯示本機紀錄' };
+    }
+  }
+
   return {
     testConnection,
     syncPending,
@@ -2587,6 +2801,7 @@ export function createSyncEngine({
     checkLedgerUsage,
     refreshMonth,
     refreshYear,
+    searchCloud,
   };
 }
 
@@ -2947,6 +3162,7 @@ export function computeAnalyticsModel({
   periodKey = '',
   txType = TX_TYPE.expense,
   dimension = 'category',
+  selectedDimKey = null,
   transactions = [],
   prevTransactions = [],
   todayIso = formatLocalDate(new Date()),
@@ -2954,6 +3170,8 @@ export function computeAnalyticsModel({
   const safeScope = scope === 'year' ? 'year' : 'month';
   const safeType = txType === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
   const safeDim = ['category', 'payment', 'ledger'].includes(dimension) ? dimension : 'category';
+  const cleanSelectedDimKey =
+    typeof selectedDimKey === 'string' && selectedDimKey.trim() ? selectedDimKey.trim() : null;
   const list = Array.isArray(transactions) ? transactions : [];
   const prevList = Array.isArray(prevTransactions) ? prevTransactions : [];
 
@@ -3096,9 +3314,12 @@ export function computeAnalyticsModel({
   }
   const avgBucketTotal = buckets.length > 0 ? Math.round(sumBuckets / buckets.length) : 0;
 
-  // Top 5 merchants / sources
+  // Top 5 merchants / sources (filtered by selectedDimKey when set)
   const merchantGroups = new Map();
-  for (const tx of scopedList) {
+  const merchantSource = cleanSelectedDimKey
+    ? scopedList.filter((tx) => resolveAnalyticsDimKey(tx, safeDim) === cleanSelectedDimKey)
+    : scopedList;
+  for (const tx of merchantSource) {
     const name = resolveAnalyticsMerchant(tx);
     const cat = String(tx.category || '').trim() || '固定與其他';
     let entry = merchantGroups.get(name);
@@ -3142,6 +3363,7 @@ export function computeAnalyticsModel({
     periodKey,
     txType: safeType,
     dimension: safeDim,
+    selectedDimKey: cleanSelectedDimKey,
     totalCount: list.length,
     scopedCount: scopedList.length,
     totalExpense,
@@ -3193,17 +3415,19 @@ export function filterAnalyticsTransactions(
     if (!tx) return false;
     const type = tx.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
     if (type !== safeType) return false;
-    if (selectedDimKey) {
-      return resolveAnalyticsDimKey(tx, dimension) === selectedDimKey;
+    if (selectedDimKey && resolveAnalyticsDimKey(tx, dimension) !== selectedDimKey) {
+      return false;
     }
     if (selectedBucket) {
       const dateStr = String(tx.date || '');
-      return scope === 'year'
-        ? dateStr.slice(0, 7) === selectedBucket
-        : dateStr.slice(0, 10) === selectedBucket;
+      const matchesBucket =
+        scope === 'year'
+          ? dateStr.slice(0, 7) === selectedBucket
+          : dateStr.slice(0, 10) === selectedBucket;
+      if (!matchesBucket) return false;
     }
-    if (selectedMerchant) {
-      return resolveAnalyticsMerchant(tx) === selectedMerchant;
+    if (selectedMerchant && resolveAnalyticsMerchant(tx) !== selectedMerchant) {
+      return false;
     }
     return true;
   });
@@ -4329,6 +4553,16 @@ function initBrowserApp() {
     sheetDate: formatLocalDate(new Date()),
     sheetNote: '',
     noteDraftOriginal: '',
+    noteCalcSnapshot: null,
+    searchQuery: '',
+    searchType: 'all', // 'all' | '支出' | '收入'
+    searchLedgerScope: 'current', // 'current' | 'all'
+    searchCloudRows: null,
+    searchCloudQuery: '',
+    searchCloudStatus: 'idle', // 'idle' | 'loading' | 'cloud' | 'offline' | 'unconfigured' | 'outdated' | 'error'
+    searchCloudTruncated: false,
+    searchDebounceTimer: null,
+    searchRequestSeq: 0,
     calendarMonth: formatLocalDate(new Date()).slice(0, 7),
     calendarViewMode: 'days', // 'days' | 'ym'
     calendarContext: 'editor', // 'editor' | 'period'
@@ -4350,7 +4584,23 @@ function initBrowserApp() {
     compactLedgerTitle: document.getElementById('compact-ledger-title'),
     syncNowBtn: document.getElementById('sync-now-btn'),
     syncPillText: document.getElementById('sync-pill-text'),
+    openSearchBtn: document.getElementById('open-search-btn'),
     openSettingsBtn: document.getElementById('open-settings-btn'),
+    searchModal: document.getElementById('search-modal'),
+    searchSheetPanel: document.getElementById('search-sheet-panel'),
+    searchSheetGrab: document.getElementById('search-sheet-grab'),
+    searchDoneBtn: document.getElementById('search-done-btn'),
+    searchInput: document.getElementById('search-input'),
+    searchClearBtn: document.getElementById('search-clear-btn'),
+    searchTypeSeg: document.getElementById('search-type-seg'),
+    searchTypeBtns: Array.from(document.querySelectorAll('.search-type-btn')),
+    searchLedgerToggleBtn: document.getElementById('search-ledger-toggle-btn'),
+    searchSummaryBar: document.getElementById('search-summary-bar'),
+    searchSummaryText: document.getElementById('search-summary-text'),
+    searchCloudStatus: document.getElementById('search-cloud-status'),
+    searchQuickSection: document.getElementById('search-quick-section'),
+    searchQuickChips: document.getElementById('search-quick-chips'),
+    searchResultsList: document.getElementById('search-results-list'),
     largeTitleRow: document.getElementById('large-title-row'),
     ledgerSwitcherBtn: document.getElementById('ledger-switcher-btn'),
     headerTitle: document.getElementById('header-title'),
@@ -4720,7 +4970,13 @@ function initBrowserApp() {
     }
   }
 
-  function renderTxGroupList(container, transactions, emptyMessage, animateStagger = false) {
+  function renderTxGroupList(
+    container,
+    transactions,
+    emptyMessage,
+    animateStagger = false,
+    { showLedgerBadge = false } = {},
+  ) {
     container.replaceChildren();
     const groups = groupTransactionsByDate(transactions, formatLocalDate(new Date()));
     if (groups.length === 0) {
@@ -4780,7 +5036,11 @@ function initBrowserApp() {
           titleLine.appendChild(createEl('span', 'tx-merchant', tx.category));
         }
         titleLine.appendChild(createEl('span', 'tx-pay-chip', tx.paymentMethod));
-        if (state.activeLedger === MASTER_LEDGER_NAME && tx.ledger && tx.ledger !== MASTER_LEDGER_NAME) {
+        if (
+          (showLedgerBadge || state.activeLedger === MASTER_LEDGER_NAME) &&
+          tx.ledger &&
+          tx.ledger !== MASTER_LEDGER_NAME
+        ) {
           titleLine.appendChild(createEl('span', 'tx-ledger-chip', tx.ledger));
         }
         main.appendChild(titleLine);
@@ -4905,17 +5165,20 @@ function initBrowserApp() {
   }
 
   function toggleAnalyticsFilter({ dim = null, bucket = null, merchant = null }) {
-    state.analyticsSelectedDim = dim ? (state.analyticsSelectedDim === dim ? null : dim) : null;
-    state.analyticsSelectedBucket = bucket
-      ? state.analyticsSelectedBucket === bucket
-        ? null
-        : bucket
-      : null;
-    state.analyticsSelectedMerchant = merchant
-      ? state.analyticsSelectedMerchant === merchant
-        ? null
-        : merchant
-      : null;
+    if (dim !== null) {
+      state.analyticsSelectedDim = state.analyticsSelectedDim === dim ? null : dim;
+      state.analyticsSelectedBucket = null;
+      state.analyticsSelectedMerchant = null;
+    } else if (merchant !== null) {
+      state.analyticsSelectedMerchant = state.analyticsSelectedMerchant === merchant ? null : merchant;
+      state.analyticsSelectedBucket = null;
+    } else if (bucket !== null) {
+      state.analyticsSelectedBucket = state.analyticsSelectedBucket === bucket ? null : bucket;
+      state.analyticsSelectedDim = null;
+      state.analyticsSelectedMerchant = null;
+    } else {
+      resetAnalyticsSelections();
+    }
     state.analyticsLimit = 25;
     refreshAnalyticsOnly();
   }
@@ -5135,13 +5398,16 @@ function initBrowserApp() {
     if (!els.analyticsMerchantsList || !els.analyticsMerchantsTitle) return;
     const scopeNoun = model.scope === 'year' ? '全年' : '本月';
     const noun = model.txType === TX_TYPE.income ? '來源' : '消費店家';
-    els.analyticsMerchantsTitle.textContent = `${scopeNoun} Top 5 ${noun}`;
+    els.analyticsMerchantsTitle.textContent = model.selectedDimKey
+      ? `${scopeNoun}「${model.selectedDimKey}」Top 5 ${noun}`
+      : `${scopeNoun} Top 5 ${noun}`;
     els.analyticsMerchantsList.replaceChildren();
 
     if (model.topMerchants.length === 0) {
-      els.analyticsMerchantsList.appendChild(
-        createEl('div', 'empty-state', `${scopeNoun}尚無${model.txType}排行`),
-      );
+      const emptyLabel = model.selectedDimKey
+        ? `${scopeNoun}「${model.selectedDimKey}」尚無${model.txType}排行`
+        : `${scopeNoun}尚無${model.txType}排行`;
+      els.analyticsMerchantsList.appendChild(createEl('div', 'empty-state', emptyLabel));
       return;
     }
 
@@ -5211,7 +5477,9 @@ function initBrowserApp() {
     });
 
     let bannerLabel = `${isYear ? `${model.periodKey} 全年明細` : '全月明細'}（${filteredTxs.length} 筆）`;
-    if (state.analyticsSelectedDim) {
+    if (state.analyticsSelectedDim && state.analyticsSelectedMerchant) {
+      bannerLabel = `篩選：${state.analyticsSelectedDim} · ${state.analyticsSelectedMerchant}（${filteredTxs.length} 筆）`;
+    } else if (state.analyticsSelectedDim) {
       bannerLabel = `篩選：${state.analyticsSelectedDim}（${filteredTxs.length} 筆）`;
     } else if (state.analyticsSelectedBucket) {
       const bucketInfo = model.timeSeries.buckets.find((b) => b.key === state.analyticsSelectedBucket);
@@ -5255,6 +5523,7 @@ function initBrowserApp() {
       periodKey,
       txType: state.analyticsType,
       dimension: state.analyticsDim,
+      selectedDimKey: state.analyticsSelectedDim,
       transactions: currentView.transactions,
       prevTransactions: prevView.transactions,
       todayIso: formatLocalDate(new Date()),
@@ -5506,6 +5775,9 @@ function initBrowserApp() {
       animateDirection !== 0,
     );
     renderAnalyticsView();
+    if (els.searchModal && !els.searchModal.hidden) {
+      renderSearchResults();
+    }
 
     if (animateDirection !== 0) {
       const dirCls = animateDirection > 0 ? 'slide-from-right' : 'slide-from-left';
@@ -5758,6 +6030,15 @@ function initBrowserApp() {
 
   function handleDeleteWithUndo(tx) {
     flushPendingDeleteNow();
+    if (tx.syncStatus === SYNC_STATUS.synced) {
+      store.ensureRemoteTransactionCached(tx);
+    }
+    const removedCloudRow = Array.isArray(state.searchCloudRows)
+      ? state.searchCloudRows.find((r) => r.id === tx.id) || null
+      : null;
+    if (removedCloudRow) {
+      state.searchCloudRows = state.searchCloudRows.filter((r) => r.id !== tx.id);
+    }
     const prevQueueItem = store.getQueue().find((q) => q.id === tx.id) || null;
     const res = store.queueDeleteTransaction(tx.id);
     if (res.coalesced === 'noop') return;
@@ -5774,6 +6055,9 @@ function initBrowserApp() {
     showToast(`已刪除「${label} · ${formatTxRawAmount(tx.type, tx.amount)}」`, () => {
       window.clearTimeout(flushTimer);
       state.pendingDeleteFlush = null;
+      if (removedCloudRow && Array.isArray(state.searchCloudRows)) {
+        state.searchCloudRows = [...state.searchCloudRows, removedCloudRow];
+      }
       if (prevQueueItem) {
         store.restoreQueueItem(prevQueueItem);
       } else {
@@ -6049,6 +6333,16 @@ function initBrowserApp() {
         const nextVal = toggleMerchantChipValue(els.editNote.value, note);
         els.editNote.value = nextVal;
         state.sheetNote = nextVal;
+        if (!state.editingTx) {
+          if (nextVal) {
+            const lastAmt = store.getLatestMerchantNoteAmount(merchant, nextVal);
+            if (lastAmt !== null) {
+              calc.setValue(lastAmt, { replaceOnDigit: true });
+            }
+          } else if (state.noteCalcSnapshot) {
+            calc.restoreSnapshot(state.noteCalcSnapshot);
+          }
+        }
         updateNoteCharCount();
         renderEditorSheet();
         renderNoteHistoryChips();
@@ -6066,6 +6360,7 @@ function initBrowserApp() {
     if (!els.noteModal || !els.editNote) return;
     closeSheetLedgerMenu();
     state.noteDraftOriginal = state.sheetNote;
+    state.noteCalcSnapshot = calc.getSnapshot();
     els.editNote.value = state.sheetNote;
     updateNoteCharCount();
     renderNoteHistoryChips();
@@ -6094,7 +6389,11 @@ function initBrowserApp() {
     } else {
       state.sheetNote = state.noteDraftOriginal;
       if (els.editNote) els.editNote.value = state.sheetNote;
+      if (!state.editingTx && state.noteCalcSnapshot) {
+        calc.restoreSnapshot(state.noteCalcSnapshot);
+      }
     }
+    state.noteCalcSnapshot = null;
     renderEditorSheet();
     if (els.editNote && typeof els.editNote.blur === 'function') {
       els.editNote.blur();
@@ -6280,6 +6579,9 @@ function initBrowserApp() {
   function openEditSheet(tx) {
     closeLedgerPopover();
     closeSheetLedgerMenu();
+    if (tx.syncStatus === SYNC_STATUS.synced) {
+      store.ensureRemoteTransactionCached(tx);
+    }
     state.editingTx = tx;
     state.sheetLedger = tx.ledger ? normalizeLedgerName(tx.ledger) : state.activeLedger;
     state.sheetType = tx.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
@@ -6297,7 +6599,9 @@ function initBrowserApp() {
     state.editingTx = null;
     els.editModal.hidden = true;
     els.editError.hidden = true;
-    if (els.settingsModal.hidden) setStageDepth(false);
+    if (els.settingsModal.hidden && (!els.searchModal || els.searchModal.hidden)) {
+      setStageDepth(false);
+    }
   }
 
   function renderMerchantNotesSubView(merchant) {
@@ -7199,7 +7503,253 @@ function initBrowserApp() {
     state.selectedMerchantForNotes = null;
     state.editingMerchantNote = null;
     els.settingsModal.hidden = true;
-    if (els.editModal.hidden) setStageDepth(false);
+    if (els.editModal.hidden && (!els.searchModal || els.searchModal.hidden)) {
+      setStageDepth(false);
+    }
+  }
+
+  /* ===== Global Search Sheet (Hybrid Local Instant + Cloud Merge) ===== */
+  function syncSearchUi() {
+    if (els.searchTypeSeg) {
+      const idx = Math.max(0, ['all', TX_TYPE.expense, TX_TYPE.income].indexOf(state.searchType));
+      els.searchTypeSeg.dataset.index = String(idx);
+      for (const btn of els.searchTypeBtns) {
+        const active = btn.dataset.searchType === state.searchType;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-selected', String(active));
+      }
+    }
+    if (els.searchLedgerToggleBtn) {
+      const isAll = state.searchLedgerScope === 'all' || state.activeLedger === MASTER_LEDGER_NAME;
+      const lockedMaster = state.activeLedger === MASTER_LEDGER_NAME;
+      els.searchLedgerToggleBtn.disabled = lockedMaster;
+      els.searchLedgerToggleBtn.classList.toggle('is-all-ledgers', !lockedMaster && state.searchLedgerScope === 'all');
+      els.searchLedgerToggleBtn.setAttribute('aria-pressed', String(!lockedMaster && state.searchLedgerScope === 'all'));
+      els.searchLedgerToggleBtn.textContent = lockedMaster
+        ? `帳本：${MASTER_LEDGER_NAME}`
+        : state.searchLedgerScope === 'all'
+        ? '範圍：全部帳本'
+        : `帳本：${state.activeLedger}`;
+      if (!isAll) {
+        els.searchLedgerToggleBtn.title = '點擊切換至全部帳本';
+      }
+    }
+    if (els.searchClearBtn) {
+      els.searchClearBtn.hidden = !String(state.searchQuery || '').trim();
+    }
+  }
+
+  function renderSearchQuickChips() {
+    if (!els.searchQuickChips) return;
+    els.searchQuickChips.replaceChildren();
+    const suggestions = store.getMerchantSuggestions(12);
+    if (suggestions.length === 0) {
+      els.searchQuickChips.appendChild(
+        createEl('span', 'merchant-chip-hint', '目前尚無常用店家紀錄，可直接輸入關鍵字搜尋'),
+      );
+      return;
+    }
+    for (const name of suggestions) {
+      const btn = createEl('button', 'merchant-chip', name);
+      btn.type = 'button';
+      btn.addEventListener('click', () => {
+        setSearchQuery(name, { focus: true });
+      });
+      els.searchQuickChips.appendChild(btn);
+    }
+  }
+
+  function updateSearchCloudBadge(hasCloudRows) {
+    if (!els.searchCloudStatus) return;
+    els.searchCloudStatus.classList.remove('is-loading', 'is-cloud', 'is-warn');
+    els.searchCloudStatus.hidden = false;
+    switch (state.searchCloudStatus) {
+      case 'loading':
+        els.searchCloudStatus.classList.add('is-loading');
+        els.searchCloudStatus.textContent = '搜尋雲端中…';
+        break;
+      case 'cloud':
+        els.searchCloudStatus.classList.add('is-cloud');
+        els.searchCloudStatus.textContent = state.searchCloudTruncated ? '雲端前 200 筆＋本機' : '已合併雲端';
+        break;
+      case 'offline':
+        els.searchCloudStatus.textContent = '離線 · 僅本機';
+        break;
+      case 'unconfigured':
+        els.searchCloudStatus.textContent = '未連線 · 僅本機';
+        break;
+      case 'outdated':
+        els.searchCloudStatus.classList.add('is-warn');
+        els.searchCloudStatus.textContent = 'GAS 需更新 · 僅本機';
+        break;
+      case 'error':
+        els.searchCloudStatus.classList.add('is-warn');
+        els.searchCloudStatus.textContent = hasCloudRows ? '雲端部分完成' : '雲端失敗 · 僅本機';
+        break;
+      default:
+        els.searchCloudStatus.hidden = true;
+        break;
+    }
+  }
+
+  function renderSearchResults() {
+    if (!els.searchResultsList) return;
+    syncSearchUi();
+    const trimmed = String(state.searchQuery || '').trim();
+    if (!trimmed) {
+      if (els.searchQuickSection) els.searchQuickSection.hidden = false;
+      if (els.searchSummaryBar) els.searchSummaryBar.hidden = true;
+      renderSearchQuickChips();
+      els.searchResultsList.replaceChildren();
+      const emptyCard = createEl('div', 'inset-card');
+      emptyCard.appendChild(
+        createEl('div', 'empty-state', '輸入店家、備註、分類、帳本或金額，即時搜尋本機與雲端紀錄'),
+      );
+      els.searchResultsList.appendChild(emptyCard);
+      return;
+    }
+
+    if (els.searchQuickSection) els.searchQuickSection.hidden = true;
+    const ledgerTarget =
+      state.searchLedgerScope === 'all' || state.activeLedger === MASTER_LEDGER_NAME
+        ? MASTER_LEDGER_NAME
+        : state.activeLedger;
+    const hasMatchingCloud = Boolean(
+      state.searchCloudRows && state.searchCloudQuery === trimmed,
+    );
+    const result = hasMatchingCloud
+      ? store.mergeCloudSearchResults(state.searchCloudRows, {
+          query: trimmed,
+          txType: state.searchType,
+          ledger: ledgerTarget,
+        })
+      : store.searchLocalTransactions({
+          query: trimmed,
+          txType: state.searchType,
+          ledger: ledgerTarget,
+        });
+
+    if (els.searchSummaryBar && els.searchSummaryText) {
+      els.searchSummaryBar.hidden = false;
+      const parts = [`符合 ${result.count} 筆`];
+      if (result.totalExpense > 0 || state.searchType === TX_TYPE.expense) {
+        parts.push(`支出 ${formatExpenseAmount(result.totalExpense)}`);
+      }
+      if (result.totalIncome > 0 || state.searchType === TX_TYPE.income) {
+        parts.push(`收入 ${formatIncomeAmount(result.totalIncome)}`);
+      }
+      els.searchSummaryText.textContent = parts.join(' · ');
+      updateSearchCloudBadge(hasMatchingCloud);
+    }
+
+    renderTxGroupList(
+      els.searchResultsList,
+      result.transactions,
+      `找不到符合「${trimmed}」的紀錄`,
+      false,
+      { showLedgerBadge: ledgerTarget === MASTER_LEDGER_NAME },
+    );
+  }
+
+  function setSearchQuery(nextQuery, { focus = false } = {}) {
+    state.searchQuery = String(nextQuery || '');
+    if (els.searchInput && els.searchInput.value !== state.searchQuery) {
+      els.searchInput.value = state.searchQuery;
+    }
+    const trimmed = state.searchQuery.trim();
+    if (!trimmed) {
+      window.clearTimeout(state.searchDebounceTimer);
+      state.searchRequestSeq += 1;
+      state.searchCloudRows = null;
+      state.searchCloudQuery = '';
+      state.searchCloudStatus = 'idle';
+      state.searchCloudTruncated = false;
+      renderSearchResults();
+      if (focus && els.searchInput) els.searchInput.focus({ preventScroll: true });
+      return;
+    }
+
+    if (state.searchCloudQuery !== trimmed) {
+      state.searchCloudRows = null;
+      state.searchCloudTruncated = false;
+    }
+    renderSearchResults();
+    scheduleCloudSearch(trimmed);
+    if (focus && els.searchInput) els.searchInput.focus({ preventScroll: true });
+  }
+
+  function scheduleCloudSearch(trimmedQuery) {
+    window.clearTimeout(state.searchDebounceTimer);
+    if (!trimmedQuery) return;
+    if (!navigator.onLine) {
+      state.searchCloudStatus = 'offline';
+      renderSearchResults();
+      return;
+    }
+    if (!store.hasValidConfig()) {
+      state.searchCloudStatus = 'unconfigured';
+      renderSearchResults();
+      return;
+    }
+
+    const reqSeq = ++state.searchRequestSeq;
+    state.searchCloudStatus = 'loading';
+    renderSearchResults();
+
+    state.searchDebounceTimer = window.setTimeout(async () => {
+      const res = await syncEngine.searchCloud({ query: trimmedQuery, limit: 200 });
+      if (reqSeq !== state.searchRequestSeq) return;
+      if (!els.searchModal || els.searchModal.hidden) return;
+      if (String(state.searchQuery || '').trim() !== trimmedQuery) return;
+
+      if (res.ok) {
+        state.searchCloudRows = res.transactions;
+        state.searchCloudQuery = trimmedQuery;
+        state.searchCloudTruncated = Boolean(res.truncated);
+        state.searchCloudStatus = 'cloud';
+      } else if (res.offline) {
+        state.searchCloudStatus = 'offline';
+      } else if (res.unconfigured) {
+        state.searchCloudStatus = 'unconfigured';
+      } else if (res.error === 'OUTDATED_GAS') {
+        state.searchCloudStatus = 'outdated';
+      } else {
+        state.searchCloudStatus = 'error';
+      }
+      renderSearchResults();
+    }, 320);
+  }
+
+  function openSearchSheet() {
+    if (!els.searchModal) return;
+    closeAllOpenSwipeRows();
+    closeLedgerPopover();
+    state.searchLedgerScope = state.activeLedger === MASTER_LEDGER_NAME ? 'all' : 'current';
+    els.searchSheetPanel.style.transform = '';
+    els.searchModal.hidden = false;
+    setStageDepth(true);
+    renderSearchResults();
+    if (els.searchInput) {
+      els.searchInput.value = state.searchQuery;
+      els.searchInput.focus({ preventScroll: true });
+    }
+    const trimmed = String(state.searchQuery || '').trim();
+    if (trimmed && state.searchCloudQuery !== trimmed) {
+      scheduleCloudSearch(trimmed);
+    }
+  }
+
+  function closeSearchSheet() {
+    if (!els.searchModal || els.searchModal.hidden) return;
+    window.clearTimeout(state.searchDebounceTimer);
+    state.searchRequestSeq += 1;
+    els.searchModal.hidden = true;
+    if (els.searchInput && typeof els.searchInput.blur === 'function') {
+      els.searchInput.blur();
+    }
+    if (els.editModal.hidden && els.settingsModal.hidden) {
+      setStageDepth(false);
+    }
   }
 
   /* ===== Dual-Track Pager, Draggable Lens & Month Swipe ===== */
@@ -7654,6 +8204,45 @@ function initBrowserApp() {
     });
   }
   els.openCreateBtn.addEventListener('click', openCreateSheet);
+  if (els.openSearchBtn) {
+    els.openSearchBtn.addEventListener('click', openSearchSheet);
+  }
+  if (els.searchDoneBtn) {
+    els.searchDoneBtn.addEventListener('click', closeSearchSheet);
+  }
+  if (els.searchModal) {
+    els.searchModal.addEventListener('click', (e) => {
+      if (e.target === els.searchModal) closeSearchSheet();
+    });
+  }
+  if (els.searchInput) {
+    els.searchInput.addEventListener('input', () => {
+      setSearchQuery(els.searchInput.value);
+    });
+    els.searchInput.addEventListener('search', () => {
+      setSearchQuery(els.searchInput.value);
+    });
+  }
+  if (els.searchClearBtn) {
+    els.searchClearBtn.addEventListener('click', () => {
+      setSearchQuery('', { focus: true });
+    });
+  }
+  for (const btn of els.searchTypeBtns) {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.searchType || 'all';
+      if (state.searchType === next) return;
+      state.searchType = next;
+      renderSearchResults();
+    });
+  }
+  if (els.searchLedgerToggleBtn) {
+    els.searchLedgerToggleBtn.addEventListener('click', () => {
+      if (state.activeLedger === MASTER_LEDGER_NAME) return;
+      state.searchLedgerScope = state.searchLedgerScope === 'all' ? 'current' : 'all';
+      renderSearchResults();
+    });
+  }
   els.openSettingsBtn.addEventListener('click', () => openSettingsSheet());
   els.settingsDoneBtn.addEventListener('click', closeSettingsSheet);
   els.settingsModal.addEventListener('click', (e) => {
@@ -7877,6 +8466,7 @@ function initBrowserApp() {
     else if (state.ledgerPopoverOpen) closeLedgerPopover();
     else if (!els.editModal.hidden) closeEditSheet();
     else if (!els.settingsModal.hidden) closeSettingsSheet();
+    else if (els.searchModal && !els.searchModal.hidden) closeSearchSheet();
   });
 
   els.toggleTokenBtn.addEventListener('click', () => {
@@ -8009,6 +8599,24 @@ function initBrowserApp() {
     closeSettingsSheet,
     interpolateStageDepth,
   );
+  if (els.searchSheetGrab && els.searchSheetPanel) {
+    attachSheetDrag(
+      els.searchSheetGrab,
+      els.searchSheetPanel,
+      closeSearchSheet,
+      interpolateStageDepth,
+    );
+  }
+  if (els.searchTypeSeg) {
+    bindSegmentedDrag(els.searchTypeSeg, {
+      count: 3,
+      getIndex: () => Math.max(0, ['all', TX_TYPE.expense, TX_TYPE.income].indexOf(state.searchType)),
+      onSelect: (idx) => {
+        state.searchType = ['all', TX_TYPE.expense, TX_TYPE.income][idx] || 'all';
+        renderSearchResults();
+      },
+    });
+  }
   bindGlassTabDrag();
   bindPagerSwipe();
   bindTopHeaderSwipe();

@@ -45,6 +45,8 @@ import {
   formatCompactCurrency,
   computeAnalyticsModel,
   filterAnalyticsTransactions,
+  matchesTransactionSearch,
+  filterAndSummarizeSearchTransactions,
   createLedgerStore,
   createSyncEngine,
 } from '../app.js';
@@ -3608,4 +3610,417 @@ test('Slice AH: per-merchant note history suggestions, CRUD, tombstones, merchan
   );
   assert.deepEqual(store.getCatalogs().merchantNotes, { 'Louisa Coffee': ['遠端新備註'] });
   assert.deepEqual(store.getCatalogs().hiddenMerchantNotes, { 'Louisa Coffee': ['已隱藏'] });
+});
+
+test('Slice AI: calculator replaceOnDigit mode and store.getLatestMerchantNoteAmount', () => {
+  const calc = createCalculatorKeypad();
+  calc.setValue(120, { replaceOnDigit: true });
+  assert.equal(calc.isPendingReplace(), true);
+  assert.equal(calc.getValue(), 120);
+
+  // Pressing a digit replaces auto-filled amount directly, then subsequent digits append normally
+  calc.pressDigit('5');
+  assert.equal(calc.isPendingReplace(), false);
+  assert.equal(calc.getValue(), 5);
+  calc.pressDigit('0');
+  assert.equal(calc.getValue(), 50);
+
+  // Pressing 00 / 000 while pendingReplace replaces with 0
+  calc.setValue(120, { replaceOnDigit: true });
+  calc.pressDigit('00');
+  assert.equal(calc.isPendingReplace(), false);
+  assert.equal(calc.getValue(), 0);
+
+  calc.setValue(120, { replaceOnDigit: true });
+  calc.pressDigit('000');
+  assert.equal(calc.isPendingReplace(), false);
+  assert.equal(calc.getValue(), 0);
+
+  // Pressing an operator keeps auto-filled amount for arithmetic
+  calc.setValue(120, { replaceOnDigit: true });
+  calc.pressOperator('+');
+  assert.equal(calc.isPendingReplace(), false);
+  calc.pressDigit('3');
+  calc.pressDigit('0');
+  assert.equal(calc.evaluate(), 150);
+
+  // Pressing backspace modifies the auto-filled amount and clears pendingReplace
+  calc.setValue(120, { replaceOnDigit: true });
+  calc.backspace();
+  assert.equal(calc.isPendingReplace(), false);
+  assert.equal(calc.getValue(), 12);
+
+  // Default setValue without option does NOT enter replaceOnDigit mode
+  calc.setValue(120);
+  assert.equal(calc.isPendingReplace(), false);
+  calc.pressDigit('5');
+  assert.equal(calc.getValue(), 1205);
+
+  // Snapshot preserves in-flight arithmetic expressions (e.g. 100 + 20)
+  calc.clear();
+  calc.pressDigit('1');
+  calc.pressDigit('0');
+  calc.pressDigit('0');
+  calc.pressOperator('+');
+  calc.pressDigit('2');
+  calc.pressDigit('0');
+  const snap = calc.getSnapshot();
+  calc.setValue(999, { replaceOnDigit: true });
+  calc.restoreSnapshot(snap);
+  assert.equal(calc.hasOperator(), true);
+  assert.equal(calc.getExpression(), '100 + 20 =');
+  assert.equal(calc.evaluate(), 120);
+
+  // store.getLatestMerchantNoteAmount
+  const store = createLedgerStore({
+    storage: createMemoryStorage(),
+    clock: () => '2026-12-18T01:00:00Z',
+  });
+  assert.equal(store.getLatestMerchantNoteAmount('', '拿鐵'), null);
+  assert.equal(store.getLatestMerchantNoteAmount('路易莎', ''), null);
+  assert.equal(store.getLatestMerchantNoteAmount('路易莎', '不存在備註'), null);
+
+  store.applyRemoteMonth('2026-11', [
+    {
+      id: 'amt-old',
+      date: '2026-11-10',
+      type: '支出',
+      merchant: '路易莎',
+      category: '飲食',
+      amount: 95,
+      paymentMethod: '現金',
+      note: '小農拿鐵',
+      ledger: '總帳本',
+    },
+    {
+      id: 'amt-other-merchant',
+      date: '2026-12-16',
+      type: '支出',
+      merchant: '星巴克',
+      category: '飲食',
+      amount: 165,
+      paymentMethod: '信用卡',
+      note: '小農拿鐵',
+      ledger: '總帳本',
+    },
+  ]);
+
+  assert.equal(store.getLatestMerchantNoteAmount('路易莎', '小農拿鐵'), 95);
+
+  // Newer local pending create overrides older remote amount
+  const newer = store.addTransaction({
+    date: '2026-12-15',
+    type: '支出',
+    merchant: '路易莎',
+    category: '飲食',
+    amount: 115,
+    paymentMethod: '現金',
+    note: '小農拿鐵',
+  });
+  assert.equal(store.getLatestMerchantNoteAmount('路易莎', '小農拿鐵'), 115);
+
+  // Zero-dollar transaction returns 0, NOT null
+  const zeroTx = store.addTransaction({
+    date: '2026-12-18',
+    type: '支出',
+    merchant: '路易莎',
+    category: '飲食',
+    amount: 0,
+    paymentMethod: '現金',
+    note: '免費試喝',
+  });
+  assert.equal(store.getLatestMerchantNoteAmount('路易莎', '免費試喝'), 0);
+
+  // Deleted transaction is excluded so fallback returns prior tx
+  store.queueDeleteTransaction(newer.id);
+  assert.equal(store.getLatestMerchantNoteAmount('路易莎', '小農拿鐵'), 95);
+  store.queueDeleteTransaction(zeroTx.id);
+  assert.equal(store.getLatestMerchantNoteAmount('路易莎', '免費試喝'), null);
+});
+
+test('Slice AJ: Analytics dimension-scoped Top 5 and conjunctive filterAnalyticsTransactions', () => {
+  const txs = [
+    { id: '1', date: '2026-12-01', type: '支出', merchant: '百貨電商', category: '個人打理', amount: 5000, paymentMethod: '信用卡', ledger: '總帳本' },
+    { id: '2', date: '2026-12-02', type: '支出', merchant: '台鐵', category: '交通', amount: 1200, paymentMethod: '儲值卡', ledger: '出差公帳' },
+    { id: '3', date: '2026-12-03', type: '支出', merchant: '全聯福利中心', category: '飲食', amount: 640, paymentMethod: '儲值卡', ledger: '總帳本' },
+    { id: '4', date: '2026-12-04', type: '支出', merchant: '路易莎', category: '飲食', amount: 120, paymentMethod: '現金', ledger: '總帳本' },
+    { id: '5', date: '2026-12-05', type: '支出', merchant: '全聯福利中心', category: '居住日用', amount: 800, paymentMethod: '信用卡', ledger: '總帳本' },
+  ];
+
+  // Unfiltered Top 5 across all categories
+  const overall = computeAnalyticsModel({
+    scope: 'month',
+    periodKey: '2026-12',
+    txType: '支出',
+    dimension: 'category',
+    transactions: txs,
+    todayIso: '2026-12-18',
+  });
+  assert.equal(overall.selectedDimKey, null);
+  assert.equal(overall.topMerchants[0].name, '百貨電商');
+  assert.equal(overall.topMerchants.some((m) => m.name === '台鐵'), true);
+
+  // Category-filtered Top 5 ('飲食' only)
+  const foodOnly = computeAnalyticsModel({
+    scope: 'month',
+    periodKey: '2026-12',
+    txType: '支出',
+    dimension: 'category',
+    selectedDimKey: '飲食',
+    transactions: txs,
+    todayIso: '2026-12-18',
+  });
+  assert.equal(foodOnly.selectedDimKey, '飲食');
+  assert.deepEqual(
+    foodOnly.topMerchants.map((m) => [m.name, m.total, m.count]),
+    [
+      ['全聯福利中心', 640, 1],
+      ['路易莎', 120, 1],
+    ],
+  );
+
+  // Payment-filtered Top 5 ('信用卡' only)
+  const cardOnly = computeAnalyticsModel({
+    scope: 'month',
+    periodKey: '2026-12',
+    txType: '支出',
+    dimension: 'payment',
+    selectedDimKey: '信用卡',
+    transactions: txs,
+    todayIso: '2026-12-18',
+  });
+  assert.deepEqual(
+    cardOnly.topMerchants.map((m) => m.name),
+    ['百貨電商', '全聯福利中心'],
+  );
+
+  // Ledger-filtered Top 5 ('出差公帳' only)
+  const ledgerOnly = computeAnalyticsModel({
+    scope: 'month',
+    periodKey: '2026-12',
+    txType: '支出',
+    dimension: 'ledger',
+    selectedDimKey: '出差公帳',
+    transactions: txs,
+    todayIso: '2026-12-18',
+  });
+  assert.deepEqual(
+    ledgerOnly.topMerchants.map((m) => m.name),
+    ['台鐵'],
+  );
+
+  // Conjunctive drilldown: selectedDimKey AND selectedMerchant
+  const conjunctive = filterAnalyticsTransactions(txs, {
+    scope: 'month',
+    txType: '支出',
+    dimension: 'category',
+    selectedDimKey: '飲食',
+    selectedMerchant: '全聯福利中心',
+  });
+  assert.deepEqual(
+    conjunctive.map((t) => t.id),
+    ['3'],
+  );
+});
+
+test('Slice AK: search matcher, multi-month local search, cloud merge, lazy cache, and syncEngine.searchCloud', async () => {
+  const sample = {
+    id: 's-1',
+    date: '2025-11-20',
+    type: '支出',
+    merchant: '全聯福利中心',
+    category: '居住日用',
+    amount: 1280,
+    paymentMethod: '儲值卡',
+    note: '衛生紙與清潔劑',
+    ledger: '家庭帳本',
+  };
+
+  assert.equal(matchesTransactionSearch(sample, ''), false);
+  assert.equal(matchesTransactionSearch(sample, '全聯'), true);
+  assert.equal(matchesTransactionSearch(sample, '全聯 清潔劑'), true);
+  assert.equal(matchesTransactionSearch(sample, '全聯 不存在'), false);
+  assert.equal(matchesTransactionSearch(sample, '1,280'), true);
+  assert.equal(matchesTransactionSearch(sample, '$1280'), true);
+  assert.equal(matchesTransactionSearch(sample, 'NT$1280'), true);
+  assert.equal(matchesTransactionSearch(sample, 't1280'), false);
+  assert.equal(matchesTransactionSearch(sample, '家庭帳本 儲值卡'), true);
+  assert.equal(matchesTransactionSearch(sample, '2025-11'), true);
+
+  const summary = filterAndSummarizeSearchTransactions(
+    [
+      sample,
+      {
+        id: 's-2',
+        date: '2026-12-01',
+        type: '收入',
+        merchant: '全聯退款',
+        category: '其他',
+        amount: 200,
+        paymentMethod: '現金',
+        note: '退貨',
+        ledger: '總帳本',
+      },
+    ],
+    { query: '全聯', txType: 'all', ledger: MASTER_LEDGER_NAME },
+  );
+  assert.equal(summary.count, 2);
+  assert.equal(summary.totalExpense, 1280);
+  assert.equal(summary.totalIncome, 200);
+  assert.equal(summary.balance, 200 - 1280);
+
+  // Store local search across multiple months + queue overlay
+  const store = createLedgerStore({ storage: createMemoryStorage() });
+  store.addCatalogItem('ledgers', '家庭帳本');
+  store.applyRemoteMonth('2025-11', [sample]);
+  store.applyRemoteMonth('2026-12', [
+    {
+      id: 'dec-del',
+      date: '2026-12-03',
+      type: '支出',
+      merchant: '路易莎',
+      category: '飲食',
+      amount: 95,
+      paymentMethod: '現金',
+      note: '咖啡',
+      ledger: '總帳本',
+    },
+  ]);
+  store.addTransaction({
+    date: '2026-12-18',
+    type: '支出',
+    merchant: '路易莎',
+    category: '飲食',
+    amount: 120,
+    paymentMethod: '現金',
+    note: '小農拿鐵',
+    ledger: '家庭帳本',
+  });
+  store.queueDeleteTransaction('dec-del');
+
+  const localRes = store.searchLocalTransactions({ query: '路易莎', txType: '支出', ledger: '總帳本' });
+  assert.equal(localRes.count, 1);
+  assert.equal(localRes.transactions[0].amount, 120);
+
+  const ledgerScopedRes = store.searchLocalTransactions({ query: '全聯', txType: '支出', ledger: '家庭帳本' });
+  assert.equal(ledgerScopedRes.count, 1);
+  assert.equal(ledgerScopedRes.transactions[0].id, 's-1');
+
+  // mergeCloudSearchResults deduplicates, respects deleted tombstones, and keeps pending edits
+  const merged = store.mergeCloudSearchResults(
+    [
+      sample,
+      {
+        id: 'dec-del',
+        date: '2026-12-03',
+        type: '支出',
+        merchant: '路易莎',
+        category: '飲食',
+        amount: 95,
+        paymentMethod: '現金',
+        note: '咖啡',
+        ledger: '總帳本',
+      },
+      {
+        id: 'cloud-only-2024',
+        date: '2024-05-12',
+        type: '支出',
+        merchant: '全聯福利中心',
+        category: '飲食',
+        amount: 450,
+        paymentMethod: '信用卡',
+        note: '鮮奶水果',
+        ledger: '總帳本',
+      },
+    ],
+    { query: '全聯', txType: '支出', ledger: '總帳本' },
+  );
+  assert.equal(merged.count, 2);
+  assert.deepEqual(
+    merged.transactions.map((t) => t.id),
+    ['s-1', 'cloud-only-2024'],
+  );
+
+  // ensureRemoteTransactionCached allows editing/deleting a cloud-only search hit immediately
+  const cachedHit = store.ensureRemoteTransactionCached(merged.transactions[1]);
+  assert.equal(cachedHit.id, 'cloud-only-2024');
+  // Calling twice does not duplicate in remote cache
+  store.ensureRemoteTransactionCached(merged.transactions[1]);
+  assert.equal(store.getMonthView('2024-05').transactions.length, 1);
+
+  store.queueEditTransaction('cloud-only-2024', {
+    date: '2024-05-12',
+    type: '支出',
+    merchant: '全聯福利中心',
+    category: '飲食',
+    amount: 480,
+    paymentMethod: '信用卡',
+    note: '鮮奶水果更正',
+  });
+  assert.equal(store.getMonthView('2024-05').totalExpense, 480);
+
+  // syncEngine.searchCloud
+  const unconfEngine = createSyncEngine({
+    store: createLedgerStore({ storage: createMemoryStorage() }),
+    isOnline: () => true,
+  });
+  const unconfRes = await unconfEngine.searchCloud({ query: '全聯' });
+  assert.equal(unconfRes.ok, false);
+  assert.equal(unconfRes.unconfigured, true);
+
+  store.saveConfig({
+    gasUrl: 'https://script.google.com/macros/s/AKfycbTestMock123/exec',
+    token: 'secret-token-123',
+  });
+  const offlineEngine = createSyncEngine({ store, isOnline: () => false });
+  assert.equal((await offlineEngine.searchCloud({ query: '全聯' })).offline, true);
+
+  let requestedUrl = '';
+  const okEngine = createSyncEngine({
+    store,
+    isOnline: () => true,
+    fetchImpl: async (url) => {
+      requestedUrl = String(url);
+      return {
+        ok: true,
+        json: async () => ({
+          ok: true,
+          action: 'search',
+          query: '全聯',
+          totalMatched: 1,
+          truncated: false,
+          transactions: [
+            {
+              id: 'cloud-only-2024',
+              date: '2024-05-12',
+              type: '支出',
+              merchant: '全聯福利中心',
+              category: '飲食',
+              amount: 450,
+              paymentMethod: '信用卡',
+              note: '鮮奶水果',
+              ledger: '總帳本',
+            },
+          ],
+        }),
+      };
+    },
+  });
+  const okRes = await okEngine.searchCloud({ query: '全聯', limit: 150 });
+  assert.equal(okRes.ok, true);
+  assert.ok(requestedUrl.includes('action=search'));
+  assert.ok(requestedUrl.includes('q=%E5%85%A8%E8%81%AF'));
+  assert.ok(requestedUrl.includes('limit=150'));
+
+  const outdatedEngine = createSyncEngine({
+    store,
+    isOnline: () => true,
+    fetchImpl: async () => ({
+      ok: true,
+      json: async () => ({ ok: false, error: 'UNKNOWN_ACTION', message: '不支援的 action 參數' }),
+    }),
+  });
+  const outdatedRes = await outdatedEngine.searchCloud({ query: '全聯' });
+  assert.equal(outdatedRes.ok, false);
+  assert.equal(outdatedRes.error, 'OUTDATED_GAS');
 });

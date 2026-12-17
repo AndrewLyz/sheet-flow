@@ -467,7 +467,7 @@ button:active:not(:disabled) {
 .header-actions {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   flex-shrink: 0;
 }
 
@@ -490,7 +490,7 @@ button:active:not(:disabled) {
   align-items: center;
   gap: 4px;
   height: 30px;
-  max-width: 96px;
+  max-width: 88px;
   padding: 0 9px;
   border-radius: 999px;
   font-size: 13px;
@@ -1914,6 +1914,174 @@ button:active:not(:disabled) {
   max-height: 88dvh;
 }
 
+.search-backdrop {
+  z-index: 55;
+}
+
+.sheet-panel-search {
+  height: min(92dvh, 760px);
+  max-height: calc(100dvh - max(14px, var(--safe-top)));
+}
+
+.search-sheet-controls {
+  flex-shrink: 0;
+  padding: 10px 14px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-bottom: 0.5px solid var(--separator);
+}
+
+.search-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.search-input-icon {
+  position: absolute;
+  left: 11px;
+  color: var(--text-tertiary);
+  pointer-events: none;
+}
+
+.search-input {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  min-width: 0;
+  height: 38px;
+  padding: 0 34px 0 34px;
+  border-radius: 12px;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 16px;
+  outline: none;
+}
+
+.search-input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.search-clear-btn {
+  position: absolute;
+  right: 8px;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  background: var(--bg-surface);
+}
+
+.search-filter-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.search-type-seg {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+}
+
+.search-ledger-pill {
+  height: 30px;
+  max-width: 44%;
+  padding: 0 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: var(--sheet-pill-bg);
+  border: 0.7px solid var(--sheet-pill-border);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
+}
+
+.search-ledger-pill.is-all-ledgers {
+  background: var(--blue-tint);
+  border-color: rgba(100, 195, 255, 0.45);
+  color: var(--blue);
+}
+
+.search-summary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.search-summary-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.search-status-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.search-status-badge.is-loading {
+  color: var(--blue);
+  background: var(--blue-tint);
+}
+
+.search-status-badge.is-cloud {
+  color: var(--green);
+  background: var(--green-tint);
+}
+
+.search-status-badge.is-warn {
+  color: var(--orange);
+  background: var(--orange-tint);
+}
+
+.search-results-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 14px calc(18px + var(--safe-bottom));
+}
+
+.search-quick-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 2px 12px;
+}
+
+.search-quick-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.search-quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 @keyframes sheetUp {
   from { transform: translateY(100%); }
   to { transform: translateY(0); }
@@ -2151,6 +2319,7 @@ button:active:not(:disabled) {
 
 .merchant-input,
 .text-input,
+.search-input,
 .date-picker-btn,
 .sheet-ledger-btn,
 .note-preview-btn,
@@ -2164,6 +2333,7 @@ button:active:not(:disabled) {
 
 .merchant-input:focus,
 .text-input:focus,
+.search-input:focus,
 .catalog-rename-input:focus,
 .catalog-rename-textarea:focus,
 .note-modal-textarea:focus {
@@ -3046,6 +3216,40 @@ button:active:not(:disabled) {
 
 .version-update-btn:disabled {
   opacity: 0.5;
+}
+
+@media (max-width: 385px) {
+  .top-header {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  .month-pill {
+    width: 96px;
+    padding: 5px 6px;
+    font-size: 12px;
+  }
+
+  .compact-ledger-pill {
+    max-width: 78px;
+    padding: 0 7px;
+    font-size: 12px;
+  }
+
+  .header-actions {
+    gap: 5px;
+  }
+
+  .icon-circle-btn {
+    width: 32px;
+    height: 32px;
+  }
+
+  .sync-pill {
+    padding: 5px 8px;
+    font-size: 11.5px;
+    gap: 4px;
+  }
 }
 
 /* Short Viewport Responsive Polish (iPhone SE 375x667) */

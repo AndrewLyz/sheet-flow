@@ -33,6 +33,7 @@ function setupSheet() {
  * - ?action=ping&token=...               測試連線與密鑰驗證
  * - ?action=list&month=YYYY-MM&token=... 拉取指定月份明細
  * - ?action=listYear&year=YYYY&token=... 拉取指定年份全年明細
+ * - ?action=search&q=KEYWORD&limit=200&token=... 全歷史關鍵字搜尋
  * - ?action=settings&token=...           拉取自訂帳本、分類、支付與店家設定
  * - ?action=ledgerUsage&ledger=...&token=... 查詢特定帳本之雲端明細筆數
  */
@@ -119,6 +120,20 @@ function doGet(e) {
         ok: true,
         action: 'settings',
         catalogs: readSettingsCatalogs_(),
+      });
+    }
+
+    if (action === 'search') {
+      const rawQ = String(params.q || '').trim().slice(0, 100);
+      const limit = Math.max(1, Math.min(300, parseInt(params.limit, 10) || 200));
+      const found = searchTransactions_(sheet, rawQ, limit);
+      return jsonResponse_({
+        ok: true,
+        action: 'search',
+        query: rawQ,
+        transactions: found.transactions,
+        totalMatched: found.totalMatched,
+        truncated: found.truncated,
       });
     }
 
@@ -757,6 +772,88 @@ function readMonthTransactions_(sheet, month) {
  */
 function readYearTransactions_(sheet, year) {
   return readTransactionsByDatePrefix_(sheet, year);
+}
+
+/**
+ * 全工作表多關鍵字 AND 搜尋（比對店家、備註、分類、付款方式、帳本、日期與金額）。
+ */
+function searchTransactions_(sheet, rawQuery, limit) {
+  const cleanQuery = String(rawQuery || '').trim().toLowerCase();
+  if (!cleanQuery) {
+    return { transactions: [], totalMatched: 0, truncated: false };
+  }
+  const tokens = cleanQuery.split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) {
+    return { transactions: [], totalMatched: 0, truncated: false };
+  }
+
+  const lastRow = sheet.getLastRow();
+  if (lastRow <= 1) {
+    return { transactions: [], totalMatched: 0, truncated: false };
+  }
+
+  const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone() || 'Asia/Taipei';
+  const rows = sheet.getRange(2, 1, lastRow - 1, HEADERS.length).getValues();
+  const matches = [];
+
+  for (var i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const id = String(row[0] || '').trim();
+    if (!id) continue;
+
+    const dateStr = normalizeDateCell_(row[1], tz);
+    const type = String(row[2] || '支出').trim() === '收入' ? '收入' : '支出';
+    const category = normalizeCellValue_(row[3] || '固定與其他') || '固定與其他';
+    const amount = Math.round(Number(row[4]) || 0);
+    const paymentMethod = normalizeCellValue_(row[5] || '現金') || '現金';
+    const note = normalizeCellValue_(row[6] || '');
+    const syncedAt = normalizeTimestampCell_(row[7], tz);
+    const merchant = normalizeCellValue_(row[8] || '');
+    const ledger = normalizeLedgerValue_(row[9]);
+
+    const amountStr = String(amount);
+    const haystack = [merchant, note, category, paymentMethod, ledger, dateStr, type, amountStr]
+      .join(' ')
+      .toLowerCase();
+
+    let allMatch = true;
+    for (var t = 0; t < tokens.length; t++) {
+      const tok = tokens[t];
+      if (haystack.indexOf(tok) !== -1) continue;
+      const numericTok = tok.replace(/^(?:nt\$?|[$＄])/i, '').replace(/[,，\s]/g, '');
+      if (/^\d+$/.test(numericTok) && amountStr.indexOf(numericTok) !== -1) continue;
+      allMatch = false;
+      break;
+    }
+    if (!allMatch) continue;
+
+    matches.push({
+      id: id,
+      date: dateStr,
+      type: type,
+      category: category,
+      amount: amount,
+      paymentMethod: paymentMethod,
+      note: note,
+      syncedAt: syncedAt,
+      merchant: merchant,
+      ledger: ledger,
+    });
+  }
+
+  matches.sort(function (a, b) {
+    const dateCmp = String(b.date || '').localeCompare(String(a.date || ''));
+    if (dateCmp !== 0) return dateCmp;
+    return String(b.syncedAt || '').localeCompare(String(a.syncedAt || ''));
+  });
+
+  const maxItems = Math.max(1, Math.min(300, Number(limit) || 200));
+  const totalMatched = matches.length;
+  return {
+    transactions: matches.slice(0, maxItems),
+    totalMatched: totalMatched,
+    truncated: totalMatched > maxItems,
+  };
 }
 
 function countLedgerTransactions_(sheet, targetLedger) {
