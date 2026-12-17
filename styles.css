@@ -1259,10 +1259,6 @@ button:active:not(:disabled) {
   padding: 0 4px;
 }
 
-.analytics-dim-seg[data-index="2"] .segmented-thumb {
-  transform: translateX(200%);
-}
-
 .donut-wrap {
   position: relative;
   width: 180px;
@@ -1991,6 +1987,11 @@ button:active:not(:disabled) {
   height: 30px;
 }
 
+.search-type-seg .segmented-btn {
+  height: 26px;
+  font-size: 12.5px;
+}
+
 .search-ledger-pill {
   height: 30px;
   max-width: 44%;
@@ -2210,6 +2211,18 @@ button:active:not(:disabled) {
 
 .segmented[data-index="1"] .segmented-thumb {
   transform: translateX(100%);
+}
+
+.segmented[data-index="2"] .segmented-thumb {
+  transform: translateX(200%);
+}
+
+.segmented[data-index="3"] .segmented-thumb {
+  transform: translateX(300%);
+}
+
+.segmented[data-index="4"] .segmented-thumb {
+  transform: translateX(400%);
 }
 
 .segmented-btn {
@@ -2752,14 +2765,6 @@ button:active:not(:disabled) {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
-.settings-tab-seg[data-index="1"] .segmented-thumb {
-  transform: translateX(100%);
-}
-
-.settings-tab-seg[data-index="2"] .segmented-thumb {
-  transform: translateX(200%);
-}
-
 .settings-pager-viewport {
   flex: 1;
   min-height: 0;
@@ -2909,22 +2914,6 @@ button:active:not(:disabled) {
 .catalog-seg {
   --seg-count: 5;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-}
-
-.catalog-seg[data-index="1"] .segmented-thumb {
-  transform: translateX(100%);
-}
-
-.catalog-seg[data-index="2"] .segmented-thumb {
-  transform: translateX(200%);
-}
-
-.catalog-seg[data-index="3"] .segmented-thumb {
-  transform: translateX(300%);
-}
-
-.catalog-seg[data-index="4"] .segmented-thumb {
-  transform: translateX(400%);
 }
 
 .catalog-empty-hint {

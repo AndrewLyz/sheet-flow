@@ -45,6 +45,7 @@ import {
   formatCompactCurrency,
   computeAnalyticsModel,
   filterAnalyticsTransactions,
+  formatSavingsRateDisplay,
   matchesTransactionSearch,
   filterAndSummarizeSearchTransactions,
   createLedgerStore,
@@ -4023,4 +4024,39 @@ test('Slice AK: search matcher, multi-month local search, cloud merge, lazy cach
   const outdatedRes = await outdatedEngine.searchCloud({ query: '全聯' });
   assert.equal(outdatedRes.ok, false);
   assert.equal(outdatedRes.error, 'OUTDATED_GAS');
+});
+
+test('Slice AL: formatSavingsRateDisplay masks savings rate whenever balance is hidden', () => {
+  assert.deepEqual(
+    formatSavingsRateDisplay({ savingsRate: 86, hideExpense: false, hideIncome: false }),
+    { text: '86%', cls: 'is-good', masked: false },
+  );
+  assert.deepEqual(
+    formatSavingsRateDisplay({ savingsRate: -12, hideExpense: false, hideIncome: false }),
+    { text: '-12%', cls: 'is-warn', masked: false },
+  );
+  assert.deepEqual(
+    formatSavingsRateDisplay({ savingsRate: null, hideExpense: false, hideIncome: false }),
+    { text: '—', cls: '', masked: false },
+  );
+  assert.deepEqual(
+    formatSavingsRateDisplay({ savingsRate: '', hideExpense: false, hideIncome: false }),
+    { text: '—', cls: '', masked: false },
+  );
+  assert.deepEqual(
+    formatSavingsRateDisplay({ savingsRate: false, hideExpense: false, hideIncome: false }),
+    { text: '—', cls: '', masked: false },
+  );
+  assert.deepEqual(
+    formatSavingsRateDisplay({ savingsRate: 86, hideExpense: false, hideIncome: true }),
+    { text: MASKED_AMOUNT, cls: '', masked: true },
+  );
+  assert.deepEqual(
+    formatSavingsRateDisplay({ savingsRate: -12, hideExpense: true, hideIncome: false }),
+    { text: MASKED_AMOUNT, cls: '', masked: true },
+  );
+  assert.deepEqual(
+    formatSavingsRateDisplay({ savingsRate: null, hideExpense: true, hideIncome: true }),
+    { text: MASKED_AMOUNT, cls: '', masked: true },
+  );
 });

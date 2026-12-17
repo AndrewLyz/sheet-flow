@@ -84,7 +84,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.11.3.0'));
+  assert.ok(html.includes('SheetFlow v0.11.3.1'));
   assert.ok(html.includes('id="open-search-btn"'));
   assert.ok(html.includes('id="search-modal"'));
   assert.ok(html.includes('id="search-input"'));
@@ -202,6 +202,11 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
     css,
     /\.segmented-thumb\s*\{[^}]*width:\s*calc\(\(100%\s*-\s*4px\)\s*\/\s*var\(--seg-count/s,
     '.segmented-thumb width must align identically across 2, 3, and 5 segments via --seg-count',
+  );
+  assert.match(
+    css,
+    /\.segmented\[data-index="2"\]\s+\.segmented-thumb\s*\{[^}]*transform:\s*translateX\(200%\)/s,
+    'Generic .segmented[data-index="2"] .segmented-thumb must translate to 200% so #search-type-seg moves to 收入',
   );
   assert.ok(css.includes('.status-safe-curtain'));
   assert.ok(css.includes('.compact-ledger-pill'));

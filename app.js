@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.11.3.0';
+export const APP_VERSION = '0.11.3.1';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -3139,6 +3139,35 @@ export function formatCompactCurrency(amount) {
   return `$${n.toLocaleString('en-US')}`;
 }
 
+/**
+ * 格式化分析頁儲蓄率卡片顯示內容；當支出或收入被隱藏（結餘隱藏）時同步遮罩，
+ * 避免透過「支出金額＋儲蓄率」反推出真實收入。
+ */
+export function formatSavingsRateDisplay({
+  savingsRate = null,
+  hideExpense = false,
+  hideIncome = false,
+} = {}) {
+  if (hideExpense || hideIncome) {
+    return { text: MASKED_AMOUNT, cls: '', masked: true };
+  }
+  const numRate =
+    typeof savingsRate === 'number'
+      ? savingsRate
+      : typeof savingsRate === 'string' && savingsRate.trim() !== ''
+      ? Number(savingsRate)
+      : NaN;
+  if (!Number.isFinite(numRate)) {
+    return { text: '—', cls: '', masked: false };
+  }
+  const rate = Math.round(numRate);
+  return {
+    text: `${rate}%`,
+    cls: rate >= 0 ? 'is-good' : 'is-warn',
+    masked: false,
+  };
+}
+
 function resolveAnalyticsDimKey(tx, dimension) {
   if (dimension === 'payment') {
     return String(tx?.paymentMethod || '').trim() || '現金';
@@ -5262,10 +5291,14 @@ function initBrowserApp() {
       ? MASKED_AMOUNT
       : `${deltaAmount <= 0 ? '省' : '增'} ${formatCompactCurrency(Math.abs(deltaAmount))}`;
 
-    const saveRate = model.kpi.savingsRate;
-    const saveValue = saveRate === null ? '—' : `${saveRate}%`;
-    const saveClass = saveRate === null ? '' : saveRate >= 0 ? 'is-good' : 'is-warn';
-    const netMasked = state.privacy.hideExpense || state.privacy.hideIncome;
+    const saveDisplay = formatSavingsRateDisplay({
+      savingsRate: model.kpi.savingsRate,
+      hideExpense: state.privacy.hideExpense,
+      hideIncome: state.privacy.hideIncome,
+    });
+    const saveValue = saveDisplay.text;
+    const saveClass = saveDisplay.cls;
+    const netMasked = saveDisplay.masked;
     const netLabel = isYear ? '年結餘' : '結餘';
     const saveSub = netMasked
       ? `${netLabel} ${MASKED_AMOUNT}`
