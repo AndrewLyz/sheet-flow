@@ -444,7 +444,7 @@
               </section>
 
               <div class="version-footer">
-                <p id="app-version" class="app-version">SheetFlow v0.11.2.4</p>
+                <p id="app-version" class="app-version">SheetFlow v0.11.2.5</p>
                 <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
               </div>
             </div>
@@ -462,10 +462,14 @@
           <button type="button" id="note-done-btn" class="sheet-nav-btn is-bold">完成</button>
         </div>
         <div class="note-modal-body">
-          <textarea id="edit-note" class="note-modal-textarea" rows="6" maxlength="200" placeholder="輸入備註內容（可按換行鍵分段）" autocomplete="off"></textarea>
+          <textarea id="edit-note" class="note-modal-textarea" rows="4" maxlength="200" placeholder="輸入備註內容（可按換行鍵分段）" autocomplete="off"></textarea>
           <div class="note-modal-footer">
             <span id="note-char-count" class="note-char-count tabular">0 / 200</span>
             <button type="button" id="note-clear-btn" class="ios-inline-action">清除</button>
+          </div>
+          <div id="note-history-section" class="note-history-section">
+            <div id="note-history-label" class="note-history-label">歷史備註</div>
+            <div id="note-history-chips" class="note-history-chips" role="group" aria-label="對應店家歷史備註"></div>
           </div>
         </div>
       </section>

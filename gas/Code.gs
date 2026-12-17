@@ -542,6 +542,30 @@ function sanitizeMerchantList_(list) {
   return result;
 }
 
+function sanitizeMerchantNotesMap_(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const result = {};
+  const keys = Object.keys(raw);
+  for (var i = 0; i < keys.length; i++) {
+    const merchant = String(keys[i] || '').trim().slice(0, 60);
+    if (!merchant) continue;
+    const rawList = raw[keys[i]];
+    if (!Array.isArray(rawList)) continue;
+    const seen = Object.create(null);
+    const cleaned = [];
+    for (var j = 0; j < rawList.length; j++) {
+      const note = String(rawList[j] || '').trim().slice(0, 200);
+      if (!note || Object.prototype.hasOwnProperty.call(seen, note)) continue;
+      seen[note] = true;
+      cleaned.push(note);
+    }
+    if (cleaned.length > 0) {
+      result[merchant] = cleaned;
+    }
+  }
+  return result;
+}
+
 function readSettingsCatalogs_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = ss.getSheetByName(SETTINGS_SHEET_NAME);
@@ -562,6 +586,8 @@ function readSettingsCatalogs_() {
         paymentMethods: sanitizeCatalogList_(parsed.paymentMethods),
         merchants: sanitizeMerchantList_(parsed.merchants),
         hiddenMerchants: sanitizeMerchantList_(parsed.hiddenMerchants),
+        merchantNotes: sanitizeMerchantNotesMap_(parsed.merchantNotes),
+        hiddenMerchantNotes: sanitizeMerchantNotesMap_(parsed.hiddenMerchantNotes),
         updatedAt: String(parsed.updatedAt || rows[i][2] || ''),
       };
     } catch (_) {
@@ -573,6 +599,7 @@ function readSettingsCatalogs_() {
 
 function handleSaveSettings_(payload, syncTime) {
   const incoming = (payload && payload.catalogs) || {};
+  const existing = readSettingsCatalogs_() || {};
   const ledgers = sanitizeLedgersList_(incoming.ledgers);
   const legacyLedger = DEFAULT_LEDGER_NAME;
   const expenseCategories = sanitizeCatalogList_(incoming.expenseCategories);
@@ -580,6 +607,16 @@ function handleSaveSettings_(payload, syncTime) {
   const paymentMethods = sanitizeCatalogList_(incoming.paymentMethods);
   const merchants = sanitizeMerchantList_(incoming.merchants);
   const hiddenMerchants = sanitizeMerchantList_(incoming.hiddenMerchants);
+  const merchantNotes =
+    incoming.merchantNotes && typeof incoming.merchantNotes === 'object' && !Array.isArray(incoming.merchantNotes)
+      ? sanitizeMerchantNotesMap_(incoming.merchantNotes)
+      : sanitizeMerchantNotesMap_(existing.merchantNotes);
+  const hiddenMerchantNotes =
+    incoming.hiddenMerchantNotes &&
+    typeof incoming.hiddenMerchantNotes === 'object' &&
+    !Array.isArray(incoming.hiddenMerchantNotes)
+      ? sanitizeMerchantNotesMap_(incoming.hiddenMerchantNotes)
+      : sanitizeMerchantNotesMap_(existing.hiddenMerchantNotes);
   if (!expenseCategories || !incomeCategories || !paymentMethods) {
     return {
       ok: false,
@@ -598,6 +635,8 @@ function handleSaveSettings_(payload, syncTime) {
     paymentMethods: paymentMethods,
     merchants: merchants,
     hiddenMerchants: hiddenMerchants,
+    merchantNotes: merchantNotes,
+    hiddenMerchantNotes: hiddenMerchantNotes,
     updatedAt: updatedAt,
   });
 

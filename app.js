@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.11.2.4';
+export const APP_VERSION = '0.11.2.5';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -731,6 +731,28 @@ function sanitizeOptionalList(list, maxLen = 60) {
   return res;
 }
 
+function sanitizeMerchantNotesMap(raw) {
+  if (!isPlainObject(raw)) return {};
+  const result = {};
+  for (const [rawMerchant, rawNotes] of Object.entries(raw)) {
+    const merchant = typeof rawMerchant === 'string' ? rawMerchant.trim().slice(0, 60) : '';
+    if (!merchant) continue;
+    const cleaned = sanitizeOptionalList(rawNotes, 200);
+    if (cleaned.length > 0) {
+      result[merchant] = cleaned;
+    }
+  }
+  return result;
+}
+
+function cloneNotesMap(map) {
+  const res = {};
+  for (const [k, v] of Object.entries(map || {})) {
+    res[k] = [...v];
+  }
+  return res;
+}
+
 /**
  * 將帳本名稱正規化，空白與舊版「日常帳本」統一對應至「總帳本」。
  */
@@ -838,6 +860,8 @@ export function createLedgerStore({
         paymentMethods: [...PAYMENT_METHODS],
         merchants: [],
         hiddenMerchants: [],
+        merchantNotes: {},
+        hiddenMerchantNotes: {},
         updatedAt: '',
         dirty: false,
       };
@@ -851,6 +875,8 @@ export function createLedgerStore({
       paymentMethods: sanitizeCatalogList(raw.paymentMethods, PAYMENT_METHODS),
       merchants: sanitizeOptionalList(raw.merchants, 60),
       hiddenMerchants: sanitizeOptionalList(raw.hiddenMerchants, 60),
+      merchantNotes: sanitizeMerchantNotesMap(raw.merchantNotes),
+      hiddenMerchantNotes: sanitizeMerchantNotesMap(raw.hiddenMerchantNotes),
       updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
       dirty: Boolean(raw.dirty),
     };
@@ -866,6 +892,8 @@ export function createLedgerStore({
       paymentMethods: [...next.paymentMethods],
       merchants: sanitizeOptionalList(next.merchants, 60),
       hiddenMerchants: sanitizeOptionalList(next.hiddenMerchants, 60),
+      merchantNotes: sanitizeMerchantNotesMap(next.merchantNotes),
+      hiddenMerchantNotes: sanitizeMerchantNotesMap(next.hiddenMerchantNotes),
       updatedAt: typeof next.updatedAt === 'string' ? next.updatedAt : '',
       dirty: Boolean(next.dirty),
     };
@@ -878,6 +906,8 @@ export function createLedgerStore({
       paymentMethods: [...normalized.paymentMethods],
       merchants: [...normalized.merchants],
       hiddenMerchants: [...normalized.hiddenMerchants],
+      merchantNotes: cloneNotesMap(normalized.merchantNotes),
+      hiddenMerchantNotes: cloneNotesMap(normalized.hiddenMerchantNotes),
     };
   }
 
@@ -1182,6 +1212,12 @@ export function createLedgerStore({
       hiddenMerchants: Array.isArray(remote.hiddenMerchants)
         ? sanitizeOptionalList(remote.hiddenMerchants, 60)
         : local.hiddenMerchants,
+      merchantNotes: isPlainObject(remote.merchantNotes)
+        ? sanitizeMerchantNotesMap(remote.merchantNotes)
+        : local.merchantNotes,
+      hiddenMerchantNotes: isPlainObject(remote.hiddenMerchantNotes)
+        ? sanitizeMerchantNotesMap(remote.hiddenMerchantNotes)
+        : local.hiddenMerchantNotes,
       updatedAt: remoteUpdatedAt || local.updatedAt,
       dirty: false,
     };
@@ -1202,7 +1238,7 @@ export function createLedgerStore({
     return saveCatalogsState(catalogs);
   }
 
-  function recordMerchant(name) {
+  function recordMerchant(name, note = '') {
     const clean = typeof name === 'string' ? name.trim().slice(0, 60) : '';
     if (!clean) return;
     const raw = readJson(storage, STORAGE_KEYS.merchants, {});
@@ -1211,12 +1247,28 @@ export function createLedgerStore({
     map[clean] = { count: (Number(prev.count) || 0) + 1, lastUsedAt: clock() };
     writeJson(storage, STORAGE_KEYS.merchants, map);
 
+    const cleanNote = typeof note === 'string' ? note.trim().slice(0, 200) : '';
     const catalogs = getCatalogs();
+    let catalogsChanged = false;
     if (catalogs.hiddenMerchants.includes(clean)) {
       catalogs.hiddenMerchants = catalogs.hiddenMerchants.filter((m) => m !== clean);
       if (!catalogs.merchants.includes(clean)) {
         catalogs.merchants = [clean, ...catalogs.merchants];
       }
+      catalogsChanged = true;
+    }
+    if (cleanNote) {
+      const hiddenForMerchant = catalogs.hiddenMerchantNotes[clean] || [];
+      if (hiddenForMerchant.includes(cleanNote)) {
+        const nextHidden = hiddenForMerchant.filter((n) => n !== cleanNote);
+        if (nextHidden.length > 0) catalogs.hiddenMerchantNotes[clean] = nextHidden;
+        else delete catalogs.hiddenMerchantNotes[clean];
+        const prevNotes = catalogs.merchantNotes[clean] || [];
+        catalogs.merchantNotes[clean] = [cleanNote, ...prevNotes.filter((n) => n !== cleanNote)];
+        catalogsChanged = true;
+      }
+    }
+    if (catalogsChanged) {
       catalogs.updatedAt = clock();
       catalogs.dirty = true;
       saveCatalogsState(catalogs);
@@ -1272,6 +1324,20 @@ export function createLedgerStore({
       cleanOld,
       ...catalogs.hiddenMerchants.filter((m) => m !== cleanOld && m !== nextName),
     ];
+    if (catalogs.merchantNotes[cleanOld]) {
+      catalogs.merchantNotes[nextName] = sanitizeOptionalList(
+        [...(catalogs.merchantNotes[nextName] || []), ...catalogs.merchantNotes[cleanOld]],
+        200,
+      );
+      delete catalogs.merchantNotes[cleanOld];
+    }
+    if (catalogs.hiddenMerchantNotes[cleanOld]) {
+      catalogs.hiddenMerchantNotes[nextName] = sanitizeOptionalList(
+        [...(catalogs.hiddenMerchantNotes[nextName] || []), ...catalogs.hiddenMerchantNotes[cleanOld]],
+        200,
+      );
+      delete catalogs.hiddenMerchantNotes[cleanOld];
+    }
     catalogs.updatedAt = clock();
     catalogs.dirty = true;
     const saved = saveCatalogsState(catalogs);
@@ -1297,9 +1363,141 @@ export function createLedgerStore({
     if (!catalogs.hiddenMerchants.includes(clean)) {
       catalogs.hiddenMerchants = [...catalogs.hiddenMerchants, clean];
     }
+    delete catalogs.merchantNotes[clean];
+    delete catalogs.hiddenMerchantNotes[clean];
     catalogs.updatedAt = clock();
     catalogs.dirty = true;
     return saveCatalogsState(catalogs);
+  }
+
+  function addMerchantNoteHistory(merchantName, rawNote) {
+    const cleanMerchant = typeof merchantName === 'string' ? merchantName.trim().slice(0, 60) : '';
+    if (!cleanMerchant) throw new Error('請先指定店家名稱');
+    const cleanNote = typeof rawNote === 'string' ? rawNote.trim().slice(0, 200) : '';
+    if (!cleanNote) throw new Error('備註內容不可為空白');
+
+    const existing = getMerchantNoteSuggestions(cleanMerchant, Infinity);
+    if (existing.includes(cleanNote)) throw new Error(`「${cleanNote}」已存在`);
+
+    const catalogs = getCatalogs();
+    if (catalogs.hiddenMerchantNotes[cleanMerchant]) {
+      const nextHidden = catalogs.hiddenMerchantNotes[cleanMerchant].filter((n) => n !== cleanNote);
+      if (nextHidden.length > 0) catalogs.hiddenMerchantNotes[cleanMerchant] = nextHidden;
+      else delete catalogs.hiddenMerchantNotes[cleanMerchant];
+    }
+    const prevList = catalogs.merchantNotes[cleanMerchant] || [];
+    catalogs.merchantNotes[cleanMerchant] = [cleanNote, ...prevList.filter((n) => n !== cleanNote)];
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    return saveCatalogsState(catalogs);
+  }
+
+  function renameMerchantNoteHistory(merchantName, oldNote, rawNewNote) {
+    const cleanMerchant = typeof merchantName === 'string' ? merchantName.trim().slice(0, 60) : '';
+    const cleanOld = typeof oldNote === 'string' ? oldNote.trim().slice(0, 200) : '';
+    const nextNote = typeof rawNewNote === 'string' ? rawNewNote.trim().slice(0, 200) : '';
+    if (!cleanMerchant) throw new Error('請先指定店家名稱');
+    if (!cleanOld) throw new Error('找不到要編輯的備註');
+    if (!nextNote) throw new Error('備註內容不可為空白');
+    if (cleanOld === nextNote) return getCatalogs();
+
+    const existing = getMerchantNoteSuggestions(cleanMerchant, Infinity);
+    if (existing.includes(nextNote)) throw new Error(`「${nextNote}」已存在`);
+
+    const catalogs = getCatalogs();
+    const list = catalogs.merchantNotes[cleanMerchant] || [];
+    const oldIdx = list.indexOf(cleanOld);
+    const nextList = list.filter((n) => n !== cleanOld && n !== nextNote);
+    if (oldIdx >= 0) nextList.splice(oldIdx, 0, nextNote);
+    else nextList.unshift(nextNote);
+    catalogs.merchantNotes[cleanMerchant] = nextList;
+
+    const prevHidden = catalogs.hiddenMerchantNotes[cleanMerchant] || [];
+    catalogs.hiddenMerchantNotes[cleanMerchant] = [
+      cleanOld,
+      ...prevHidden.filter((n) => n !== cleanOld && n !== nextNote),
+    ];
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    return saveCatalogsState(catalogs);
+  }
+
+  function deleteMerchantNoteHistory(merchantName, note) {
+    const cleanMerchant = typeof merchantName === 'string' ? merchantName.trim().slice(0, 60) : '';
+    const cleanNote = typeof note === 'string' ? note.trim().slice(0, 200) : '';
+    if (!cleanMerchant) throw new Error('請先指定店家名稱');
+    if (!cleanNote) throw new Error('找不到要刪除的備註');
+
+    const catalogs = getCatalogs();
+    if (catalogs.merchantNotes[cleanMerchant]) {
+      const nextList = catalogs.merchantNotes[cleanMerchant].filter((n) => n !== cleanNote);
+      if (nextList.length > 0) catalogs.merchantNotes[cleanMerchant] = nextList;
+      else delete catalogs.merchantNotes[cleanMerchant];
+    }
+    const prevHidden = catalogs.hiddenMerchantNotes[cleanMerchant] || [];
+    if (!prevHidden.includes(cleanNote)) {
+      catalogs.hiddenMerchantNotes[cleanMerchant] = [...prevHidden, cleanNote];
+    }
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    return saveCatalogsState(catalogs);
+  }
+
+  function getMerchantNoteSuggestions(merchantName, limitOrOptions = 12) {
+    const cleanMerchant = typeof merchantName === 'string' ? merchantName.trim().slice(0, 60) : '';
+    if (!cleanMerchant) return [];
+
+    const opts = isPlainObject(limitOrOptions)
+      ? limitOrOptions
+      : { limit: limitOrOptions };
+    const rawLimit = opts.limit === undefined ? 12 : Number(opts.limit);
+    const limit =
+      rawLimit === Infinity
+        ? Infinity
+        : Math.max(1, Math.trunc(Number.isFinite(rawLimit) ? rawLimit : 12));
+    const refDate =
+      typeof opts.referenceDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(opts.referenceDate)
+        ? opts.referenceDate
+        : formatLocalDate(new Date(clock()));
+    const cutoffDate = computeRollingWindowCutoff(refDate, MERCHANT_FREQ_WINDOW_DAYS);
+
+    const catalogs = getCatalogs();
+    const hidden = new Set(catalogs.hiddenMerchantNotes[cleanMerchant] || []);
+    const stats = new Map();
+
+    forEachEffectiveTransaction((tx) => {
+      if (String(tx?.merchant || '').trim() !== cleanMerchant) return;
+      const cleanNote = typeof tx?.note === 'string' ? tx.note.trim().slice(0, 200) : '';
+      if (!cleanNote || hidden.has(cleanNote)) return;
+      const cur = stats.get(cleanNote) || { recentCount: 0, totalCount: 0, lastAt: '' };
+      const txDate = typeof tx.date === 'string' ? tx.date.slice(0, 10) : '';
+      const recencyKey = txDate ? `${txDate}|${tx.createdAt || ''}` : String(tx.createdAt || '');
+      cur.totalCount += 1;
+      if (txDate && txDate >= cutoffDate) {
+        cur.recentCount += 1;
+      }
+      if (recencyKey && recencyKey > cur.lastAt) {
+        cur.lastAt = recencyKey;
+      }
+      stats.set(cleanNote, cur);
+    });
+
+    const manualList = catalogs.merchantNotes[cleanMerchant] || [];
+    for (const rawNote of manualList) {
+      const cleanNote = typeof rawNote === 'string' ? rawNote.trim().slice(0, 200) : '';
+      if (!cleanNote || hidden.has(cleanNote) || stats.has(cleanNote)) continue;
+      stats.set(cleanNote, { recentCount: 0, totalCount: 0, lastAt: '' });
+    }
+
+    const sorted = Array.from(stats.entries())
+      .sort((a, b) => {
+        if (b[1].recentCount !== a[1].recentCount) return b[1].recentCount - a[1].recentCount;
+        const lastCmp = String(b[1].lastAt).localeCompare(String(a[1].lastAt));
+        if (lastCmp !== 0) return lastCmp;
+        return b[1].totalCount - a[1].totalCount;
+      })
+      .map(([note]) => note);
+    return Number.isFinite(limit) ? sorted.slice(0, limit) : sorted;
   }
 
   function getMerchantSuggestions(limitOrOptions = 12) {
@@ -1522,7 +1720,7 @@ export function createLedgerStore({
     const queue = readQueue();
     queue.push(tx);
     writeQueue(queue);
-    recordMerchant(valid.merchant);
+    recordMerchant(valid.merchant, valid.note);
     setLastPaymentMethod(valid.paymentMethod);
     return { ...tx };
   }
@@ -1549,7 +1747,7 @@ export function createLedgerStore({
       };
       queue[index] = updated;
       writeQueue(queue);
-      recordMerchant(valid.merchant);
+      recordMerchant(valid.merchant, valid.note);
       return { ...updated };
     }
 
@@ -1570,7 +1768,7 @@ export function createLedgerStore({
     };
     queue.push(queuedEdit);
     writeQueue(queue);
-    recordMerchant(valid.merchant);
+    recordMerchant(valid.merchant, valid.note);
     return { ...queuedEdit };
   }
 
@@ -1889,6 +2087,10 @@ export function createLedgerStore({
     renameMerchantHistory,
     deleteMerchantHistory,
     getMerchantSuggestions,
+    addMerchantNoteHistory,
+    renameMerchantNoteHistory,
+    deleteMerchantNoteHistory,
+    getMerchantNoteSuggestions,
     getPendingRenames,
     removePendingRename,
     getQueue,
@@ -2110,6 +2312,8 @@ export function createSyncEngine({
           paymentMethods: catalogs.paymentMethods,
           merchants: catalogs.merchants,
           hiddenMerchants: catalogs.hiddenMerchants,
+          merchantNotes: catalogs.merchantNotes,
+          hiddenMerchantNotes: catalogs.hiddenMerchantNotes,
           updatedAt: sentUpdatedAt || new Date().toISOString(),
         },
       });
@@ -4111,6 +4315,8 @@ function initBrowserApp() {
     inflightYears: new Set(),
     catalogTab: 'ledgers',
     editingCatalogName: null,
+    selectedMerchantForNotes: null,
+    editingMerchantNote: null,
     settingsTabIndex: 0,
     privacy: store.getPrivacyPrefs(),
     isSyncing: false,
@@ -4237,8 +4443,12 @@ function initBrowserApp() {
     noteDoneBtn: document.getElementById('note-done-btn'),
     noteClearBtn: document.getElementById('note-clear-btn'),
     noteCharCount: document.getElementById('note-char-count'),
+    noteHistorySection: document.getElementById('note-history-section'),
+    noteHistoryLabel: document.getElementById('note-history-label'),
+    noteHistoryChips: document.getElementById('note-history-chips'),
     editNote: document.getElementById('edit-note'),
     dateModal: document.getElementById('date-modal'),
+    calCard: document.querySelector('#date-modal .ios-calendar-card'),
     calPrevMonthBtn: document.getElementById('cal-prev-month-btn'),
     calNextMonthBtn: document.getElementById('cal-next-month-btn'),
     calMonthToggleBtn: document.getElementById('cal-month-toggle-btn'),
@@ -5804,12 +6014,61 @@ function initBrowserApp() {
     els.noteCharCount.textContent = `${els.editNote.value.length} / ${maxLen}`;
   }
 
+  function renderNoteHistoryChips() {
+    if (!els.noteHistoryChips || !els.noteHistoryLabel) return;
+    els.noteHistoryChips.replaceChildren();
+    const merchant = String(els.editMerchant?.value || '').trim();
+    if (!merchant) {
+      els.noteHistoryLabel.textContent = '歷史備註';
+      els.noteHistoryChips.appendChild(
+        createEl('span', 'merchant-chip-hint', '選擇店家後會顯示該店家的歷史備註'),
+      );
+      return;
+    }
+
+    els.noteHistoryLabel.textContent = `「${merchant}」歷史備註`;
+    const notes = store.getMerchantNoteSuggestions(merchant, 16);
+    if (notes.length === 0) {
+      els.noteHistoryChips.appendChild(
+        createEl('span', 'merchant-chip-hint', '此店家尚無歷史備註，輸入後將自動記錄'),
+      );
+      return;
+    }
+
+    const currentTrimmed = String(els.editNote?.value || '').trim();
+    for (const note of notes) {
+      const btn = createEl(
+        'button',
+        `note-history-chip${currentTrimmed === note ? ' is-active' : ''}`,
+        note,
+      );
+      btn.type = 'button';
+      btn.title = note;
+      btn.addEventListener('click', () => {
+        if (!els.editNote) return;
+        const nextVal = toggleMerchantChipValue(els.editNote.value, note);
+        els.editNote.value = nextVal;
+        state.sheetNote = nextVal;
+        updateNoteCharCount();
+        renderEditorSheet();
+        renderNoteHistoryChips();
+        els.editNote.focus({ preventScroll: true });
+        if (typeof els.editNote.setSelectionRange === 'function') {
+          const end = els.editNote.value.length;
+          els.editNote.setSelectionRange(end, end);
+        }
+      });
+      els.noteHistoryChips.appendChild(btn);
+    }
+  }
+
   function openNoteModal() {
     if (!els.noteModal || !els.editNote) return;
     closeSheetLedgerMenu();
     state.noteDraftOriginal = state.sheetNote;
     els.editNote.value = state.sheetNote;
     updateNoteCharCount();
+    renderNoteHistoryChips();
     els.noteModal.hidden = false;
     // 須於使用者點擊同步堆疊內呼叫 focus()，iOS Safari 才會自動彈出虛擬鍵盤；
     // 並於下一幀重設游標至尾端，避免 iOS 初次對焦時游標錯位。
@@ -5890,15 +6149,8 @@ function initBrowserApp() {
       btn.setAttribute('role', 'option');
       btn.setAttribute('aria-selected', String(selected));
       btn.addEventListener('click', () => {
-        const nextYm = resolveCalendarYearMonthSelection(state.calendarMonth, { month: m });
-        if (state.calendarContext === 'period') {
-          changeMonth(nextYm);
-          closeDateModal();
-          return;
-        }
-        state.calendarMonth = nextYm;
-        state.calendarViewMode = 'days';
-        renderCalendarModal();
+        state.calendarMonth = resolveCalendarYearMonthSelection(state.calendarMonth, { month: m });
+        renderCalendarModal({ centerYear: false });
       });
       els.calMonthGrid.appendChild(btn);
     }
@@ -5936,6 +6188,9 @@ function initBrowserApp() {
     }
     if (els.calTodayBtn) {
       els.calTodayBtn.textContent = isPeriodContext ? (isAnnualPeriod ? '今年' : '本月') : '今天';
+    }
+    if (els.calDoneBtn) {
+      els.calDoneBtn.textContent = !isPeriodContext && isYmMode ? '確認年月' : '完成';
     }
 
     if (els.calWeekdays) els.calWeekdays.hidden = isYmMode;
@@ -6045,6 +6300,107 @@ function initBrowserApp() {
     if (els.settingsModal.hidden) setStageDepth(false);
   }
 
+  function renderMerchantNotesSubView(merchant) {
+    if (els.catalogAddInput) {
+      els.catalogAddInput.maxLength = 200;
+      els.catalogAddInput.placeholder = `新增「${merchant}」歷史備註…`;
+    }
+    const notes = store.getMerchantNoteSuggestions(merchant, Infinity);
+    const header = createEl('div', 'catalog-subview-header');
+    const backBtn = createEl('button', 'catalog-back-btn', '‹ 返回店家');
+    backBtn.type = 'button';
+    backBtn.addEventListener('click', () => {
+      state.selectedMerchantForNotes = null;
+      state.editingMerchantNote = null;
+      renderCatalogManager();
+    });
+    const title = createEl('span', 'catalog-subview-title', `「${merchant}」歷史備註`);
+    const countBadge = createEl('span', 'catalog-note-count', `${notes.length} 筆`);
+    header.append(backBtn, title, countBadge);
+    els.catalogItemsList.appendChild(header);
+
+    if (notes.length === 0) {
+      els.catalogItemsList.appendChild(
+        createEl('div', 'catalog-empty-hint', '此店家尚無歷史備註，可在上方新增'),
+      );
+      return;
+    }
+
+    for (const note of notes) {
+      const row = createEl('div', 'catalog-item-row');
+      if (state.editingMerchantNote === note) {
+        const editForm = createEl('form', 'catalog-item-left');
+        const input = createEl('textarea', 'catalog-rename-textarea');
+        input.rows = 2;
+        input.value = note;
+        input.maxLength = 200;
+        input.setAttribute('aria-label', `編輯備註 ${note}`);
+        const saveBtn = createEl('button', 'catalog-mini-btn', '儲存');
+        saveBtn.type = 'submit';
+        const cancelBtn = createEl('button', 'catalog-mini-btn', '取消');
+        cancelBtn.type = 'button';
+        cancelBtn.addEventListener('click', () => {
+          state.editingMerchantNote = null;
+          renderCatalogManager();
+        });
+        editForm.addEventListener('submit', (e) => {
+          e.preventDefault();
+          try {
+            const nextVal = input.value.trim().slice(0, 200);
+            store.renameMerchantNoteHistory(merchant, note, input.value);
+            if (state.sheetNote.trim() === note && els.editMerchant?.value.trim() === merchant) {
+              state.sheetNote = nextVal;
+              if (els.editNote) els.editNote.value = nextVal;
+            }
+            state.editingMerchantNote = null;
+            renderCatalogManager();
+            if (els.noteModal && !els.noteModal.hidden) renderNoteHistoryChips();
+            if (!els.editModal.hidden) renderEditorSheet();
+            showToast('已更新歷史備註');
+            void runBackgroundSync();
+          } catch (err) {
+            showToast(err.message || '無法修改備註');
+          }
+        });
+        editForm.append(input, saveBtn, cancelBtn);
+        row.appendChild(editForm);
+      } else {
+        const left = createEl('div', 'catalog-item-left');
+        left.appendChild(createEl('span', 'catalog-note-text', note));
+        const actions = createEl('div', 'catalog-item-actions');
+        const editBtn = createEl('button', 'catalog-mini-btn', '編輯');
+        editBtn.type = 'button';
+        editBtn.addEventListener('click', () => {
+          state.editingMerchantNote = note;
+          renderCatalogManager();
+        });
+        const delBtn = createEl('button', 'catalog-mini-btn is-danger', '刪除');
+        delBtn.type = 'button';
+        delBtn.addEventListener('click', async () => {
+          const confirmed = await openConfirmDialog({
+            title: '刪除歷史備註？',
+            message: `確定要從「${merchant}」移除歷史備註「${note}」嗎？`,
+            confirmLabel: '刪除',
+            danger: true,
+          });
+          if (!confirmed) return;
+          try {
+            store.deleteMerchantNoteHistory(merchant, note);
+            renderCatalogManager();
+            if (els.noteModal && !els.noteModal.hidden) renderNoteHistoryChips();
+            showToast(`已移除備註「${note}」`);
+            void runBackgroundSync();
+          } catch (err) {
+            showToast(err.message || '無法刪除備註');
+          }
+        });
+        actions.append(editBtn, delBtn);
+        row.append(left, actions);
+      }
+      els.catalogItemsList.appendChild(row);
+    }
+  }
+
   /* ===== Settings Sheet & Custom Catalog Manager ===== */
   function renderCatalogManager() {
     if (!els.catalogSeg || !els.catalogItemsList) return;
@@ -6059,6 +6415,12 @@ function initBrowserApp() {
 
     const isMerchantsTab = state.catalogTab === 'merchants';
     const isLedgersTab = state.catalogTab === 'ledgers';
+    els.catalogItemsList.replaceChildren();
+    if (isMerchantsTab && state.selectedMerchantForNotes) {
+      renderMerchantNotesSubView(state.selectedMerchantForNotes);
+      return;
+    }
+
     if (els.catalogAddInput) {
       els.catalogAddInput.maxLength = isMerchantsTab ? 60 : 20;
       els.catalogAddInput.placeholder = isLedgersTab
@@ -6073,7 +6435,6 @@ function initBrowserApp() {
     const items = isMerchantsTab
       ? store.getMerchantSuggestions(Infinity)
       : catalogs[state.catalogTab] || [];
-    els.catalogItemsList.replaceChildren();
     if (items.length === 0) {
       els.catalogItemsList.appendChild(
         createEl('div', 'catalog-empty-hint', '目前尚無常用店家歷史紀錄'),
@@ -6282,10 +6643,28 @@ function initBrowserApp() {
           });
           left.appendChild(handle);
         }
-        if (!isMerchantsTab && !isLedgersTab && state.catalogTab !== 'paymentMethods') {
-          left.appendChild(createCategoryBadgeEl(name, 22, 6));
+        if (isMerchantsTab) {
+          const trigger = createEl('button', 'catalog-merchant-trigger');
+          trigger.type = 'button';
+          trigger.setAttribute('aria-label', `管理 ${name} 歷史備註`);
+          trigger.appendChild(createEl('span', 'catalog-item-name', name));
+          const noteCount = store.getMerchantNoteSuggestions(name, Infinity).length;
+          trigger.appendChild(
+            createEl('span', 'catalog-note-count', noteCount > 0 ? `備註 ${noteCount} ›` : '備註 ›'),
+          );
+          trigger.addEventListener('click', () => {
+            state.selectedMerchantForNotes = name;
+            state.editingCatalogName = null;
+            state.editingMerchantNote = null;
+            renderCatalogManager();
+          });
+          left.appendChild(trigger);
+        } else {
+          if (!isLedgersTab && state.catalogTab !== 'paymentMethods') {
+            left.appendChild(createCategoryBadgeEl(name, 22, 6));
+          }
+          left.appendChild(createEl('span', 'catalog-item-name', name));
         }
-        left.appendChild(createEl('span', 'catalog-item-name', name));
         const actions = createEl('div', 'catalog-item-actions');
         if (isPinnedMaster) {
           const badge = createEl('span', 'catalog-builtin-badge', '內建彙總');
@@ -6355,6 +6734,10 @@ function initBrowserApp() {
 
       if (isMerchantsTab) {
         store.deleteMerchantHistory(name);
+        if (state.selectedMerchantForNotes === name) {
+          state.selectedMerchantForNotes = null;
+          state.editingMerchantNote = null;
+        }
       } else {
         store.deleteCatalogItem(kind, name);
         if (isLedgersTab) {
@@ -6382,6 +6765,8 @@ function initBrowserApp() {
     if (state.catalogTab !== nextTab) {
       state.catalogTab = nextTab;
       state.editingCatalogName = null;
+      state.selectedMerchantForNotes = null;
+      state.editingMerchantNote = null;
     }
     renderCatalogManager();
   }
@@ -6793,6 +7178,8 @@ function initBrowserApp() {
     closeAllOpenSwipeRows();
     closeLedgerPopover();
     state.editingCatalogName = null;
+    state.selectedMerchantForNotes = null;
+    state.editingMerchantNote = null;
     renderSettingsSheet();
     const targetTab =
       typeof forcedTabIndex === 'number'
@@ -6808,6 +7195,9 @@ function initBrowserApp() {
   }
 
   function closeSettingsSheet() {
+    state.editingCatalogName = null;
+    state.selectedMerchantForNotes = null;
+    state.editingMerchantNote = null;
     els.settingsModal.hidden = true;
     if (els.editModal.hidden) setStageDepth(false);
   }
@@ -7115,6 +7505,118 @@ function initBrowserApp() {
     );
   }
 
+  function shiftCalendarModal(dir, { animate = false } = {}) {
+    const isYm = state.calendarContext === 'period' || state.calendarViewMode === 'ym';
+    const step = (isYm ? 12 : 1) * dir;
+    state.calendarMonth = shiftYearMonth(state.calendarMonth, step);
+    renderCalendarModal({ centerYear: isYm });
+    if (animate && !isYm && els.calDaysGrid) {
+      triggerTransientClass(els.calDaysGrid, dir > 0 ? 'is-slide-next' : 'is-slide-prev', 220);
+    }
+  }
+
+  function bindCalendarSwipe() {
+    if (!els.calCard || !els.calDaysGrid) return;
+    let startX = 0;
+    let startY = 0;
+    let active = false;
+    let lockedHorizontal = false;
+    let aborted = false;
+    let suppressCalClick = false;
+    let suppressTimer = null;
+
+    let snapBackTimer = null;
+
+    const resetSwipeOffset = (smooth = false) => {
+      window.clearTimeout(snapBackTimer);
+      if (smooth && !prefersReducedMotion()) {
+        els.calDaysGrid.style.transition = 'transform 180ms var(--ease)';
+        els.calDaysGrid.style.transform = 'translate3d(0, 0, 0)';
+        snapBackTimer = window.setTimeout(() => {
+          els.calDaysGrid.style.transition = '';
+          els.calDaysGrid.style.transform = '';
+        }, 190);
+        return;
+      }
+      els.calDaysGrid.style.transition = '';
+      els.calDaysGrid.style.transform = '';
+    };
+
+    els.calCard.addEventListener('pointerdown', (e) => {
+      if (state.calendarContext !== 'editor' || state.calendarViewMode !== 'days') return;
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      if (e.target.closest('.cal-header, .cal-footer')) return;
+      window.clearTimeout(snapBackTimer);
+      startX = e.clientX;
+      startY = e.clientY;
+      active = true;
+      lockedHorizontal = false;
+      aborted = false;
+    });
+
+    els.calCard.addEventListener('pointermove', (e) => {
+      if (!active || aborted) return;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      if (!lockedHorizontal) {
+        if (Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(dx) * 1.15) {
+          aborted = true;
+          active = false;
+          return;
+        }
+        if (Math.abs(dx) < 8 || Math.abs(dx) <= Math.abs(dy) * 1.15) return;
+        lockedHorizontal = true;
+        suppressCalClick = true;
+        window.clearTimeout(suppressTimer);
+        if (typeof els.calCard.setPointerCapture === 'function') {
+          try {
+            els.calCard.setPointerCapture(e.pointerId);
+          } catch {
+            // 安全忽略
+          }
+        }
+      }
+      const offset = Math.max(-44, Math.min(44, dx * 0.42));
+      els.calDaysGrid.style.transition = 'none';
+      els.calDaysGrid.style.transform = `translate3d(${offset.toFixed(1)}px, 0, 0)`;
+    });
+
+    const finish = (e, cancelled = false) => {
+      if (!active) return;
+      active = false;
+      if (!lockedHorizontal) {
+        resetSwipeOffset(false);
+        return;
+      }
+      lockedHorizontal = false;
+      const dx = (e.clientX ?? startX) - startX;
+      const dir = cancelled ? 0 : resolveHeaderMonthSwipe(dx, 36);
+      if (dir !== 0) {
+        resetSwipeOffset(false);
+        shiftCalendarModal(dir, { animate: true });
+      } else {
+        resetSwipeOffset(true);
+      }
+      window.clearTimeout(suppressTimer);
+      suppressTimer = window.setTimeout(() => {
+        suppressCalClick = false;
+      }, 120);
+    };
+
+    els.calCard.addEventListener('pointerup', (e) => finish(e, false));
+    els.calCard.addEventListener('pointercancel', (e) => finish(e, true));
+    els.calCard.addEventListener(
+      'click',
+      (e) => {
+        if (suppressCalClick) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      },
+      true,
+    );
+  }
+
   /* ===== Sync ===== */
   async function runBackgroundSync() {
     const result = await syncEngine.syncPending();
@@ -7195,12 +7697,6 @@ function initBrowserApp() {
   if (els.editDateBtn) {
     els.editDateBtn.addEventListener('click', openDateModal);
   }
-  const shiftCalendarModal = (dir) => {
-    const isYm = state.calendarContext === 'period' || state.calendarViewMode === 'ym';
-    const step = (isYm ? 12 : 1) * dir;
-    state.calendarMonth = shiftYearMonth(state.calendarMonth, step);
-    renderCalendarModal({ centerYear: isYm });
-  };
   if (els.calMonthToggleBtn) {
     els.calMonthToggleBtn.addEventListener('click', () => {
       if (state.calendarContext === 'period') return;
@@ -7209,10 +7705,10 @@ function initBrowserApp() {
     });
   }
   if (els.calPrevMonthBtn) {
-    els.calPrevMonthBtn.addEventListener('click', () => shiftCalendarModal(-1));
+    els.calPrevMonthBtn.addEventListener('click', () => shiftCalendarModal(-1, { animate: true }));
   }
   if (els.calNextMonthBtn) {
-    els.calNextMonthBtn.addEventListener('click', () => shiftCalendarModal(1));
+    els.calNextMonthBtn.addEventListener('click', () => shiftCalendarModal(1, { animate: true }));
   }
   if (els.calTodayBtn) {
     els.calTodayBtn.addEventListener('click', () => {
@@ -7229,6 +7725,13 @@ function initBrowserApp() {
     els.calDoneBtn.addEventListener('click', () => {
       if (state.calendarContext === 'period') {
         changeMonth(state.calendarMonth);
+        closeDateModal();
+        return;
+      }
+      if (state.calendarViewMode === 'ym') {
+        state.calendarViewMode = 'days';
+        renderCalendarModal();
+        return;
       }
       closeDateModal();
     });
@@ -7246,6 +7749,7 @@ function initBrowserApp() {
     els.editNote.addEventListener('input', () => {
       state.sheetNote = els.editNote.value;
       updateNoteCharCount();
+      renderNoteHistoryChips();
       renderEditorSheet();
     });
   }
@@ -7254,6 +7758,7 @@ function initBrowserApp() {
       els.editNote.value = '';
       state.sheetNote = '';
       updateNoteCharCount();
+      renderNoteHistoryChips();
       renderEditorSheet();
       els.editNote.focus({ preventScroll: true });
     });
@@ -7464,17 +7969,26 @@ function initBrowserApp() {
     els.catalogAddForm.addEventListener('submit', (e) => {
       e.preventDefault();
       try {
-        const name = els.catalogAddInput ? els.catalogAddInput.value : '';
+        const val = els.catalogAddInput ? els.catalogAddInput.value : '';
+        if (state.catalogTab === 'merchants' && state.selectedMerchantForNotes) {
+          store.addMerchantNoteHistory(state.selectedMerchantForNotes, val);
+          if (els.catalogAddInput) els.catalogAddInput.value = '';
+          renderCatalogManager();
+          if (els.noteModal && !els.noteModal.hidden) renderNoteHistoryChips();
+          showToast(`已新增備註「${val.trim()}」`);
+          void runBackgroundSync();
+          return;
+        }
         if (state.catalogTab === 'merchants') {
-          store.addMerchantHistory(name);
+          store.addMerchantHistory(val);
         } else {
-          store.addCatalogItem(state.catalogTab, name);
+          store.addCatalogItem(state.catalogTab, val);
         }
         if (els.catalogAddInput) els.catalogAddInput.value = '';
         renderCatalogManager();
         renderAll();
         if (!els.editModal.hidden) renderEditorSheet();
-        showToast(`已新增「${name.trim()}」`);
+        showToast(`已新增「${val.trim()}」`);
         void runBackgroundSync();
       } catch (err) {
         showToast(err.message || '無法新增項目');
@@ -7498,6 +8012,7 @@ function initBrowserApp() {
   bindGlassTabDrag();
   bindPagerSwipe();
   bindTopHeaderSwipe();
+  bindCalendarSwipe();
   bindSettingsPagerSwipe();
   bindEditorTypeSwipe();
   for (const btn of els.analyticsScopeBtns) {

@@ -84,7 +84,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.11.2.4'));
+  assert.ok(html.includes('SheetFlow v0.11.2.5'));
   assert.ok(html.includes('id="analytics-scope-seg"'));
   assert.ok(html.includes('id="analytics-kpi-grid"'));
   assert.ok(html.includes('id="analytics-type-seg"'));
@@ -128,6 +128,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="note-done-btn"'));
   assert.ok(html.includes('id="note-cancel-btn"'));
   assert.ok(html.includes('id="note-clear-btn"'));
+  assert.ok(html.includes('id="note-history-chips"'));
   assert.ok(html.includes('id="edit-date-btn"'));
   assert.ok(html.includes('id="edit-date-label"'));
   assert.ok(html.includes('id="date-modal"'));
@@ -255,8 +256,23 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
     '.segmented must use box-shadow rather than CSS border so --seg-count thumb alignment stays sub-pixel exact',
   );
   assert.equal(/backdrop-filter:\s*url\(/i.test(css), false, 'SVG backdrop-filter url() forbidden in production CSS');
+  assert.match(
+    css,
+    /@media\s*\(hover:\s*hover\)\s*and\s*\(pointer:\s*fine\)\s*\{[\s\S]*?\.breakdown-row:hover/s,
+    '.breakdown-row:hover must be gated behind @media (hover: hover) and (pointer: fine) to avoid sticky touch hover residue',
+  );
+  assert.match(
+    css,
+    /\.breakdown-row\s*\{[^}]*-webkit-tap-highlight-color:\s*transparent/s,
+    '.breakdown-row must suppress iOS tap highlight overlay',
+  );
 
   const appSource = readText('app.js');
+  assert.match(
+    appSource,
+    /function bindCalendarSwipe\(/,
+    'app.js must define bindCalendarSwipe for horizontal month swipe in editor date picker',
+  );
   assert.match(
     appSource,
     /function bindGlassTabDrag[\s\S]*?pointerdown[\s\S]*?dropletPhys\.targetSwell\s*=\s*1[\s\S]*?kickDroplet\(false\)/,
@@ -359,6 +375,8 @@ test('Slice 6: gas/Code.gs implements setupSheet, LockService, token auth, ping,
   );
   assert.ok(gs.includes('hiddenMerchants'));
   assert.ok(gs.includes('merchants'));
+  assert.ok(gs.includes('merchantNotes'));
+  assert.ok(gs.includes('hiddenMerchantNotes'));
   assert.ok(gs.includes('ping'));
   assert.ok(gs.includes('list'));
   assert.ok(gs.includes('listYear'));

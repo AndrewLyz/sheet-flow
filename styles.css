@@ -681,8 +681,10 @@ button:active:not(:disabled) {
   text-align: left;
 }
 
-.ledger-option-btn:hover {
-  background: var(--bg-grouped);
+@media (hover: hover) and (pointer: fine) {
+  .ledger-option-btn:hover {
+    background: var(--bg-grouped);
+  }
 }
 
 .ledger-option-btn.is-active {
@@ -878,8 +880,10 @@ button:active:not(:disabled) {
   transition: color 140ms ease, background-color 140ms ease;
 }
 
-.privacy-eye-btn:hover {
-  color: var(--text-secondary);
+@media (hover: hover) and (pointer: fine) {
+  .privacy-eye-btn:hover {
+    color: var(--text-secondary);
+  }
 }
 
 .privacy-eye-btn.is-hidden-active {
@@ -1337,9 +1341,15 @@ button:active:not(:disabled) {
   padding: 7px 8px;
   border-radius: 12px;
   text-align: left;
+  background: transparent;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.breakdown-row:hover { background: var(--bg-grouped); }
+@media (hover: hover) and (pointer: fine) {
+  .breakdown-row:hover {
+    background: var(--bg-grouped);
+  }
+}
 .breakdown-row.is-selected { background: var(--blue-tint); }
 
 .breakdown-info { flex: 1; min-width: 0; }
@@ -2145,6 +2155,7 @@ button:active:not(:disabled) {
 .sheet-ledger-btn,
 .note-preview-btn,
 .catalog-rename-input,
+.catalog-rename-textarea,
 .note-modal-textarea {
   border: 0.6px solid var(--input-tray-border);
   background: var(--input-tray-bg);
@@ -2154,6 +2165,7 @@ button:active:not(:disabled) {
 .merchant-input:focus,
 .text-input:focus,
 .catalog-rename-input:focus,
+.catalog-rename-textarea:focus,
 .note-modal-textarea:focus {
   border-color: rgba(50, 173, 230, 0.72);
   box-shadow: var(--input-focus-shadow);
@@ -2833,6 +2845,73 @@ button:active:not(:disabled) {
   text-overflow: ellipsis;
 }
 
+.catalog-merchant-trigger {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px 2px 0;
+  text-align: left;
+  color: var(--text-primary);
+}
+
+.catalog-note-count {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: var(--input-tray-bg);
+  border: 0.6px solid var(--glass-border);
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.catalog-subview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 0 8px;
+  margin-bottom: 4px;
+  border-bottom: 0.5px solid var(--separator);
+}
+
+.catalog-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 10px 4px 6px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--blue);
+  background: var(--blue-tint);
+  flex-shrink: 0;
+}
+
+.catalog-subview-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.catalog-note-text {
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--text-primary);
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+
 .catalog-item-actions {
   display: flex;
   align-items: center;
@@ -2864,6 +2943,22 @@ button:active:not(:disabled) {
   padding: 0 8px;
   border-radius: 8px;
   font-size: 16px;
+  outline: none;
+}
+
+.catalog-rename-textarea {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 15px;
+  line-height: 1.35;
+  resize: none;
   outline: none;
 }
 
@@ -3106,7 +3201,7 @@ button:active:not(:disabled) {
   display: block;
   width: 100%;
   min-width: 0;
-  min-height: 148px;
+  min-height: 108px;
   padding: 10px 12px;
   border-radius: 12px;
   color: var(--text-primary);
@@ -3128,6 +3223,57 @@ button:active:not(:disabled) {
   color: var(--text-tertiary);
 }
 
+.note-history-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 0.5px solid var(--separator);
+}
+
+.note-history-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.note-history-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  max-height: 112px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.note-history-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.note-history-chip {
+  height: 26px;
+  max-width: 100%;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  background: var(--input-tray-bg);
+  border: 0.6px solid var(--glass-border);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.note-history-chip.is-active {
+  background: linear-gradient(155deg, rgba(50, 155, 255, 0.32) 0%, rgba(10, 132, 255, 0.18) 100%);
+  border-color: rgba(100, 195, 255, 0.56);
+  color: var(--merchant-active-fg);
+  font-weight: 600;
+  box-shadow: 0 4px 12px rgba(10, 132, 255, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.34);
+}
+
 .ios-inline-action {
   font-size: 14px;
   font-weight: 600;
@@ -3142,6 +3288,7 @@ button:active:not(:disabled) {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  overflow: hidden;
 }
 
 .cal-header {
@@ -3165,8 +3312,10 @@ button:active:not(:disabled) {
   letter-spacing: -0.01em;
 }
 
-.cal-month-toggle-btn:hover {
-  background: var(--bg-surface);
+@media (hover: hover) and (pointer: fine) {
+  .cal-month-toggle-btn:hover {
+    background: var(--bg-surface);
+  }
 }
 
 .cal-month-toggle-btn.is-open {
@@ -3183,8 +3332,10 @@ button:active:not(:disabled) {
   transform: none;
 }
 
-.cal-month-toggle-btn:disabled:hover {
-  background: none;
+@media (hover: hover) and (pointer: fine) {
+  .cal-month-toggle-btn:disabled:hover {
+    background: none;
+  }
 }
 
 .cal-month-toggle-btn:disabled .cal-month-chevron {
@@ -3287,6 +3438,38 @@ button:active:not(:disabled) {
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 4px 2px;
   justify-items: center;
+  touch-action: pan-y;
+  will-change: transform;
+}
+
+.cal-days-grid.is-slide-next {
+  animation: calSlideFromRight 200ms var(--ease);
+}
+
+.cal-days-grid.is-slide-prev {
+  animation: calSlideFromLeft 200ms var(--ease);
+}
+
+@keyframes calSlideFromRight {
+  from {
+    opacity: 0.35;
+    transform: translate3d(26px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes calSlideFromLeft {
+  from {
+    opacity: 0.35;
+    transform: translate3d(-26px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
 }
 
 .cal-day-btn {

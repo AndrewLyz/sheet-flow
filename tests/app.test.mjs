@@ -3402,3 +3402,210 @@ test('Slice AG: computeSheetDismissState resolves grab handle vs full-panel down
     false,
   );
 });
+
+test('Slice AH: per-merchant note history suggestions, CRUD, tombstones, merchant rename/delete, and catalog sync', async () => {
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({
+    storage,
+    clock: () => '2026-12-18T10:00:00Z',
+  });
+
+  // 1. Empty / blank merchant yields []
+  assert.deepEqual(store.getMerchantNoteSuggestions(''), []);
+  assert.deepEqual(store.getMerchantNoteSuggestions('   '), []);
+
+  // 2. Aggregated from transactions per exact merchant, ranked by 14-day freq -> recency -> total count
+  store.applyRemoteMonth('2026-11', [
+    {
+      id: 'mn-old-1',
+      date: '2026-11-10',
+      type: '支出',
+      merchant: '路易莎咖啡',
+      category: '飲食',
+      amount: 95,
+      paymentMethod: '現金',
+      note: '黑咖啡',
+      ledger: '總帳本',
+    },
+    {
+      id: 'mn-old-2',
+      date: '2026-11-12',
+      type: '支出',
+      merchant: '路易莎咖啡',
+      category: '飲食',
+      amount: 95,
+      paymentMethod: '現金',
+      note: '黑咖啡',
+      ledger: '總帳本',
+    },
+    {
+      id: 'mn-other',
+      date: '2026-12-17',
+      type: '支出',
+      merchant: '星巴克',
+      category: '飲食',
+      amount: 145,
+      paymentMethod: '信用卡',
+      note: '那堤大杯',
+      ledger: '總帳本',
+    },
+  ]);
+
+  store.addTransaction({
+    date: '2026-12-15',
+    type: '支出',
+    merchant: '路易莎咖啡',
+    category: '飲食',
+    amount: 110,
+    paymentMethod: '現金',
+    note: '  小農拿鐵 無糖  ',
+  });
+  store.addTransaction({
+    date: '2026-12-17',
+    type: '支出',
+    merchant: '路易莎咖啡',
+    category: '飲食',
+    amount: 110,
+    paymentMethod: '現金',
+    note: '小農拿鐵 無糖',
+  });
+
+  assert.deepEqual(store.getMerchantNoteSuggestions('路易莎咖啡'), ['小農拿鐵 無糖', '黑咖啡']);
+  assert.deepEqual(store.getMerchantNoteSuggestions('星巴克'), ['那堤大杯']);
+
+  // 3. Manual addMerchantNoteHistory validates, deduplicates, and sets dirty
+  assert.throws(() => store.addMerchantNoteHistory('', '測試'), /店家/);
+  assert.throws(() => store.addMerchantNoteHistory('路易莎咖啡', '   '), /備註/);
+  assert.throws(() => store.addMerchantNoteHistory('路易莎咖啡', '小農拿鐵 無糖'), /已存在/);
+
+  const longNote = '備'.repeat(230);
+  store.addMerchantNoteHistory('路易莎咖啡', longNote);
+  assert.equal(store.getCatalogs().dirty, true);
+  const suggestionsAfterAdd = store.getMerchantNoteSuggestions('路易莎咖啡');
+  assert.ok(suggestionsAfterAdd.includes('備'.repeat(200)));
+
+  // 4. renameMerchantNoteHistory updates list and tombstones oldNote so cached tx won't resurrect it
+  assert.throws(() => store.renameMerchantNoteHistory('路易莎咖啡', '黑咖啡', '   '), /備註/);
+  assert.throws(() => store.renameMerchantNoteHistory('路易莎咖啡', '黑咖啡', '小農拿鐵 無糖'), /已存在/);
+  store.renameMerchantNoteHistory('路易莎咖啡', '黑咖啡', '莊園美式');
+  const afterRename = store.getMerchantNoteSuggestions('路易莎咖啡');
+  assert.equal(afterRename.includes('黑咖啡'), false);
+  assert.equal(afterRename.includes('莊園美式'), true);
+
+  // 5. deleteMerchantNoteHistory tombstones note against cached tx, then manual add or new tx un-hides it
+  store.deleteMerchantNoteHistory('路易莎咖啡', '小農拿鐵 無糖');
+  assert.equal(store.getMerchantNoteSuggestions('路易莎咖啡').includes('小農拿鐵 無糖'), false);
+
+  store.addMerchantNoteHistory('路易莎咖啡', '小農拿鐵 無糖');
+  assert.equal(store.getMerchantNoteSuggestions('路易莎咖啡').includes('小農拿鐵 無糖'), true);
+
+  store.deleteMerchantNoteHistory('路易莎咖啡', '莊園美式');
+  assert.equal(store.getMerchantNoteSuggestions('路易莎咖啡').includes('莊園美式'), false);
+  store.addTransaction({
+    date: '2026-12-18',
+    type: '支出',
+    merchant: '路易莎咖啡',
+    category: '飲食',
+    amount: 95,
+    paymentMethod: '現金',
+    note: '莊園美式',
+  });
+  assert.equal(store.getMerchantNoteSuggestions('路易莎咖啡').includes('莊園美式'), true);
+
+  // Re-recording deleted note via queueEditTransaction also un-hides it
+  store.deleteMerchantNoteHistory('星巴克', '那堤大杯');
+  assert.deepEqual(store.getMerchantNoteSuggestions('星巴克'), []);
+  store.queueEditTransaction('mn-other', {
+    date: '2026-12-17',
+    type: '支出',
+    merchant: '星巴克',
+    category: '飲食',
+    amount: 155,
+    paymentMethod: '信用卡',
+    note: '那堤大杯',
+  });
+  assert.deepEqual(store.getMerchantNoteSuggestions('星巴克'), ['那堤大杯']);
+
+  // 6. renameMerchantHistory migrates merchantNotes & hiddenMerchantNotes; deleteMerchantHistory cleans them up
+  store.deleteMerchantNoteHistory('路易莎咖啡', '黑咖啡');
+  store.renameMerchantHistory('路易莎咖啡', 'Louisa Coffee');
+  assert.equal(store.getMerchantNoteSuggestions('Louisa Coffee').includes('小農拿鐵 無糖'), true);
+  assert.equal(store.getCatalogs().hiddenMerchantNotes['Louisa Coffee']?.includes('黑咖啡'), true);
+  assert.equal(store.getCatalogs().merchantNotes['路易莎咖啡'], undefined);
+  assert.equal(store.getCatalogs().hiddenMerchantNotes['路易莎咖啡'], undefined);
+
+  store.deleteMerchantHistory('星巴克');
+  assert.equal(store.getCatalogs().merchantNotes['星巴克'], undefined);
+  assert.equal(store.getCatalogs().hiddenMerchantNotes['星巴克'], undefined);
+
+  // 7. applyRemoteCatalogs & syncPending saveSettings round-trip
+  store.saveConfig({
+    gasUrl: 'https://script.google.com/macros/s/AKfycbTestMock123/exec',
+    token: 'secret-token-123',
+  });
+  const postedPayloads = [];
+  const engine = createSyncEngine({
+    store,
+    isOnline: () => true,
+    fetchImpl: async (_url, opts) => {
+      const body = opts && opts.body ? JSON.parse(opts.body) : {};
+      postedPayloads.push(body);
+      if (body.action === 'bulkRename') {
+        return { ok: true, json: async () => ({ ok: true, action: 'bulkRename', updatedRows: 1 }) };
+      }
+      if (body.action === 'update') {
+        return { ok: true, json: async () => ({ ok: true, action: 'update', syncTime: '2026-12-18T10:01:00Z' }) };
+      }
+      if (body.action === 'saveSettings') {
+        return { ok: true, json: async () => ({ ok: true, action: 'saveSettings', updatedAt: '2026-12-18T10:02:00Z' }) };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          ok: true,
+          insertedIds: Array.isArray(body.transactions) ? body.transactions.map((t) => t.id) : [],
+          syncTime: '2026-12-18T10:01:00Z',
+        }),
+      };
+    },
+  });
+  const syncRes = await engine.syncPending();
+  assert.equal(syncRes.ok, true);
+  const saveSettingsBody = postedPayloads.find((p) => p.action === 'saveSettings');
+  assert.ok(saveSettingsBody, 'syncPending must post saveSettings with merchantNotes');
+  assert.ok(saveSettingsBody.catalogs.merchantNotes['Louisa Coffee']?.includes('小農拿鐵 無糖'));
+  assert.ok(saveSettingsBody.catalogs.hiddenMerchantNotes['Louisa Coffee']?.includes('黑咖啡'));
+
+  // applyRemoteCatalogs merges newer remote merchantNotes and preserves local when older GAS omits keys
+  store.applyRemoteCatalogs(
+    {
+      ledgers: ['總帳本'],
+      expenseCategories: ['飲食'],
+      incomeCategories: ['薪資'],
+      paymentMethods: ['現金'],
+      merchants: ['Louisa Coffee'],
+      hiddenMerchants: [],
+      merchantNotes: { 'Louisa Coffee': ['遠端新備註'] },
+      hiddenMerchantNotes: { 'Louisa Coffee': ['已隱藏'] },
+      updatedAt: '2026-12-18T11:00:00Z',
+    },
+    { force: true },
+  );
+  assert.deepEqual(store.getCatalogs().merchantNotes, { 'Louisa Coffee': ['遠端新備註'] });
+  assert.deepEqual(store.getCatalogs().hiddenMerchantNotes, { 'Louisa Coffee': ['已隱藏'] });
+
+  store.applyRemoteCatalogs(
+    {
+      ledgers: ['總帳本'],
+      expenseCategories: ['飲食'],
+      incomeCategories: ['薪資'],
+      paymentMethods: ['現金'],
+      merchants: ['Louisa Coffee'],
+      hiddenMerchants: [],
+      updatedAt: '2026-12-18T12:00:00Z',
+    },
+    { force: true },
+  );
+  assert.deepEqual(store.getCatalogs().merchantNotes, { 'Louisa Coffee': ['遠端新備註'] });
+  assert.deepEqual(store.getCatalogs().hiddenMerchantNotes, { 'Louisa Coffee': ['已隱藏'] });
+});
