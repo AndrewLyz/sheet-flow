@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.11.5.0';
+export const APP_VERSION = '0.11.5.1';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -614,6 +614,19 @@ export function resolveHeaderMonthSwipe(deltaX, threshold = 36) {
   const minDist = Math.max(1, Number(threshold) || 36);
   if (dx <= -minDist) return 1;
   if (dx >= minDist) return -1;
+  return 0;
+}
+
+/**
+ * 依滑動距離與速度決定月曆 3 格連續輪播是否切換月份（-1 上月、0 回彈、+1 下月）。
+ */
+export function resolveCalendarSwipeStep({ deltaX = 0, viewportWidth = 300, velocityX = 0 } = {}) {
+  const dx = Number(deltaX) || 0;
+  const vx = Number(velocityX) || 0;
+  const w = Math.max(120, Number(viewportWidth) || 300);
+  const threshold = w * 0.2;
+  if (dx <= -threshold || (vx <= -0.35 && dx <= -12)) return 1;
+  if (dx >= threshold || (vx >= 0.35 && dx >= 12)) return -1;
   return 0;
 }
 
@@ -5308,7 +5321,11 @@ function initBrowserApp() {
     calMonthToggleBtn: document.getElementById('cal-month-toggle-btn'),
     calMonthTitle: document.getElementById('cal-month-title'),
     calWeekdays: document.getElementById('cal-weekdays'),
+    calDaysViewport: document.getElementById('cal-days-viewport'),
+    calDaysTrack: document.getElementById('cal-days-track'),
+    calDaysPrev: document.getElementById('cal-days-prev'),
     calDaysGrid: document.getElementById('cal-days-grid'),
+    calDaysNext: document.getElementById('cal-days-next'),
     calYmPicker: document.getElementById('cal-ym-picker'),
     calYearList: document.getElementById('cal-year-list'),
     calMonthGrid: document.getElementById('cal-month-grid'),
@@ -7244,7 +7261,7 @@ function initBrowserApp() {
     }
 
     if (els.calWeekdays) els.calWeekdays.hidden = isYmMode;
-    els.calDaysGrid.hidden = isYmMode;
+    if (els.calDaysViewport) els.calDaysViewport.hidden = isYmMode;
     if (els.calYmPicker) els.calYmPicker.hidden = !isYmMode;
 
     if (isYmMode) {
@@ -7258,20 +7275,41 @@ function initBrowserApp() {
         : state.calendarContext === 'analyticsEnd'
         ? state.analyticsCustomEnd
         : state.sheetDate;
-    els.calDaysGrid.replaceChildren();
-    for (const cell of grid.cells) {
-      const classes = ['cal-day-btn'];
-      if (!cell.inCurrentMonth) classes.push('is-outside');
-      if (cell.date === today) classes.push('is-today');
-      if (cell.date === activeSelectedDate) classes.push('is-selected');
-      const btn = createEl('button', classes.join(' '), String(cell.day));
-      btn.type = 'button';
-      btn.dataset.calDate = cell.date;
-      btn.setAttribute('aria-label', formatDateDisplayLabel(cell.date));
-      btn.setAttribute('aria-pressed', String(cell.date === activeSelectedDate));
-      btn.addEventListener('click', () => selectCalendarDate(cell.date));
-      els.calDaysGrid.appendChild(btn);
+
+    const populateCalendarDaysGrid = (container, yearMonth, { interactive = false } = {}) => {
+      if (!container) return;
+      const g = buildCalendarMonthGrid(yearMonth);
+      container.replaceChildren();
+      for (const cell of g.cells) {
+        const classes = ['cal-day-btn'];
+        if (!cell.inCurrentMonth) classes.push('is-outside');
+        if (cell.date === today) classes.push('is-today');
+        if (cell.date === activeSelectedDate) classes.push('is-selected');
+        const btn = createEl('button', classes.join(' '), String(cell.day));
+        btn.type = 'button';
+        btn.dataset.calDate = cell.date;
+        if (interactive) {
+          btn.setAttribute('aria-label', formatDateDisplayLabel(cell.date));
+          btn.setAttribute('aria-pressed', String(cell.date === activeSelectedDate));
+          btn.addEventListener('click', () => selectCalendarDate(cell.date));
+        } else {
+          btn.tabIndex = -1;
+        }
+        container.appendChild(btn);
+      }
+    };
+
+    if (els.calDaysTrack) {
+      els.calDaysTrack.style.transition = 'none';
+      els.calDaysTrack.style.transform = 'translate3d(-33.333333%, 0, 0)';
     }
+    populateCalendarDaysGrid(els.calDaysPrev, shiftYearMonth(state.calendarMonth, -1), {
+      interactive: false,
+    });
+    populateCalendarDaysGrid(els.calDaysGrid, state.calendarMonth, { interactive: true });
+    populateCalendarDaysGrid(els.calDaysNext, shiftYearMonth(state.calendarMonth, 1), {
+      interactive: false,
+    });
   }
 
   function openAnalyticsDateModal(bound) {
@@ -9094,50 +9132,96 @@ function initBrowserApp() {
     );
   }
 
-  function shiftCalendarModal(dir, { animate = false } = {}) {
-    const isYm = state.calendarContext === 'period' || state.calendarViewMode === 'ym';
-    const step = (isYm ? 12 : 1) * dir;
-    state.calendarMonth = shiftYearMonth(state.calendarMonth, step);
-    renderCalendarModal({ centerYear: isYm });
-    if (animate && !isYm && els.calDaysGrid) {
-      triggerTransientClass(els.calDaysGrid, dir > 0 ? 'is-slide-next' : 'is-slide-prev', 220);
+  let calTrackTimer = null;
+  let calPendingDelta = 0;
+
+  function flushCalendarTrackStep() {
+    if (calTrackTimer !== null) {
+      window.clearTimeout(calTrackTimer);
+      calTrackTimer = null;
+    }
+    if (calPendingDelta !== 0) {
+      const d = calPendingDelta;
+      calPendingDelta = 0;
+      state.calendarMonth = shiftYearMonth(state.calendarMonth, d);
+      renderCalendarModal({ centerYear: false });
+    } else if (els.calDaysTrack) {
+      els.calDaysTrack.style.transition = 'none';
+      els.calDaysTrack.style.transform = 'translate3d(-33.333333%, 0, 0)';
     }
   }
 
+  function animateCalendarTrackStep(delta) {
+    const d = delta > 0 ? 1 : delta < 0 ? -1 : 0;
+    if (!els.calDaysTrack || prefersReducedMotion()) {
+      calPendingDelta = 0;
+      if (d !== 0) {
+        state.calendarMonth = shiftYearMonth(state.calendarMonth, d);
+      }
+      renderCalendarModal({ centerYear: false });
+      return;
+    }
+    if (calTrackTimer !== null) {
+      window.clearTimeout(calTrackTimer);
+      calTrackTimer = null;
+    }
+    calPendingDelta = d;
+    const targetPct = d === -1 ? '0%' : d === 1 ? '-66.666667%' : '-33.333333%';
+    if (els.calMonthTitle && d !== 0) {
+      const previewYm = shiftYearMonth(state.calendarMonth, d);
+      const [py, pm] = previewYm.split('-').map(Number);
+      els.calMonthTitle.textContent = `${py}年 ${pm}月`;
+    }
+    els.calDaysTrack.style.transition = 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)';
+    els.calDaysTrack.style.transform = `translate3d(${targetPct}, 0, 0)`;
+    calTrackTimer = window.setTimeout(() => {
+      calTrackTimer = null;
+      const committed = calPendingDelta;
+      calPendingDelta = 0;
+      if (committed !== 0) {
+        state.calendarMonth = shiftYearMonth(state.calendarMonth, committed);
+      }
+      renderCalendarModal({ centerYear: false });
+    }, 230);
+  }
+
+  function shiftCalendarModal(dir, { animate = false } = {}) {
+    const isYm = state.calendarContext === 'period' || state.calendarViewMode === 'ym';
+    if (!isYm && animate && els.calDaysTrack) {
+      flushCalendarTrackStep();
+      animateCalendarTrackStep(dir);
+      return;
+    }
+    const step = (isYm ? 12 : 1) * dir;
+    state.calendarMonth = shiftYearMonth(state.calendarMonth, step);
+    renderCalendarModal({ centerYear: isYm });
+  }
+
   function bindCalendarSwipe() {
-    if (!els.calCard || !els.calDaysGrid) return;
+    if (!els.calCard || !els.calDaysTrack || !els.calDaysViewport) return;
     let startX = 0;
     let startY = 0;
+    let lastX = 0;
+    let lastTime = 0;
+    let prevX = 0;
+    let prevTime = 0;
     let active = false;
     let lockedHorizontal = false;
     let aborted = false;
     let suppressCalClick = false;
     let suppressTimer = null;
 
-    let snapBackTimer = null;
-
-    const resetSwipeOffset = (smooth = false) => {
-      window.clearTimeout(snapBackTimer);
-      if (smooth && !prefersReducedMotion()) {
-        els.calDaysGrid.style.transition = 'transform 180ms var(--ease)';
-        els.calDaysGrid.style.transform = 'translate3d(0, 0, 0)';
-        snapBackTimer = window.setTimeout(() => {
-          els.calDaysGrid.style.transition = '';
-          els.calDaysGrid.style.transform = '';
-        }, 190);
-        return;
-      }
-      els.calDaysGrid.style.transition = '';
-      els.calDaysGrid.style.transform = '';
-    };
-
     els.calCard.addEventListener('pointerdown', (e) => {
       if (state.calendarContext === 'period' || state.calendarViewMode !== 'days') return;
       if (e.button !== 0 && e.pointerType === 'mouse') return;
       if (e.target.closest('.cal-header, .cal-footer')) return;
-      window.clearTimeout(snapBackTimer);
+      flushCalendarTrackStep();
       startX = e.clientX;
       startY = e.clientY;
+      lastX = startX;
+      prevX = startX;
+      lastTime = performance.now();
+      prevTime = lastTime;
       active = true;
       lockedHorizontal = false;
       aborted = false;
@@ -9147,6 +9231,11 @@ function initBrowserApp() {
       if (!active || aborted) return;
       const dx = e.clientX - startX;
       const dy = e.clientY - startY;
+      const now = performance.now();
+      prevX = lastX;
+      prevTime = lastTime;
+      lastX = e.clientX;
+      lastTime = now;
       if (!lockedHorizontal) {
         if (Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(dx) * 1.15) {
           aborted = true;
@@ -9165,27 +9254,25 @@ function initBrowserApp() {
           }
         }
       }
-      const offset = Math.max(-44, Math.min(44, dx * 0.42));
-      els.calDaysGrid.style.transition = 'none';
-      els.calDaysGrid.style.transform = `translate3d(${offset.toFixed(1)}px, 0, 0)`;
+      const vw = els.calDaysViewport.clientWidth || 300;
+      const clampedDx = Math.max(-vw * 0.95, Math.min(vw * 0.95, dx));
+      els.calDaysTrack.style.transition = 'none';
+      els.calDaysTrack.style.transform = `translate3d(calc(-33.333333% + ${clampedDx.toFixed(1)}px), 0, 0)`;
     });
 
     const finish = (e, cancelled = false) => {
       if (!active) return;
       active = false;
-      if (!lockedHorizontal) {
-        resetSwipeOffset(false);
-        return;
-      }
+      if (!lockedHorizontal) return;
       lockedHorizontal = false;
-      const dx = (e.clientX ?? startX) - startX;
-      const dir = cancelled ? 0 : resolveHeaderMonthSwipe(dx, 36);
-      if (dir !== 0) {
-        resetSwipeOffset(false);
-        shiftCalendarModal(dir, { animate: true });
-      } else {
-        resetSwipeOffset(true);
-      }
+      const dx = (e.clientX ?? lastX) - startX;
+      const dt = Math.max(1, lastTime - prevTime);
+      const velocityX = (lastX - prevX) / dt;
+      const vw = els.calDaysViewport.clientWidth || 300;
+      const step = cancelled
+        ? 0
+        : resolveCalendarSwipeStep({ deltaX: dx, viewportWidth: vw, velocityX });
+      animateCalendarTrackStep(step);
       window.clearTimeout(suppressTimer);
       suppressTimer = window.setTimeout(() => {
         suppressCalClick = false;

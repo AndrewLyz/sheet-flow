@@ -12,6 +12,7 @@ import {
   MERCHANT_FREQ_WINDOW_DAYS,
   toggleMerchantChipValue,
   resolveHeaderMonthSwipe,
+  resolveCalendarSwipeStep,
   formatLocalDate,
   formatCurrency,
   validateGasUrl,
@@ -4525,4 +4526,17 @@ test('Slice AP: analytics custom date range helpers, store query, auto granulari
     ).length,
     1,
   );
+});
+
+test('Slice AQ: resolveCalendarSwipeStep resolves distance threshold, flick velocity, and snap-back', () => {
+  // Distance threshold (20% of viewport width)
+  assert.equal(resolveCalendarSwipeStep({ deltaX: -80, viewportWidth: 300, velocityX: 0 }), 1);
+  assert.equal(resolveCalendarSwipeStep({ deltaX: 80, viewportWidth: 300, velocityX: 0 }), -1);
+  assert.equal(resolveCalendarSwipeStep({ deltaX: -30, viewportWidth: 300, velocityX: 0 }), 0);
+  assert.equal(resolveCalendarSwipeStep({ deltaX: 30, viewportWidth: 300, velocityX: 0 }), 0);
+
+  // Fast flick velocity overcomes small distance
+  assert.equal(resolveCalendarSwipeStep({ deltaX: -18, viewportWidth: 300, velocityX: -0.6 }), 1);
+  assert.equal(resolveCalendarSwipeStep({ deltaX: 18, viewportWidth: 300, velocityX: 0.6 }), -1);
+  assert.equal(resolveCalendarSwipeStep({ deltaX: 0, viewportWidth: 300, velocityX: 0 }), 0);
 });

@@ -531,7 +531,7 @@
               </section>
 
               <div class="version-footer">
-                <p id="app-version" class="app-version">SheetFlow v0.11.5.0</p>
+                <p id="app-version" class="app-version">SheetFlow v0.11.5.1</p>
                 <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
               </div>
             </div>
@@ -661,7 +661,13 @@
         <div id="cal-weekdays" class="cal-weekdays" aria-hidden="true">
           <span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span>
         </div>
-        <div id="cal-days-grid" class="cal-days-grid" role="grid" aria-label="日期選擇"></div>
+        <div id="cal-days-viewport" class="cal-days-viewport">
+          <div id="cal-days-track" class="cal-days-track">
+            <div id="cal-days-prev" class="cal-days-grid cal-days-pane" aria-hidden="true"></div>
+            <div id="cal-days-grid" class="cal-days-grid cal-days-pane" role="grid" aria-label="日期選擇"></div>
+            <div id="cal-days-next" class="cal-days-grid cal-days-pane" aria-hidden="true"></div>
+          </div>
+        </div>
         <div id="cal-ym-picker" class="cal-ym-picker" role="group" aria-label="快速選擇年份與月份" hidden>
           <div id="cal-year-list" class="cal-year-list" role="listbox" aria-label="選擇年份"></div>
           <div id="cal-month-grid" class="cal-month-grid" role="listbox" aria-label="選擇月份"></div>
