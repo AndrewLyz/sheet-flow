@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.11.5.1';
+export const APP_VERSION = '0.12.0.0';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -428,6 +428,156 @@ function sanitizeRecurringRules(list) {
     });
   }
   return result;
+}
+
+function sanitizeBudgetsMap(raw) {
+  if (!isPlainObject(raw)) return {};
+  const result = {};
+  for (const [rawLedger, entry] of Object.entries(raw)) {
+    const ledgerName = String(rawLedger || '').trim().slice(0, 30);
+    if (!ledgerName || !isPlainObject(entry)) continue;
+    const monthlyTotal = Math.max(0, Math.round(Number(entry.monthlyTotal) || 0));
+    const categories = {};
+    if (isPlainObject(entry.categories)) {
+      for (const [rawCat, rawAmt] of Object.entries(entry.categories)) {
+        const catName = String(rawCat || '').trim().slice(0, 30);
+        const amt = Math.max(0, Math.round(Number(rawAmt) || 0));
+        if (catName && amt > 0) categories[catName] = amt;
+      }
+    }
+    if (monthlyTotal > 0 || Object.keys(categories).length > 0) {
+      result[ledgerName] = { monthlyTotal, categories };
+    }
+  }
+  return result;
+}
+
+function cloneBudgetsMap(map) {
+  const out = {};
+  for (const [ledgerName, entry] of Object.entries(map || {})) {
+    out[ledgerName] = {
+      monthlyTotal: Number(entry?.monthlyTotal) || 0,
+      categories: { ...(entry?.categories || {}) },
+    };
+  }
+  return out;
+}
+
+function getBudgetSeverity(spent, limit) {
+  if (limit <= 0) return 'ok';
+  if (spent >= limit) return 'over';
+  if (spent / limit >= 0.8) return 'warn';
+  return 'ok';
+}
+
+/**
+ * 計算指定帳本與月份的預算執行模型（總預算支援手動設定或自動加總分類預算、80%/100% 警戒、日均可用）。
+ */
+export function computeBudgetModel({
+  month = '',
+  ledger = MASTER_LEDGER_NAME,
+  budgetConfig = null,
+  expenseCategories = EXPENSE_CATEGORIES,
+  transactions = [],
+  todayIso = formatLocalDate(new Date()),
+} = {}) {
+  const cleanToday = /^\d{4}-\d{2}-\d{2}$/.test(String(todayIso || ''))
+    ? String(todayIso)
+    : formatLocalDate(new Date());
+  const cleanMonth = /^\d{4}-\d{2}$/.test(String(month || ''))
+    ? String(month)
+    : cleanToday.slice(0, 7);
+  const explicitTotal = Math.max(0, Math.round(Number(budgetConfig?.monthlyTotal) || 0));
+  const rawCats = isPlainObject(budgetConfig?.categories) ? budgetConfig.categories : {};
+  const catLimits = {};
+  let sumCategoryLimits = 0;
+  for (const [rawCat, rawAmt] of Object.entries(rawCats)) {
+    const catName = String(rawCat || '').trim();
+    const amt = Math.max(0, Math.round(Number(rawAmt) || 0));
+    if (catName && amt > 0) {
+      catLimits[catName] = amt;
+      sumCategoryLimits += amt;
+    }
+  }
+
+  const totalLimit = explicitTotal > 0 ? explicitTotal : sumCategoryLimits;
+  const totalSource = explicitTotal > 0 ? 'explicit' : sumCategoryLimits > 0 ? 'sum' : 'none';
+  const hasBudget = totalLimit > 0;
+
+  let totalSpent = 0;
+  const spentByCategory = new Map();
+  const txByCategory = new Map();
+  for (const tx of Array.isArray(transactions) ? transactions : []) {
+    if (!tx || tx.type === TX_TYPE.income) continue;
+    const amt = Math.max(0, Math.round(Number(tx.amount) || 0));
+    const cat = String(tx.category || '').trim() || '固定與其他';
+    totalSpent += amt;
+    spentByCategory.set(cat, (spentByCategory.get(cat) || 0) + amt);
+    const list = txByCategory.get(cat) || [];
+    list.push(tx);
+    txByCategory.set(cat, list);
+  }
+
+  const remaining = totalLimit - totalSpent;
+  const pct = hasBudget ? Math.round((totalSpent / totalLimit) * 100) : 0;
+  const severity = hasBudget ? getBudgetSeverity(totalSpent, totalLimit) : 'ok';
+
+  const isCurrentMonth = cleanMonth === cleanToday.slice(0, 7);
+  let remainingDays = 0;
+  if (isCurrentMonth) {
+    const [y, m] = cleanMonth.split('-').map(Number);
+    const daysInMonth = new Date(y, m, 0).getDate();
+    const todayDay = Math.max(1, Math.min(daysInMonth, Number(cleanToday.slice(8, 10)) || 1));
+    remainingDays = Math.max(1, daysInMonth - todayDay + 1);
+  }
+  const dailyAllowance =
+    isCurrentMonth && hasBudget && remaining > 0 ? Math.floor(remaining / remainingDays) : 0;
+
+  const allCategoryNames = new Set([
+    ...(Array.isArray(expenseCategories) ? expenseCategories : []),
+    ...Object.keys(catLimits),
+    ...spentByCategory.keys(),
+  ]);
+  const categories = [];
+  for (const category of allCategoryNames) {
+    const limit = catLimits[category] || 0;
+    const spent = spentByCategory.get(category) || 0;
+    if (limit <= 0 && spent <= 0) continue;
+    const hasLimit = limit > 0;
+    const catPct = hasLimit ? Math.round((spent / limit) * 100) : 0;
+    categories.push({
+      category,
+      limit,
+      hasLimit,
+      spent,
+      remaining: hasLimit ? limit - spent : 0,
+      pct: catPct,
+      severity: hasLimit ? getBudgetSeverity(spent, limit) : 'ok',
+      transactions: txByCategory.get(category) || [],
+    });
+  }
+  categories.sort((a, b) => {
+    if (a.hasLimit !== b.hasLimit) return a.hasLimit ? -1 : 1;
+    if (a.hasLimit && b.pct !== a.pct) return b.pct - a.pct;
+    return b.spent - a.spent;
+  });
+
+  return {
+    month: cleanMonth,
+    ledger,
+    hasBudget,
+    totalLimit,
+    totalSource,
+    totalSpent,
+    remaining,
+    pct,
+    severity,
+    isCurrentMonth,
+    remainingDays,
+    dailyAllowance,
+    categories,
+    budgetedCategoryCount: Object.keys(catLimits).length,
+  };
 }
 
 function sanitizeSkippedRecurringIds(list) {
@@ -1131,6 +1281,7 @@ export function createLedgerStore({
         hiddenMerchantNotes: {},
         recurringRules: [],
         skippedRecurringIds: [],
+        budgets: {},
         updatedAt: '',
         dirty: false,
       };
@@ -1148,6 +1299,7 @@ export function createLedgerStore({
       hiddenMerchantNotes: sanitizeMerchantNotesMap(raw.hiddenMerchantNotes),
       recurringRules: sanitizeRecurringRules(raw.recurringRules),
       skippedRecurringIds: sanitizeSkippedRecurringIds(raw.skippedRecurringIds),
+      budgets: sanitizeBudgetsMap(raw.budgets),
       updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
       dirty: Boolean(raw.dirty),
     };
@@ -1167,6 +1319,7 @@ export function createLedgerStore({
       hiddenMerchantNotes: sanitizeMerchantNotesMap(next.hiddenMerchantNotes),
       recurringRules: sanitizeRecurringRules(next.recurringRules),
       skippedRecurringIds: sanitizeSkippedRecurringIds(next.skippedRecurringIds),
+      budgets: sanitizeBudgetsMap(next.budgets),
       updatedAt: typeof next.updatedAt === 'string' ? next.updatedAt : '',
       dirty: Boolean(next.dirty),
     };
@@ -1183,6 +1336,7 @@ export function createLedgerStore({
       hiddenMerchantNotes: cloneNotesMap(normalized.hiddenMerchantNotes),
       recurringRules: normalized.recurringRules.map((r) => ({ ...r })),
       skippedRecurringIds: [...normalized.skippedRecurringIds],
+      budgets: cloneBudgetsMap(normalized.budgets),
     };
   }
 
@@ -1420,6 +1574,21 @@ export function createLedgerStore({
     catalogs.recurringRules = catalogs.recurringRules.map((r) =>
       rewriteTxField(r, kind, oldName, nextName),
     );
+    if (kind === 'expenseCategories') {
+      const nextBudgets = cloneBudgetsMap(catalogs.budgets);
+      for (const entry of Object.values(nextBudgets)) {
+        if (entry.categories && entry.categories[oldName]) {
+          entry.categories[nextName] = entry.categories[oldName];
+          delete entry.categories[oldName];
+        }
+      }
+      catalogs.budgets = nextBudgets;
+    } else if (kind === 'ledgers' && catalogs.budgets[oldName]) {
+      const nextBudgets = cloneBudgetsMap(catalogs.budgets);
+      nextBudgets[nextName] = nextBudgets[oldName];
+      delete nextBudgets[oldName];
+      catalogs.budgets = nextBudgets;
+    }
     catalogs.updatedAt = clock();
     catalogs.dirty = true;
     const saved = saveCatalogsState(catalogs);
@@ -1448,6 +1617,22 @@ export function createLedgerStore({
       catalogs.recurringRules = catalogs.recurringRules.map((r) =>
         normalizeLedgerName(r.ledger) === name ? { ...r, ledger: MASTER_LEDGER_NAME } : r,
       );
+      if (catalogs.budgets[name]) {
+        const nextBudgets = cloneBudgetsMap(catalogs.budgets);
+        delete nextBudgets[name];
+        catalogs.budgets = nextBudgets;
+      }
+    } else if (kind === 'expenseCategories') {
+      const nextBudgets = cloneBudgetsMap(catalogs.budgets);
+      for (const [ledgerKey, entry] of Object.entries(nextBudgets)) {
+        if (entry.categories && entry.categories[name]) {
+          delete entry.categories[name];
+          if (entry.monthlyTotal <= 0 && Object.keys(entry.categories).length === 0) {
+            delete nextBudgets[ledgerKey];
+          }
+        }
+      }
+      catalogs.budgets = nextBudgets;
     }
     catalogs.updatedAt = clock();
     catalogs.dirty = true;
@@ -1522,6 +1707,9 @@ export function createLedgerStore({
             ...remote.skippedRecurringIds,
           ])
         : local.skippedRecurringIds,
+      budgets: isPlainObject(remote.budgets)
+        ? sanitizeBudgetsMap(remote.budgets)
+        : local.budgets,
       updatedAt: remoteUpdatedAt || local.updatedAt,
       dirty: false,
     };
@@ -2112,6 +2300,44 @@ export function createLedgerStore({
     saveCatalogsState(catalogs);
   }
 
+  function getLedgerBudget(ledger = MASTER_LEDGER_NAME) {
+    const name = normalizeLedgerName(ledger);
+    const entry = getCatalogs().budgets[name];
+    return {
+      monthlyTotal: Number(entry?.monthlyTotal) || 0,
+      categories: { ...(entry?.categories || {}) },
+    };
+  }
+
+  function saveLedgerBudget(ledger, { monthlyTotal = 0, categories = {} } = {}) {
+    const name = normalizeLedgerName(ledger);
+    const catalogs = getCatalogs();
+    const nextBudgets = cloneBudgetsMap(catalogs.budgets);
+    const cleanTotal = Math.max(0, Math.round(Number(monthlyTotal) || 0));
+    const cleanCats = {};
+    if (isPlainObject(categories)) {
+      for (const [rawCat, rawAmt] of Object.entries(categories)) {
+        const catName = String(rawCat || '').trim().slice(0, 30);
+        const amt = Math.max(0, Math.round(Number(rawAmt) || 0));
+        if (catName && amt > 0) cleanCats[catName] = amt;
+      }
+    }
+    if (cleanTotal > 0 || Object.keys(cleanCats).length > 0) {
+      nextBudgets[name] = { monthlyTotal: cleanTotal, categories: cleanCats };
+    } else {
+      delete nextBudgets[name];
+    }
+    catalogs.budgets = nextBudgets;
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    saveCatalogsState(catalogs);
+    return getLedgerBudget(name);
+  }
+
+  function clearLedgerBudget(ledger) {
+    return saveLedgerBudget(ledger, { monthlyTotal: 0, categories: {} });
+  }
+
   function getRecurringRules() {
     return getCatalogs().recurringRules.map((r) => ({ ...r }));
   }
@@ -2657,6 +2883,9 @@ export function createLedgerStore({
     toggleRecurringRule,
     deleteRecurringRule,
     applyDueRecurringRules,
+    getLedgerBudget,
+    saveLedgerBudget,
+    clearLedgerBudget,
     ensureRemoteTransactionCached,
     searchLocalTransactions,
     mergeCloudSearchResults,
@@ -2886,6 +3115,7 @@ export function createSyncEngine({
           hiddenMerchantNotes: catalogs.hiddenMerchantNotes,
           recurringRules: catalogs.recurringRules,
           skippedRecurringIds: catalogs.skippedRecurringIds,
+          budgets: catalogs.budgets,
           updatedAt: sentUpdatedAt || new Date().toISOString(),
         },
       });
@@ -3261,17 +3491,27 @@ function formatMonthPillLabel(monthKey) {
 }
 
 /**
- * 依水平拖曳距離、視窗寬度與手勢速度判定橫向分頁目標（鉗制於 0 與 1）。
+ * 依水平拖曳距離、視窗寬度與手勢速度判定橫向分頁目標（鉗制於 0 到 pageCount - 1）。
  */
-export function computeSwipeTargetPage({ currentPage = 0, deltaX = 0, viewportWidth = 390, velocityX = 0 }) {
-  const current = currentPage >= 1 ? 1 : 0;
+export function computeSwipeTargetPage({
+  currentPage = 0,
+  deltaX = 0,
+  viewportWidth = 390,
+  velocityX = 0,
+  pageCount = 2,
+}) {
+  const maxPage = Math.max(0, Math.floor(Number(pageCount) || 2) - 1);
+  const current = Math.max(0, Math.min(maxPage, Math.round(Number(currentPage) || 0)));
   const width = Math.max(1, Number(viewportWidth) || 390);
   const ratio = deltaX / width;
 
-  if (current === 0) {
-    return deltaX < 0 && (ratio <= -0.22 || velocityX <= -0.35) ? 1 : 0;
+  if (deltaX < 0 && (ratio <= -0.22 || velocityX <= -0.35)) {
+    return Math.min(maxPage, current + 1);
   }
-  return deltaX > 0 && (ratio >= 0.22 || velocityX >= 0.35) ? 0 : 1;
+  if (deltaX > 0 && (ratio >= 0.22 || velocityX >= 0.35)) {
+    return Math.max(0, current - 1);
+  }
+  return current;
 }
 
 /**
@@ -3428,11 +3668,13 @@ export function computeDropletVisualState({
   deform = 0,
   trackW = 220,
   trackH = 58,
+  tabCount = 2,
   reducedMotion = false,
 } = {}) {
+  const safeTabCount = Math.max(1, Math.floor(Number(tabCount) || 2));
   const safeTrackW = Math.max(80, Number(trackW) || 220);
   const safeTrackH = Math.max(40, Number(trackH) || 58);
-  const slotW = (safeTrackW - 8) / 2;
+  const slotW = (safeTrackW - 8) / safeTabCount;
   const safeX = Number(x) || 0;
   const safeSwell = Math.max(0, Number(swell) || 0);
   const safeDeform = Math.max(-1, Math.min(1, Number(deform) || 0));
@@ -4833,9 +5075,19 @@ function createDropletLensRenderer({
               ctx.fill(dot);
               ctx.stroke(dot);
             }
-          } else {
+          } else if (i === 1) {
             ctx.stroke(new Path2D('M21.21 15.89A10 10 0 1 1 8 2.83'));
             ctx.stroke(new Path2D('M22 12A10 10 0 0 0 12 2v10z'));
+          } else {
+            const outer = new Path2D();
+            outer.arc(12, 12, 9, 0, Math.PI * 2);
+            ctx.stroke(outer);
+            const inner = new Path2D();
+            inner.arc(12, 12, 5, 0, Math.PI * 2);
+            ctx.stroke(inner);
+            const dot = new Path2D();
+            dot.arc(12, 12, 1.4, 0, Math.PI * 2);
+            ctx.fill(dot);
           }
           ctx.restore();
         }
@@ -5122,11 +5374,13 @@ function initBrowserApp() {
   ];
   const SETTINGS_TAB_ORDER = ['connection', 'catalogs', 'recurring', 'about'];
   const ANALYTICS_SCOPE_ORDER = ['month', 'year', 'custom'];
+  const MAIN_TABS = ['ledger', 'analytics', 'budget'];
   const defaultCustomRange = resolveCustomRangePreset('30d', formatLocalDate(new Date()));
 
   const state = {
-    activeTab: 'ledger', // 'ledger' | 'analytics'
+    activeTab: 'ledger', // 'ledger' | 'analytics' | 'budget'
     currentPage: 0,
+    budgetExpandedCat: null,
     selectedMonth: formatLocalDate(new Date()).slice(0, 7),
     activeLedger: store.getActiveLedger(),
     ledgerPopoverOpen: false,
@@ -5224,6 +5478,26 @@ function initBrowserApp() {
     ledgerSummaryStrip: document.getElementById('ledger-summary-strip'),
     viewLedger: document.getElementById('view-ledger'),
     viewAnalytics: document.getElementById('view-analytics'),
+    viewBudget: document.getElementById('view-budget'),
+    ledgerBudgetStrip: document.getElementById('ledger-budget-strip'),
+    ledgerBudgetLabel: document.getElementById('ledger-budget-label'),
+    ledgerBudgetText: document.getElementById('ledger-budget-text'),
+    ledgerBudgetFill: document.getElementById('ledger-budget-fill'),
+    budgetHeroSource: document.getElementById('budget-hero-source'),
+    budgetEditBtn: document.getElementById('budget-edit-btn'),
+    budgetHeroBody: document.getElementById('budget-hero-body'),
+    budgetCatList: document.getElementById('budget-cat-list'),
+    budgetModal: document.getElementById('budget-modal'),
+    budgetSheetPanel: document.getElementById('budget-sheet-panel'),
+    budgetSheetGrab: document.getElementById('budget-sheet-grab'),
+    budgetModalTitle: document.getElementById('budget-modal-title'),
+    budgetCancelBtn: document.getElementById('budget-cancel-btn'),
+    budgetSaveBtn: document.getElementById('budget-save-btn'),
+    budgetForm: document.getElementById('budget-form'),
+    budgetTotalInput: document.getElementById('budget-total-input'),
+    budgetCatSumHint: document.getElementById('budget-cat-sum-hint'),
+    budgetCatInputs: document.getElementById('budget-cat-inputs'),
+    budgetClearBtn: document.getElementById('budget-clear-btn'),
     analyticsScopeSeg: document.getElementById('analytics-scope-seg'),
     analyticsScopeBtns: Array.from(document.querySelectorAll('[data-analytics-scope]')),
     analyticsCustomBar: document.getElementById('analytics-custom-bar'),
@@ -6409,6 +6683,8 @@ function initBrowserApp() {
           : state.analyticsScope === 'custom'
           ? '區間分析'
           : '本月分析'
+        : state.activeTab === 'budget'
+        ? '預算管理'
         : `共 ${view.transactions.length} 筆`;
   }
 
@@ -6433,7 +6709,12 @@ function initBrowserApp() {
 
   function syncHeaderCollapse() {
     if (!els.topHeader) return;
-    const activeScroller = state.currentPage === 1 ? els.viewAnalytics : els.viewLedger;
+    const activeScroller =
+      state.currentPage === 2
+        ? els.viewBudget
+        : state.currentPage === 1
+        ? els.viewAnalytics
+        : els.viewLedger;
     const scrollTop = activeScroller ? activeScroller.scrollTop : 0;
     const h = computeHeaderCollapseState(scrollTop, { reducedMotion: prefersReducedMotion() });
     els.topHeader.style.setProperty('--large-op', h.largeOpacity.toFixed(3));
@@ -6533,7 +6814,9 @@ function initBrowserApp() {
       '此月份尚無明細，點右下角「＋」開始記一筆',
       animateDirection !== 0,
     );
+    renderLedgerBudgetStrip(view);
     renderAnalyticsView();
+    renderBudgetView(view);
     if (els.searchModal && !els.searchModal.hidden) {
       renderSearchResults();
     }
@@ -6583,6 +6866,7 @@ function initBrowserApp() {
       deform: dropletPhys.deform,
       trackW,
       trackH,
+      tabCount: MAIN_TABS.length,
       reducedMotion: prefersReducedMotion(),
     });
     const pct = (v.x * 100).toFixed(3);
@@ -6692,11 +6976,12 @@ function initBrowserApp() {
     if (els.pagerViewport && els.pagerViewport.scrollLeft !== 0) {
       els.pagerViewport.scrollLeft = 0;
     }
-    const clampedLens = Math.max(0, Math.min(1, progress));
-    const clampedTrack = Math.max(-0.18, Math.min(1.18, progress));
+    const maxPage = MAIN_TABS.length - 1;
+    const clampedLens = Math.max(0, Math.min(maxPage, progress));
+    const clampedTrack = Math.max(-0.18, Math.min(maxPage + 0.18, progress));
     if (els.pagerTrack) {
       els.pagerTrack.classList.toggle('is-dragging', dragging);
-      els.pagerTrack.style.transform = `translate3d(${(-50 * clampedTrack).toFixed(3)}%, 0, 0)`;
+      els.pagerTrack.style.transform = `translate3d(${((-100 / MAIN_TABS.length) * clampedTrack).toFixed(3)}%, 0, 0)`;
     }
     if (dragging) {
       window.clearTimeout(dropletPhys.pulseTimer);
@@ -6712,10 +6997,11 @@ function initBrowserApp() {
     if (els.pagerViewport && els.pagerViewport.scrollLeft !== 0) {
       els.pagerViewport.scrollLeft = 0;
     }
-    const target = pageIndex >= 1 ? 1 : 0;
+    const maxPage = MAIN_TABS.length - 1;
+    const target = Math.max(0, Math.min(maxPage, Math.round(Number(pageIndex) || 0)));
     const prevPage = state.currentPage;
     state.currentPage = target;
-    state.activeTab = target === 1 ? 'analytics' : 'ledger';
+    state.activeTab = MAIN_TABS[target] || 'ledger';
     if (els.glassTabs) {
       els.glassTabs.dataset.active = String(target);
     }
@@ -6763,7 +7049,224 @@ function initBrowserApp() {
   }
 
   function switchTab(tab) {
-    goToPage(tab === 'analytics' ? 1 : 0);
+    const idx = MAIN_TABS.indexOf(tab);
+    goToPage(idx >= 0 ? idx : 0);
+  }
+
+  function getCurrentBudgetModel(view) {
+    const catalogs = store.getCatalogs();
+    return computeBudgetModel({
+      month: state.selectedMonth,
+      ledger: state.activeLedger,
+      budgetConfig: store.getLedgerBudget(state.activeLedger),
+      expenseCategories: catalogs.expenseCategories,
+      transactions: view.transactions,
+      todayIso: formatLocalDate(new Date()),
+    });
+  }
+
+  function renderLedgerBudgetStrip(view) {
+    if (!els.ledgerBudgetStrip) return;
+    const model = getCurrentBudgetModel(view);
+    if (!model.hasBudget) {
+      els.ledgerBudgetStrip.hidden = true;
+      return;
+    }
+    els.ledgerBudgetStrip.hidden = false;
+    if (els.ledgerBudgetLabel) {
+      els.ledgerBudgetLabel.textContent = `本月預算 ${model.pct}%`;
+    }
+    if (els.ledgerBudgetText) {
+      els.ledgerBudgetText.className = `tabular${
+        model.severity === 'over' ? ' is-over' : model.severity === 'warn' ? ' is-warn' : ''
+      }`;
+      if (state.privacy.hideExpense) {
+        els.ledgerBudgetText.textContent = model.remaining < 0 ? `超支 ${MASKED_AMOUNT}` : `剩 ${MASKED_AMOUNT}`;
+      } else {
+        els.ledgerBudgetText.textContent =
+          model.remaining < 0
+            ? `超支 NT$ ${formatCurrency(Math.abs(model.remaining))}`
+            : `剩 NT$ ${formatCurrency(model.remaining)}`;
+      }
+    }
+    if (els.ledgerBudgetFill) {
+      els.ledgerBudgetFill.className = `budget-progress-fill is-${model.severity}`;
+      els.ledgerBudgetFill.style.width = `${Math.max(0, Math.min(100, model.pct))}%`;
+    }
+  }
+
+  function renderBudgetView(view = store.getMonthView(state.selectedMonth, state.activeLedger)) {
+    if (!els.budgetHeroBody || !els.budgetCatList) return;
+    const model = getCurrentBudgetModel(view);
+    const hideAmt = state.privacy.hideExpense;
+    const fmtAmt = (n) => (hideAmt ? MASKED_AMOUNT : `NT$ ${formatCurrency(Math.abs(n))}`);
+
+    if (els.budgetHeroSource) {
+      els.budgetHeroSource.textContent =
+        model.totalSource === 'sum'
+          ? '分類預算自動加總'
+          : model.totalSource === 'explicit'
+          ? `${state.activeLedger}`
+          : '';
+    }
+
+    els.budgetHeroBody.replaceChildren();
+    if (!model.hasBudget) {
+      const wrap = createEl('div', 'budget-empty-wrap');
+      wrap.appendChild(createEl('p', '', `尚未設定「${state.activeLedger}」的每月預算`));
+      const cta = createEl('button', 'budget-edit-btn', '立即設定預算');
+      cta.type = 'button';
+      cta.addEventListener('click', openBudgetModal);
+      wrap.appendChild(cta);
+      els.budgetHeroBody.appendChild(wrap);
+    } else {
+      const amtRow = createEl('div', 'budget-hero-amounts');
+      amtRow.append(
+        createEl('strong', 'budget-hero-spent tabular', fmtAmt(model.totalSpent)),
+        createEl('span', `budget-hero-pct tabular is-${model.severity}`, `${model.pct}%`),
+      );
+      const track = createEl('span', 'budget-progress-track');
+      const fill = createEl('span', `budget-progress-fill is-${model.severity}`);
+      fill.style.width = `${Math.max(0, Math.min(100, model.pct))}%`;
+      track.appendChild(fill);
+
+      const foot = createEl('div', 'budget-hero-foot');
+      foot.appendChild(createEl('span', 'tabular', `上限 ${fmtAmt(model.totalLimit)}`));
+      const remText =
+        model.remaining < 0 ? `超支 ${fmtAmt(model.remaining)}` : `剩餘 ${fmtAmt(model.remaining)}`;
+      foot.appendChild(
+        createEl('span', `tabular${model.severity === 'over' ? ' is-over' : ''}`, remText),
+      );
+      els.budgetHeroBody.append(amtRow, track, foot);
+
+      if (model.isCurrentMonth && model.remainingDays > 0) {
+        const allowText =
+          model.remaining > 0
+            ? `本月剩 ${model.remainingDays} 天 · 日均可用 ${fmtAmt(model.dailyAllowance)}`
+            : `本月剩 ${model.remainingDays} 天 · 已超出本月預算`;
+        els.budgetHeroBody.appendChild(createEl('span', 'budget-hero-allowance tabular', allowText));
+      }
+    }
+
+    els.budgetCatList.replaceChildren();
+    if (model.categories.length === 0) {
+      els.budgetCatList.appendChild(
+        createEl('div', 'empty-state', '尚無分類預算或本月支出紀錄'),
+      );
+      return;
+    }
+
+    for (const item of model.categories) {
+      const wrap = createEl('div', 'budget-cat-item');
+      const row = createEl('button', 'budget-cat-row');
+      row.type = 'button';
+      const isExpanded = state.budgetExpandedCat === item.category;
+      row.setAttribute('aria-expanded', String(isExpanded));
+
+      const top = createEl('div', 'budget-cat-top');
+      const nameWrap = createEl('div', 'budget-cat-name-wrap');
+      nameWrap.appendChild(createCategoryBadgeEl(item.category, 'sm'));
+      nameWrap.appendChild(createEl('span', 'budget-cat-name', item.category));
+      const amtText = item.hasLimit
+        ? `${fmtAmt(item.spent)} / ${fmtAmt(item.limit)}`
+        : fmtAmt(item.spent);
+      top.append(nameWrap, createEl('span', 'budget-cat-amt tabular', amtText));
+      row.appendChild(top);
+
+      if (item.hasLimit) {
+        const track = createEl('span', 'budget-progress-track is-thin');
+        const fill = createEl('span', `budget-progress-fill is-${item.severity}`);
+        fill.style.width = `${Math.max(0, Math.min(100, item.pct))}%`;
+        track.appendChild(fill);
+        row.appendChild(track);
+
+        const sub = createEl('div', 'budget-cat-sub tabular');
+        const statusCls =
+          item.severity === 'over' ? 'is-over' : item.severity === 'warn' ? 'is-warn' : '';
+        const statusText =
+          item.remaining < 0
+            ? `超支 ${fmtAmt(item.remaining)}`
+            : `剩餘 ${fmtAmt(item.remaining)}`;
+        sub.append(
+          createEl('span', statusCls, `${item.pct}%`),
+          createEl('span', statusCls, statusText),
+        );
+        row.appendChild(sub);
+      } else {
+        const sub = createEl('div', 'budget-cat-sub tabular');
+        sub.append(createEl('span', '', '未設上限'), createEl('span', '', `${item.transactions.length} 筆`));
+        row.appendChild(sub);
+      }
+
+      row.addEventListener('click', () => {
+        state.budgetExpandedCat = isExpanded ? null : item.category;
+        renderBudgetView(view);
+      });
+      wrap.appendChild(row);
+
+      if (isExpanded && item.transactions.length > 0) {
+        const txBox = createEl('div', 'budget-cat-txs');
+        for (const tx of item.transactions.slice(0, 12)) {
+          const txRow = createEl('div', 'budget-cat-tx-row');
+          const label = tx.merchant ? `${tx.date.slice(5)} · ${tx.merchant}` : `${tx.date.slice(5)} · ${tx.category}`;
+          txRow.append(
+            createEl('span', '', label),
+            createEl('span', 'tabular', formatExpenseAmount(tx.amount)),
+          );
+          txBox.appendChild(txRow);
+        }
+        wrap.appendChild(txBox);
+      }
+      els.budgetCatList.appendChild(wrap);
+    }
+  }
+
+  function updateBudgetCatSumHint() {
+    if (!els.budgetCatSumHint || !els.budgetCatInputs) return;
+    let sum = 0;
+    for (const input of els.budgetCatInputs.querySelectorAll('input[data-budget-cat]')) {
+      const val = Math.max(0, Math.round(Number(input.value) || 0));
+      sum += val;
+    }
+    els.budgetCatSumHint.textContent = sum > 0 ? `分類加總 NT$ ${formatCurrency(sum)}` : '未設定';
+  }
+
+  function openBudgetModal() {
+    if (!els.budgetModal || !els.budgetCatInputs) return;
+    const catalogs = store.getCatalogs();
+    const cfg = store.getLedgerBudget(state.activeLedger);
+    if (els.budgetModalTitle) {
+      els.budgetModalTitle.textContent = `編輯「${state.activeLedger}」預算`;
+    }
+    if (els.budgetTotalInput) {
+      els.budgetTotalInput.value = cfg.monthlyTotal > 0 ? String(cfg.monthlyTotal) : '';
+    }
+    els.budgetCatInputs.replaceChildren();
+    for (const cat of catalogs.expenseCategories) {
+      const row = createEl('label', 'budget-cat-input-row');
+      const lbl = createEl('span', 'budget-cat-input-label');
+      lbl.append(createCategoryBadgeEl(cat, 'sm'), createEl('span', '', cat));
+      const input = createEl('input', 'text-input tabular');
+      input.type = 'number';
+      input.inputMode = 'numeric';
+      input.min = '0';
+      input.max = '99999999';
+      input.step = '1';
+      input.dataset.budgetCat = cat;
+      input.placeholder = '不限';
+      input.value = cfg.categories[cat] > 0 ? String(cfg.categories[cat]) : '';
+      input.addEventListener('input', updateBudgetCatSumHint);
+      row.append(lbl, input);
+      els.budgetCatInputs.appendChild(row);
+    }
+    updateBudgetCatSumHint();
+    if (els.budgetSheetPanel) els.budgetSheetPanel.style.transform = '';
+    els.budgetModal.hidden = false;
+  }
+
+  function closeBudgetModal() {
+    if (!els.budgetModal || els.budgetModal.hidden) return;
+    els.budgetModal.hidden = true;
   }
 
   async function confirmAndDeleteTransaction(
@@ -8841,8 +9344,9 @@ function initBrowserApp() {
     let dragging = false;
 
     const calcTabProgress = (clientX) => {
-      const halfW = Math.max(48, els.glassTabs.clientWidth / 2);
-      return Math.max(0, Math.min(1, anchorPage + (clientX - startX) / halfW));
+      const maxPage = MAIN_TABS.length - 1;
+      const slotW = Math.max(40, els.glassTabs.clientWidth / MAIN_TABS.length);
+      return Math.max(0, Math.min(maxPage, anchorPage + (clientX - startX) / slotW));
     };
 
     const detachWindowListeners = () => {
@@ -8862,10 +9366,11 @@ function initBrowserApp() {
         return;
       }
       dragging = false;
+      const maxPage = MAIN_TABS.length - 1;
       const progress = calcTabProgress(lastX);
-      let target = progress >= 0.5 ? 1 : 0;
-      if (vx >= 0.3) target = 1;
-      else if (vx <= -0.3) target = 0;
+      let target = Math.max(0, Math.min(maxPage, Math.round(progress)));
+      if (vx >= 0.3) target = Math.min(maxPage, anchorPage + 1);
+      else if (vx <= -0.3) target = Math.max(0, anchorPage - 1);
       goToPage(target);
       window.setTimeout(() => {
         state.suppressTabClick = false;
@@ -8876,13 +9381,16 @@ function initBrowserApp() {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
       const pressedBtn = e.target.closest('.glass-tab-btn');
       const rect = els.glassTabs.getBoundingClientRect();
+      const maxPage = MAIN_TABS.length - 1;
       const pressedTab = pressedBtn
-        ? pressedBtn.dataset.tab === 'analytics'
-          ? 1
-          : 0
-        : e.clientX - rect.left >= rect.width / 2
-        ? 1
-        : 0;
+        ? Math.max(0, MAIN_TABS.indexOf(pressedBtn.dataset.tab))
+        : Math.max(
+            0,
+            Math.min(
+              maxPage,
+              Math.floor(((e.clientX - rect.left) / Math.max(1, rect.width)) * MAIN_TABS.length),
+            ),
+          );
       startX = e.clientX;
       lastX = e.clientX;
       lastTime = performance.now();
@@ -8999,10 +9507,11 @@ function initBrowserApp() {
       lastX = e.clientX;
       lastTime = now;
 
+      const maxPage = MAIN_TABS.length - 1;
       const width = Math.max(200, els.pagerViewport.clientWidth || 390);
       let progress = state.currentPage - dx / width;
       if (progress < 0) progress *= 0.25;
-      else if (progress > 1) progress = 1 + (progress - 1) * 0.25;
+      else if (progress > maxPage) progress = maxPage + (progress - maxPage) * 0.25;
       setPagerProgress(progress, true);
     });
 
@@ -9017,6 +9526,7 @@ function initBrowserApp() {
         deltaX: lastX - startX,
         viewportWidth: width,
         velocityX: vx,
+        pageCount: MAIN_TABS.length,
       });
       goToPage(target);
     };
@@ -9615,6 +10125,7 @@ function initBrowserApp() {
     else if (state.ledgerPopoverOpen) closeLedgerPopover();
     else if (!els.editModal.hidden) closeEditSheet();
     else if (!els.settingsModal.hidden) closeSettingsSheet();
+    else if (els.budgetModal && !els.budgetModal.hidden) closeBudgetModal();
     else if (els.searchModal && !els.searchModal.hidden) closeSearchSheet();
   });
 
@@ -10054,8 +10565,87 @@ function initBrowserApp() {
       { passive: true },
     );
   }
+  if (els.ledgerBudgetStrip) {
+    els.ledgerBudgetStrip.addEventListener('click', () => switchTab('budget'));
+  }
+  if (els.budgetEditBtn) {
+    els.budgetEditBtn.addEventListener('click', openBudgetModal);
+  }
+  if (els.budgetCancelBtn) {
+    els.budgetCancelBtn.addEventListener('click', closeBudgetModal);
+  }
+  if (els.budgetModal) {
+    els.budgetModal.addEventListener('click', (e) => {
+      if (e.target === els.budgetModal) closeBudgetModal();
+    });
+  }
+  if (els.budgetSaveBtn) {
+    els.budgetSaveBtn.addEventListener('click', () => {
+      if (els.budgetForm) {
+        if (typeof els.budgetForm.requestSubmit === 'function') {
+          els.budgetForm.requestSubmit();
+        } else {
+          els.budgetForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        }
+      }
+    });
+  }
+  if (els.budgetForm) {
+    els.budgetForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const monthlyTotal = Math.max(0, Math.round(Number(els.budgetTotalInput?.value) || 0));
+      const categories = {};
+      if (els.budgetCatInputs) {
+        for (const input of els.budgetCatInputs.querySelectorAll('input[data-budget-cat]')) {
+          const cat = input.dataset.budgetCat;
+          const amt = Math.max(0, Math.round(Number(input.value) || 0));
+          if (cat && amt > 0) categories[cat] = amt;
+        }
+      }
+      store.saveLedgerBudget(state.activeLedger, { monthlyTotal, categories });
+      closeBudgetModal();
+      renderAll();
+      showToast(`已儲存「${state.activeLedger}」預算`);
+      void runBackgroundSync();
+    });
+  }
+  if (els.budgetClearBtn) {
+    els.budgetClearBtn.addEventListener('click', async () => {
+      const confirmed = await openConfirmDialog({
+        title: `清除「${state.activeLedger}」所有預算？`,
+        message: '清除後將不再顯示此帳本的預算上限與進度條（歷史交易紀錄會保留）。',
+        confirmLabel: '清除',
+        danger: true,
+      });
+      if (!confirmed) return;
+      store.clearLedgerBudget(state.activeLedger);
+      closeBudgetModal();
+      renderAll();
+      showToast(`已清除「${state.activeLedger}」預算`);
+      void runBackgroundSync();
+    });
+  }
+  if (els.budgetSheetGrab && els.budgetSheetPanel) {
+    attachSheetDrag(
+      els.budgetSheetGrab,
+      els.budgetSheetPanel,
+      closeBudgetModal,
+      null,
+      { fullPanel: true },
+    );
+  }
   if (els.viewAnalytics) {
     els.viewAnalytics.addEventListener(
+      'scroll',
+      () => {
+        closeAllOpenSwipeRows();
+        syncHeaderCollapse();
+      },
+      { passive: true },
+    );
+  }
+  if (els.viewBudget) {
+    els.viewBudget.addEventListener(
       'scroll',
       () => {
         closeAllOpenSwipeRows();

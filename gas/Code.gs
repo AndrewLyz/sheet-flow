@@ -633,6 +633,32 @@ function sanitizeSkippedRecurringIds_(list) {
   return result.length > 500 ? result.slice(result.length - 500) : result;
 }
 
+function sanitizeBudgetsMap_(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const result = {};
+  const ledgerKeys = Object.keys(raw);
+  for (var i = 0; i < ledgerKeys.length; i++) {
+    const ledgerName = String(ledgerKeys[i] || '').trim().slice(0, 30);
+    if (!ledgerName) continue;
+    const entry = raw[ledgerKeys[i]];
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const monthlyTotal = Math.max(0, Math.round(Number(entry.monthlyTotal) || 0));
+    const categories = {};
+    if (entry.categories && typeof entry.categories === 'object' && !Array.isArray(entry.categories)) {
+      const catKeys = Object.keys(entry.categories);
+      for (var j = 0; j < catKeys.length; j++) {
+        const catName = String(catKeys[j] || '').trim().slice(0, 30);
+        const amt = Math.max(0, Math.round(Number(entry.categories[catKeys[j]]) || 0));
+        if (catName && amt > 0) categories[catName] = amt;
+      }
+    }
+    if (monthlyTotal > 0 || Object.keys(categories).length > 0) {
+      result[ledgerName] = { monthlyTotal: monthlyTotal, categories: categories };
+    }
+  }
+  return result;
+}
+
 function readSettingsCatalogs_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = ss.getSheetByName(SETTINGS_SHEET_NAME);
@@ -657,6 +683,7 @@ function readSettingsCatalogs_() {
         hiddenMerchantNotes: sanitizeMerchantNotesMap_(parsed.hiddenMerchantNotes),
         recurringRules: sanitizeRecurringRules_(parsed.recurringRules),
         skippedRecurringIds: sanitizeSkippedRecurringIds_(parsed.skippedRecurringIds),
+        budgets: sanitizeBudgetsMap_(parsed.budgets),
         updatedAt: String(parsed.updatedAt || rows[i][2] || ''),
       };
     } catch (_) {
@@ -694,6 +721,10 @@ function handleSaveSettings_(payload, syncTime) {
         existing.skippedRecurringIds.concat(incoming.skippedRecurringIds),
       )
     : sanitizeSkippedRecurringIds_(existing.skippedRecurringIds);
+  const budgets =
+    incoming.budgets && typeof incoming.budgets === 'object' && !Array.isArray(incoming.budgets)
+      ? sanitizeBudgetsMap_(incoming.budgets)
+      : sanitizeBudgetsMap_(existing.budgets);
   if (!expenseCategories || !incomeCategories || !paymentMethods) {
     return {
       ok: false,
@@ -716,6 +747,7 @@ function handleSaveSettings_(payload, syncTime) {
     hiddenMerchantNotes: hiddenMerchantNotes,
     recurringRules: recurringRules,
     skippedRecurringIds: skippedRecurringIds,
+    budgets: budgets,
     updatedAt: updatedAt,
   });
 

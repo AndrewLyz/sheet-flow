@@ -13,6 +13,7 @@ import {
   toggleMerchantChipValue,
   resolveHeaderMonthSwipe,
   resolveCalendarSwipeStep,
+  computeBudgetModel,
   formatLocalDate,
   formatCurrency,
   validateGasUrl,
@@ -4539,4 +4540,130 @@ test('Slice AQ: resolveCalendarSwipeStep resolves distance threshold, flick velo
   assert.equal(resolveCalendarSwipeStep({ deltaX: -18, viewportWidth: 300, velocityX: -0.6 }), 1);
   assert.equal(resolveCalendarSwipeStep({ deltaX: 18, viewportWidth: 300, velocityX: 0.6 }), -1);
   assert.equal(resolveCalendarSwipeStep({ deltaX: 0, viewportWidth: 300, velocityX: 0 }), 0);
+});
+
+test('Slice AR: budget model, per-ledger CRUD, cascade, GAS sync, and 3-tab swipe/droplet math', async () => {
+  // 1. Explicit total vs auto-sum fallback, severity levels, daily allowance, and sorting
+  const model = computeBudgetModel({
+    month: '2026-12',
+    ledger: '總帳本',
+    budgetConfig: {
+      monthlyTotal: 0, // omit explicit total -> auto-sum categories (3000 + 2000 + 1000 = 6000)
+      categories: { 飲食: 3000, 交通: 2000, 個人打理: 1000 },
+    },
+    expenseCategories: ['飲食', '交通', '個人打理', '居住日用'],
+    transactions: [
+      { id: 't1', date: '2026-12-01', type: '支出', category: '個人打理', amount: 1200 }, // 120% over
+      { id: 't2', date: '2026-12-02', type: '支出', category: '飲食', amount: 2550 }, // 85% warn
+      { id: 't3', date: '2026-12-03', type: '支出', category: '交通', amount: 500 }, // 25% ok
+      { id: 't4', date: '2026-12-04', type: '支出', category: '居住日用', amount: 800 }, // unbudgeted
+      { id: 't5', date: '2026-12-05', type: '收入', category: '薪資', amount: 30000 }, // income ignored
+    ],
+    todayIso: '2026-12-19',
+  });
+  assert.equal(model.hasBudget, true);
+  assert.equal(model.totalLimit, 6000);
+  assert.equal(model.totalSource, 'sum');
+  assert.equal(model.totalSpent, 5050);
+  assert.equal(model.remaining, 950);
+  assert.equal(model.pct, 84);
+  assert.equal(model.severity, 'warn');
+  assert.equal(model.isCurrentMonth, true);
+  assert.equal(model.remainingDays, 13); // 31 - 19 + 1
+  assert.equal(model.dailyAllowance, Math.floor(950 / 13));
+  assert.deepEqual(
+    model.categories.map((c) => c.category),
+    ['個人打理', '飲食', '交通', '居住日用'],
+  );
+  assert.equal(model.categories[0].severity, 'over');
+  assert.equal(model.categories[1].severity, 'warn');
+  assert.equal(model.categories[2].severity, 'ok');
+  assert.equal(model.categories[3].hasLimit, false);
+
+  // Explicit monthlyTotal overrides auto-sum
+  const explicit = computeBudgetModel({
+    month: '2026-11',
+    ledger: '總帳本',
+    budgetConfig: { monthlyTotal: 10000, categories: { 飲食: 3000 } },
+    expenseCategories: ['飲食'],
+    transactions: [{ id: 't1', date: '2026-11-10', type: '支出', category: '飲食', amount: 2000 }],
+    todayIso: '2026-12-19',
+  });
+  assert.equal(explicit.totalLimit, 10000);
+  assert.equal(explicit.totalSource, 'explicit');
+  assert.equal(explicit.isCurrentMonth, false);
+  assert.equal(explicit.remainingDays, 0);
+  assert.equal(explicit.severity, 'ok');
+
+  // 2. Store per-ledger isolation, rename cascade, delete cleanup, and GAS sync
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage, clock: () => '2026-12-19T08:00:00Z' });
+  store.addCatalogItem('ledgers', '旅遊');
+  store.saveLedgerBudget('總帳本', { monthlyTotal: 15000, categories: { 飲食: 6000 } });
+  store.saveLedgerBudget('旅遊', { monthlyTotal: 8000, categories: { 交通: 3000 } });
+  assert.equal(store.getLedgerBudget('總帳本').monthlyTotal, 15000);
+  assert.equal(store.getLedgerBudget('旅遊').monthlyTotal, 8000);
+
+  // Category rename cascades into all ledger budgets
+  store.renameCatalogItem('expenseCategories', '飲食', '餐飲');
+  assert.equal(store.getLedgerBudget('總帳本').categories['飲食'], undefined);
+  assert.equal(store.getLedgerBudget('總帳本').categories['餐飲'], 6000);
+
+  // Ledger rename cascades budget key
+  store.renameCatalogItem('ledgers', '旅遊', '出國');
+  assert.equal(store.getLedgerBudget('旅遊').monthlyTotal, 0);
+  assert.equal(store.getLedgerBudget('出國').monthlyTotal, 8000);
+
+  // Ledger delete cleans up its budget
+  store.deleteCatalogItem('ledgers', '出國');
+  assert.equal(store.getCatalogs().budgets['出國'], undefined);
+
+  // GAS saveSettings sync includes budgets; older GAS omitting budgets preserves local
+  const posted = [];
+  store.saveConfig({
+    gasUrl: 'https://script.google.com/macros/s/AKfycbTest123/exec',
+    token: 'secret-token',
+  });
+  const engine = createSyncEngine({
+    store,
+    fetchImpl: async (_url, init) => {
+      const body = JSON.parse(init.body);
+      posted.push(body);
+      if (body.action === 'bulkRename') {
+        return { ok: true, json: async () => ({ ok: true, action: 'bulkRename', updatedRows: 0 }) };
+      }
+      return { ok: true, json: async () => ({ ok: true, action: 'saveSettings', updatedAt: '2026-12-19T08:05:00Z' }) };
+    },
+  });
+  const res = await engine.syncPending();
+  assert.equal(res.ok, true);
+  const saveBody = posted.find((p) => p.action === 'saveSettings');
+  assert.ok(saveBody);
+  assert.equal(saveBody.catalogs.budgets['總帳本'].monthlyTotal, 15000);
+
+  store.applyRemoteCatalogs(
+    {
+      ledgers: ['總帳本'],
+      expenseCategories: ['餐飲'],
+      incomeCategories: ['薪資'],
+      paymentMethods: ['現金'],
+      updatedAt: '2026-12-19T09:00:00Z',
+    },
+    { force: true },
+  );
+  assert.equal(store.getLedgerBudget('總帳本').monthlyTotal, 15000);
+
+  store.clearLedgerBudget('總帳本');
+  assert.equal(store.getLedgerBudget('總帳本').monthlyTotal, 0);
+
+  // 3. 3-tab swipe & droplet math
+  assert.equal(computeSwipeTargetPage({ currentPage: 0, deltaX: -120, viewportWidth: 390, pageCount: 3 }), 1);
+  assert.equal(computeSwipeTargetPage({ currentPage: 1, deltaX: -120, viewportWidth: 390, pageCount: 3 }), 2);
+  assert.equal(computeSwipeTargetPage({ currentPage: 2, deltaX: -120, viewportWidth: 390, pageCount: 3 }), 2);
+  assert.equal(computeSwipeTargetPage({ currentPage: 2, deltaX: 120, viewportWidth: 390, pageCount: 3 }), 1);
+  assert.equal(computeSwipeTargetPage({ currentPage: 1, deltaX: 120, viewportWidth: 390, pageCount: 3 }), 0);
+
+  const d3 = computeDropletVisualState({ x: 2, swell: 0, trackW: 260, trackH: 58, tabCount: 3 });
+  assert.ok(Math.abs(d3.curW - (260 - 8) / 3) < 0.01);
+  assert.ok(d3.lensLeft > 165);
 });

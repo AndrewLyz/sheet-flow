@@ -98,6 +98,15 @@
                   <button type="button" id="toggle-hide-expense" class="privacy-eye-btn" data-privacy-toggle="expense" aria-label="隱藏支出金額" aria-pressed="false"></button>
                 </div>
                 <strong id="summary-expense" class="hero-metric-val tabular">NT$ 0</strong>
+                <button type="button" id="ledger-budget-strip" class="ledger-budget-strip" hidden aria-label="檢視本月預算">
+                  <span class="ledger-budget-meta">
+                    <span id="ledger-budget-label">本月預算</span>
+                    <span id="ledger-budget-text" class="tabular"></span>
+                  </span>
+                  <span class="budget-progress-track is-thin" aria-hidden="true">
+                    <span id="ledger-budget-fill" class="budget-progress-fill is-ok"></span>
+                  </span>
+                </button>
               </div>
               <div class="summary-subpills">
                 <div class="strip-cell lg-glass">
@@ -211,6 +220,28 @@
               </div>
             </section>
           </section>
+
+          <!-- 頁面 2：每月預算 -->
+          <section id="view-budget" class="pager-page scroll-area" aria-label="每月預算">
+            <section id="budget-hero-card" class="budget-hero-card lg-glass" aria-label="本月總預算">
+              <div class="budget-hero-head">
+                <div class="budget-hero-title-wrap">
+                  <span class="budget-hero-label">每月總預算</span>
+                  <span id="budget-hero-source" class="budget-hero-source"></span>
+                </div>
+                <button type="button" id="budget-edit-btn" class="budget-edit-btn">編輯預算</button>
+              </div>
+              <div id="budget-hero-body" class="budget-hero-body"></div>
+            </section>
+
+            <section id="budget-categories-card" class="budget-categories-card lg-glass" aria-label="分類預算執行">
+              <div class="analytics-head">
+                <h2>分類預算</h2>
+                <span class="hint-text">點擊展開明細</span>
+              </div>
+              <div id="budget-cat-list" class="budget-cat-list"></div>
+            </section>
+          </section>
         </div>
       </div>
 
@@ -232,6 +263,12 @@
               <span class="tab-inner">
                 <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>
                 <span>分析</span>
+              </span>
+            </button>
+            <button type="button" class="glass-tab-btn" data-tab="budget" role="tab" aria-selected="false">
+              <span class="tab-inner">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/></svg>
+                <span>預算</span>
               </span>
             </button>
           </div>
@@ -531,7 +568,7 @@
               </section>
 
               <div class="version-footer">
-                <p id="app-version" class="app-version">SheetFlow v0.11.5.1</p>
+                <p id="app-version" class="app-version">SheetFlow v0.12.0.0</p>
                 <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
               </div>
             </div>
@@ -621,6 +658,41 @@
 
           <p id="recurring-form-error" class="sheet-error" role="alert" hidden></p>
           <button type="button" id="recurring-delete-btn" class="danger-row-btn recurring-delete-btn" hidden>刪除此固定規則（保留歷史明細）</button>
+        </form>
+      </section>
+    </div>
+
+    <!-- 預算設定彈窗 -->
+    <div id="budget-modal" class="modal-backdrop budget-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="budget-modal-title" hidden>
+      <section id="budget-sheet-panel" class="ios-sheet budget-sheet-panel lg-glass">
+        <div id="budget-sheet-grab" class="sheet-grab-area">
+          <span class="sheet-grabber" aria-hidden="true"></span>
+          <div class="sheet-nav">
+            <button type="button" id="budget-cancel-btn" class="sheet-nav-btn">取消</button>
+            <h3 id="budget-modal-title" class="sheet-title">編輯每月預算</h3>
+            <button type="button" id="budget-save-btn" class="sheet-nav-btn is-bold">儲存</button>
+          </div>
+        </div>
+
+        <form id="budget-form" class="sheet-body budget-form" novalidate>
+          <p id="budget-modal-subtitle" class="budget-modal-subtitle">設定後將自動套用至每個月（留空或填 0 代表不設上限）</p>
+
+          <section class="inset-group recurring-group">
+            <div class="settings-row">
+              <label class="settings-label" for="budget-total-input">每月總預算（NT$，選填）</label>
+              <input id="budget-total-input" type="number" inputmode="numeric" min="0" max="99999999" step="1" class="text-input tabular" placeholder="留空則自動加總下方分類預算">
+            </div>
+          </section>
+
+          <section class="inset-group recurring-group">
+            <div class="budget-cat-inputs-head">
+              <span class="settings-label">各支出分類預算（NT$）</span>
+              <span id="budget-cat-sum-hint" class="budget-cat-sum-hint tabular"></span>
+            </div>
+            <div id="budget-cat-inputs" class="budget-cat-inputs"></div>
+          </section>
+
+          <button type="button" id="budget-clear-btn" class="danger-link-btn">清除此帳本所有預算</button>
         </form>
       </section>
     </div>

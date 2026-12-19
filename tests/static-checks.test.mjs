@@ -84,7 +84,12 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.11.5.1'));
+  assert.ok(html.includes('SheetFlow v0.12.0.0'));
+  assert.ok(html.includes('id="view-budget"'));
+  assert.ok(html.includes('data-tab="budget"'));
+  assert.ok(html.includes('id="ledger-budget-strip"'));
+  assert.ok(html.includes('id="budget-modal"'));
+  assert.ok(html.includes('id="budget-form"'));
   assert.ok(html.includes('id="cal-days-viewport"'));
   assert.ok(html.includes('id="cal-days-track"'));
   assert.ok(html.includes('data-analytics-scope="custom"'));
@@ -223,7 +228,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(css.includes('.glass-tabs-track'));
   assert.match(
     css,
-    /\.glass-tabs\s*\{[^}]*flex:\s*0\s+0\s+auto;[^}]*width:\s*clamp\(196px,\s*56vw,\s*224px\)/s,
+    /\.glass-tabs\s*\{[^}]*flex:\s*0\s+0\s+auto;[^}]*width:\s*clamp\(238px,\s*68vw,\s*272px\)/s,
     '.glass-tabs must use compact clamp width instead of flex: 1',
   );
   assert.match(
@@ -410,6 +415,8 @@ test('Slice 6: gas/Code.gs implements setupSheet, LockService, token auth, ping,
   assert.ok(gs.includes('merchantNotes'));
   assert.ok(gs.includes('hiddenMerchantNotes'));
   assert.ok(gs.includes('recurringRules'));
+  assert.ok(gs.includes('sanitizeBudgetsMap_'));
+  assert.ok(gs.includes('budgets'));
   assert.ok(gs.includes('skippedRecurringIds'));
   assert.ok(gs.includes('ping'));
   assert.ok(gs.includes('list'));
