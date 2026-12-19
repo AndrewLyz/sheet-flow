@@ -421,6 +421,8 @@ test('Slice 6: gas/Code.gs implements setupSheet, LockService, token auth, ping,
   assert.ok(gs.includes('hiddenMerchantNotes'));
   assert.ok(gs.includes('recurringRules'));
   assert.ok(gs.includes('sanitizeBudgetsMap_'));
+  assert.ok(gs.includes('SETTINGS_KEYS'));
+  assert.ok(gs.includes('upsertSettingsRows_'));
   assert.ok(gs.includes('futureDefault'));
   assert.ok(gs.includes('budgets'));
   assert.ok(gs.includes('skippedRecurringIds'));

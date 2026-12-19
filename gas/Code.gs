@@ -700,38 +700,93 @@ function sanitizeBudgetsMap_(raw) {
   return result;
 }
 
+const SETTINGS_KEYS = {
+  catalogs: 'catalogs',
+  merchantNotes: 'merchantNotes',
+  recurring: 'recurring',
+  budgets: 'budgets',
+};
+
 function readSettingsCatalogs_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = ss.getSheetByName(SETTINGS_SHEET_NAME);
   if (!sheet || sheet.getLastRow() <= 1) return null;
 
   const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, SETTINGS_HEADERS.length).getValues();
+  const byKey = {};
   for (var i = 0; i < rows.length; i++) {
-    if (String(rows[i][0] || '').trim() !== 'catalogs') continue;
+    const key = String(rows[i][0] || '').trim();
+    if (!key) continue;
     try {
       const parsed = JSON.parse(String(rows[i][1] || ''));
-      if (!parsed || typeof parsed !== 'object') return null;
-      const ledgers = sanitizeLedgersList_(parsed.ledgers);
-      return {
-        ledgers: ledgers,
-        legacyLedger: DEFAULT_LEDGER_NAME,
-        expenseCategories: sanitizeCatalogList_(parsed.expenseCategories),
-        incomeCategories: sanitizeCatalogList_(parsed.incomeCategories),
-        paymentMethods: sanitizeCatalogList_(parsed.paymentMethods),
-        merchants: sanitizeMerchantList_(parsed.merchants),
-        hiddenMerchants: sanitizeMerchantList_(parsed.hiddenMerchants),
-        merchantNotes: sanitizeMerchantNotesMap_(parsed.merchantNotes),
-        hiddenMerchantNotes: sanitizeMerchantNotesMap_(parsed.hiddenMerchantNotes),
-        recurringRules: sanitizeRecurringRules_(parsed.recurringRules),
-        skippedRecurringIds: sanitizeSkippedRecurringIds_(parsed.skippedRecurringIds),
-        budgets: sanitizeBudgetsMap_(parsed.budgets),
-        updatedAt: String(parsed.updatedAt || rows[i][2] || ''),
-      };
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        byKey[key] = { parsed: parsed, updatedAt: String(rows[i][2] || '') };
+      }
     } catch (_) {
-      return null;
+      // 略過無法解析的列，避免單列損毀影響其他設定
     }
   }
-  return null;
+
+  const catalogRow = byKey[SETTINGS_KEYS.catalogs];
+  if (!catalogRow) return null;
+  const parsedCatalog = catalogRow.parsed;
+  const notesSource = byKey[SETTINGS_KEYS.merchantNotes]
+    ? byKey[SETTINGS_KEYS.merchantNotes].parsed
+    : parsedCatalog;
+  const recurringSource = byKey[SETTINGS_KEYS.recurring]
+    ? byKey[SETTINGS_KEYS.recurring].parsed
+    : parsedCatalog;
+  const budgetsSource = byKey[SETTINGS_KEYS.budgets]
+    ? byKey[SETTINGS_KEYS.budgets].parsed
+    : parsedCatalog.budgets;
+
+  const ledgers = sanitizeLedgersList_(parsedCatalog.ledgers);
+  return {
+    ledgers: ledgers,
+    legacyLedger: DEFAULT_LEDGER_NAME,
+    expenseCategories: sanitizeCatalogList_(parsedCatalog.expenseCategories),
+    incomeCategories: sanitizeCatalogList_(parsedCatalog.incomeCategories),
+    paymentMethods: sanitizeCatalogList_(parsedCatalog.paymentMethods),
+    merchants: sanitizeMerchantList_(parsedCatalog.merchants),
+    hiddenMerchants: sanitizeMerchantList_(parsedCatalog.hiddenMerchants),
+    merchantNotes: sanitizeMerchantNotesMap_(notesSource.merchantNotes),
+    hiddenMerchantNotes: sanitizeMerchantNotesMap_(notesSource.hiddenMerchantNotes),
+    recurringRules: sanitizeRecurringRules_(recurringSource.recurringRules),
+    skippedRecurringIds: sanitizeSkippedRecurringIds_(recurringSource.skippedRecurringIds),
+    budgets: sanitizeBudgetsMap_(budgetsSource),
+    updatedAt: String(parsedCatalog.updatedAt || catalogRow.updatedAt || ''),
+  };
+}
+
+function upsertSettingsRows_(sheet, entries, syncTime) {
+  const lastRow = sheet.getLastRow();
+  const rowByKey = {};
+  if (lastRow > 1) {
+    const keys = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+    for (var i = 0; i < keys.length; i++) {
+      const k = String(keys[i][0] || '').trim();
+      if (k && !(k in rowByKey)) {
+        rowByKey[k] = i + 2;
+      }
+    }
+  }
+
+  const toAppend = [];
+  for (var j = 0; j < entries.length; j++) {
+    const entry = entries[j];
+    const rowValues = [entry.key, JSON.stringify(entry.value), syncTime];
+    const targetRow = rowByKey[entry.key];
+    if (targetRow) {
+      sheet.getRange(targetRow, 1, 1, SETTINGS_HEADERS.length).setValues([rowValues]);
+    } else {
+      toAppend.push(rowValues);
+    }
+  }
+
+  if (toAppend.length > 0) {
+    const startRow = sheet.getLastRow() + 1;
+    sheet.getRange(startRow, 1, toAppend.length, SETTINGS_HEADERS.length).setValues(toAppend);
+  }
 }
 
 function handleSaveSettings_(payload, syncTime) {
@@ -757,11 +812,12 @@ function handleSaveSettings_(payload, syncTime) {
   const recurringRules = Array.isArray(incoming.recurringRules)
     ? sanitizeRecurringRules_(incoming.recurringRules)
     : sanitizeRecurringRules_(existing.recurringRules);
+  const existingSkipped = Array.isArray(existing.skippedRecurringIds)
+    ? existing.skippedRecurringIds
+    : [];
   const skippedRecurringIds = Array.isArray(incoming.skippedRecurringIds)
-    ? sanitizeSkippedRecurringIds_(
-        existing.skippedRecurringIds.concat(incoming.skippedRecurringIds),
-      )
-    : sanitizeSkippedRecurringIds_(existing.skippedRecurringIds);
+    ? sanitizeSkippedRecurringIds_(existingSkipped.concat(incoming.skippedRecurringIds))
+    : sanitizeSkippedRecurringIds_(existingSkipped);
   const budgets =
     incoming.budgets && typeof incoming.budgets === 'object' && !Array.isArray(incoming.budgets)
       ? sanitizeBudgetsMap_(incoming.budgets)
@@ -776,40 +832,45 @@ function handleSaveSettings_(payload, syncTime) {
 
   const sheet = ensureSettingsSheet_();
   const updatedAt = String(incoming.updatedAt || new Date().toISOString());
-  const serialized = JSON.stringify({
-    ledgers: ledgers,
-    legacyLedger: legacyLedger,
-    expenseCategories: expenseCategories,
-    incomeCategories: incomeCategories,
-    paymentMethods: paymentMethods,
-    merchants: merchants,
-    hiddenMerchants: hiddenMerchants,
-    merchantNotes: merchantNotes,
-    hiddenMerchantNotes: hiddenMerchantNotes,
-    recurringRules: recurringRules,
-    skippedRecurringIds: skippedRecurringIds,
-    budgets: budgets,
-    updatedAt: updatedAt,
-  });
 
-  const lastRow = sheet.getLastRow();
-  let targetRow = -1;
-  if (lastRow > 1) {
-    const keys = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
-    for (var i = 0; i < keys.length; i++) {
-      if (String(keys[i][0] || '').trim() === 'catalogs') {
-        targetRow = i + 2;
-        break;
-      }
-    }
-  }
-
-  const rowValues = ['catalogs', serialized, syncTime];
-  if (targetRow === -1) {
-    sheet.getRange(lastRow + 1, 1, 1, SETTINGS_HEADERS.length).setValues([rowValues]);
-  } else {
-    sheet.getRange(targetRow, 1, 1, SETTINGS_HEADERS.length).setValues([rowValues]);
-  }
+  // 拆分為 4 個獨立 Key，各自享有 Google Sheets 單格 50,000 字元上限，並自動遷移舊版單格資料
+  upsertSettingsRows_(
+    sheet,
+    [
+      {
+        key: SETTINGS_KEYS.catalogs,
+        value: {
+          ledgers: ledgers,
+          legacyLedger: legacyLedger,
+          expenseCategories: expenseCategories,
+          incomeCategories: incomeCategories,
+          paymentMethods: paymentMethods,
+          merchants: merchants,
+          hiddenMerchants: hiddenMerchants,
+          updatedAt: updatedAt,
+        },
+      },
+      {
+        key: SETTINGS_KEYS.merchantNotes,
+        value: {
+          merchantNotes: merchantNotes,
+          hiddenMerchantNotes: hiddenMerchantNotes,
+        },
+      },
+      {
+        key: SETTINGS_KEYS.recurring,
+        value: {
+          recurringRules: recurringRules,
+          skippedRecurringIds: skippedRecurringIds,
+        },
+      },
+      {
+        key: SETTINGS_KEYS.budgets,
+        value: budgets,
+      },
+    ],
+    syncTime,
+  );
 
   return {
     ok: true,
