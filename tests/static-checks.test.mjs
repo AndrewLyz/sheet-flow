@@ -84,7 +84,9 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.12.0.0'));
+  assert.ok(html.includes('SheetFlow v0.12.0.1'));
+  assert.ok(html.includes('id="budget-modal" class="sheet-backdrop budget-backdrop"'));
+  assert.ok(html.includes('id="budget-sheet-panel" class="sheet-panel sheet-panel-budget"'));
   assert.ok(html.includes('id="view-budget"'));
   assert.ok(html.includes('data-tab="budget"'));
   assert.ok(html.includes('id="ledger-budget-strip"'));
