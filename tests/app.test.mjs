@@ -51,6 +51,9 @@ import {
   filterAndSummarizeSearchTransactions,
   getMaxDayForRecurringMonth,
   resolveMonthlyOccurrenceDate,
+  shiftIsoDate,
+  normalizeCustomDateRange,
+  resolveCustomRangePreset,
   computeDueRecurringOccurrences,
   computeNextRecurringOccurrenceDate,
   createLedgerStore,
@@ -4372,4 +4375,154 @@ test('Slice AO: recurring rules CRUD, idempotent auto-generation, delete-skip + 
     { force: true },
   );
   assert.equal(store.getRecurringRules().length, 1);
+});
+
+test('Slice AP: analytics custom date range helpers, store query, auto granularity, and bucket filtering', () => {
+  // shiftIsoDate across month, year, and leap-year boundaries
+  assert.equal(shiftIsoDate('2026-12-19', -29), '2026-11-20');
+  assert.equal(shiftIsoDate('2026-01-01', -1), '2025-12-31');
+  assert.equal(shiftIsoDate('2024-03-01', -1), '2024-02-29');
+  assert.equal(shiftIsoDate('2026-03-01', -1), '2026-02-28');
+
+  // normalizeCustomDateRange default (30d), auto-swap, prev range, granularity, and years
+  const def = normalizeCustomDateRange('', '', '2026-12-19');
+  assert.equal(def.startDate, '2026-11-20');
+  assert.equal(def.endDate, '2026-12-19');
+  assert.equal(def.dayCount, 30);
+  assert.equal(def.prevStartDate, '2026-10-21');
+  assert.equal(def.prevEndDate, '2026-11-19');
+  assert.equal(def.granularity, 'day');
+  assert.deepEqual(def.years, ['2026']);
+
+  const swapped = normalizeCustomDateRange('2026-12-15', '2026-12-01', '2026-12-19');
+  assert.equal(swapped.startDate, '2026-12-01');
+  assert.equal(swapped.endDate, '2026-12-15');
+  assert.equal(swapped.dayCount, 15);
+  assert.equal(swapped.prevStartDate, '2026-11-16');
+  assert.equal(swapped.prevEndDate, '2026-11-30');
+
+  const edge62 = normalizeCustomDateRange('2026-10-19', '2026-12-19', '2026-12-19');
+  assert.equal(edge62.dayCount, 62);
+  assert.equal(edge62.granularity, 'day');
+
+  const edge63 = normalizeCustomDateRange('2026-10-18', '2026-12-19', '2026-12-19');
+  assert.equal(edge63.dayCount, 63);
+  assert.equal(edge63.granularity, 'month');
+
+  const crossYear = normalizeCustomDateRange('2025-11-15', '2026-01-10', '2026-12-19');
+  assert.deepEqual(crossYear.years, ['2025', '2026']);
+
+  // resolveCustomRangePreset
+  assert.deepEqual(resolveCustomRangePreset('7d', '2026-12-19'), {
+    startDate: '2026-12-13',
+    endDate: '2026-12-19',
+  });
+  assert.deepEqual(resolveCustomRangePreset('30d', '2026-12-19'), {
+    startDate: '2026-11-20',
+    endDate: '2026-12-19',
+  });
+  assert.deepEqual(resolveCustomRangePreset('90d', '2026-12-19'), {
+    startDate: '2026-09-21',
+    endDate: '2026-12-19',
+  });
+  assert.deepEqual(resolveCustomRangePreset('ytd', '2026-12-19'), {
+    startDate: '2026-01-01',
+    endDate: '2026-12-19',
+  });
+
+  // store.getDateRangeView across multiple months and years + sub-ledger filtering
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({
+    storage,
+    clock: () => '2026-12-19T12:00:00Z',
+  });
+  store.addCatalogItem('ledgers', '旅遊');
+  store.applyRemoteYear('2025', [
+    { id: 'r1', date: '2025-12-20', type: '支出', category: '飲食', amount: 300, paymentMethod: '現金', ledger: '總帳本', merchant: '拉麵' },
+    { id: 'r2', date: '2025-12-10', type: '支出', category: '飲食', amount: 200, paymentMethod: '現金', ledger: '總帳本', merchant: '便當' },
+  ]);
+  store.applyRemoteYear('2026', [
+    { id: 'r3', date: '2026-01-05', type: '支出', category: '交通', amount: 500, paymentMethod: '信用卡', ledger: '旅遊', merchant: '高鐵' },
+    { id: 'r4', date: '2026-03-01', type: '支出', category: '飲食', amount: 400, paymentMethod: '現金', ledger: '總帳本', merchant: '火鍋' },
+  ]);
+  store.addTransaction({
+    date: '2026-01-08',
+    type: '收入',
+    category: '薪資',
+    amount: 3000,
+    paymentMethod: '轉帳',
+    ledger: '總帳本',
+    merchant: '公司',
+  });
+
+  const allView = store.getDateRangeView('2025-12-15', '2026-01-10', '總帳本');
+  assert.deepEqual(
+    allView.transactions.map((t) => t.id).filter((id) => id.startsWith('r')),
+    ['r3', 'r1'],
+  );
+  assert.equal(allView.totalExpense, 800);
+  assert.equal(allView.totalIncome, 3000);
+
+  const subView = store.getDateRangeView('2025-12-15', '2026-01-10', '旅遊');
+  assert.equal(subView.transactions.length, 1);
+  assert.equal(subView.totalExpense, 500);
+
+  // computeAnalyticsModel daily custom range (<= 62 days)
+  const dayModel = computeAnalyticsModel({
+    scope: 'custom',
+    customStart: '2026-12-01',
+    customEnd: '2026-12-15',
+    txType: '支出',
+    transactions: [
+      { id: 'd1', date: '2026-12-02', type: '支出', category: '飲食', amount: 300, paymentMethod: '現金', ledger: '總帳本' },
+      { id: 'd2', date: '2026-12-10', type: '支出', category: '交通', amount: 600, paymentMethod: '信用卡', ledger: '總帳本' },
+    ],
+    prevTransactions: [
+      { id: 'p1', date: '2026-11-20', type: '支出', category: '飲食', amount: 600, paymentMethod: '現金', ledger: '總帳本' },
+    ],
+    todayIso: '2026-12-19',
+  });
+  assert.equal(dayModel.timeSeries.granularity, 'day');
+  assert.equal(dayModel.timeSeries.buckets.length, 15);
+  assert.equal(dayModel.kpi.avgExpense, 60); // 900 / 15
+  assert.equal(dayModel.kpi.avgSubtitle, '共 15 天');
+  assert.equal(dayModel.kpi.comparison.hasBaseline, true);
+  assert.equal(dayModel.kpi.comparison.deltaAmount, 300);
+  assert.equal(dayModel.kpi.comparison.deltaPct, 50);
+
+  // computeAnalyticsModel monthly custom range (> 62 days)
+  const monthModel = computeAnalyticsModel({
+    scope: 'custom',
+    customStart: '2025-11-15',
+    customEnd: '2026-01-31',
+    txType: '支出',
+    transactions: [
+      { id: 'm1', date: '2025-11-20', type: '支出', category: '飲食', amount: 100, paymentMethod: '現金', ledger: '總帳本' },
+      { id: 'm2', date: '2026-01-05', type: '支出', category: '飲食', amount: 250, paymentMethod: '現金', ledger: '總帳本' },
+    ],
+    todayIso: '2026-12-19',
+  });
+  assert.equal(monthModel.timeSeries.granularity, 'month');
+  assert.deepEqual(
+    monthModel.timeSeries.buckets.map((b) => b.key),
+    ['2025-11', '2025-12', '2026-01'],
+  );
+  assert.equal(monthModel.timeSeries.buckets[0].tick, '25/11');
+  assert.equal(monthModel.timeSeries.buckets[2].tick, '26/1');
+
+  // filterAnalyticsTransactions works with both day and month buckets in custom scope
+  assert.equal(
+    filterAnalyticsTransactions(
+      [{ id: 'm1', date: '2025-11-20', type: '支出', category: '飲食', amount: 100 }],
+      { scope: 'custom', txType: '支出', selectedBucket: '2025-11' },
+    ).length,
+    1,
+  );
+  assert.equal(
+    filterAnalyticsTransactions(
+      [{ id: 'd1', date: '2026-12-02', type: '支出', category: '飲食', amount: 300 }],
+      { scope: 'custom', txType: '支出', selectedBucket: '2026-12-02' },
+    ).length,
+    1,
+  );
 });

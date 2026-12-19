@@ -120,12 +120,28 @@
             <div id="tx-groups" class="tx-groups"></div>
           </section>
 
-          <!-- 頁面 1：多維分析（本月 / 整年切換 + KPI + 圓環 + 時間趨勢 + Top 5 + 按需明細） -->
+          <!-- 頁面 1：多維分析（本月 / 整年 / 自訂切換 + KPI + 圓環 + 時間趨勢 + Top 5 + 按需明細） -->
           <section id="view-analytics" class="pager-page scroll-area" aria-label="多維帳務分析">
-            <div id="analytics-scope-seg" class="segmented analytics-scope-seg" data-index="0" style="--seg-count: 2;" role="tablist" aria-label="統計時間範圍">
+            <div id="analytics-scope-seg" class="segmented analytics-scope-seg" data-index="0" style="--seg-count: 3;" role="tablist" aria-label="統計時間範圍">
               <div class="segmented-thumb"></div>
               <button type="button" class="segmented-btn is-active" data-analytics-scope="month" role="tab" aria-selected="true">本月</button>
               <button type="button" class="segmented-btn" data-analytics-scope="year" role="tab" aria-selected="false">整年</button>
+              <button type="button" class="segmented-btn" data-analytics-scope="custom" role="tab" aria-selected="false">自訂</button>
+            </div>
+
+            <div id="analytics-custom-bar" class="analytics-custom-bar lg-glass" hidden>
+              <div class="analytics-custom-dates">
+                <button type="button" id="analytics-custom-start-btn" class="analytics-date-pill tabular" aria-haspopup="dialog" aria-expanded="false">2026/11/20</button>
+                <span class="analytics-custom-arrow" aria-hidden="true">→</span>
+                <button type="button" id="analytics-custom-end-btn" class="analytics-date-pill tabular" aria-haspopup="dialog" aria-expanded="false">2026/12/19</button>
+                <span id="analytics-custom-days" class="analytics-custom-days tabular">30 天</span>
+              </div>
+              <div class="analytics-preset-row" role="group" aria-label="常用區間快捷鍵">
+                <button type="button" class="analytics-preset-btn" data-analytics-preset="7d">近7天</button>
+                <button type="button" class="analytics-preset-btn is-active" data-analytics-preset="30d">近30天</button>
+                <button type="button" class="analytics-preset-btn" data-analytics-preset="90d">近90天</button>
+                <button type="button" class="analytics-preset-btn" data-analytics-preset="ytd">今年迄今</button>
+              </div>
             </div>
 
             <section id="analytics-kpi-grid" class="analytics-kpi-grid" aria-label="關鍵統計摘要"></section>
@@ -515,7 +531,7 @@
               </section>
 
               <div class="version-footer">
-                <p id="app-version" class="app-version">SheetFlow v0.11.4.1</p>
+                <p id="app-version" class="app-version">SheetFlow v0.11.5.0</p>
                 <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
               </div>
             </div>

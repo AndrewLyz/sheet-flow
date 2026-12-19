@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.11.4.1';
+export const APP_VERSION = '0.11.5.0';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -1226,17 +1226,29 @@ export function createLedgerStore({
     return resolved;
   }
 
-  function forEachEffectiveTransaction(visitor, { month = '', year = '' } = {}) {
+  function forEachEffectiveTransaction(visitor, { month = '', year = '', startDate = '', endDate = '' } = {}) {
     const queue = readQueue();
     const queueById = new Map(queue.map((item) => [item.id, item]));
     const cache = readRemoteCache();
+    const hasRange = Boolean(startDate && endDate);
     const prefix = month || year;
     const prefixLen = prefix.length;
-    const matchesPeriod = (entry) =>
-      !prefixLen || String(entry?.date || '').slice(0, prefixLen) === prefix;
+    const matchesPeriod = (entry) => {
+      const dateStr = String(entry?.date || '');
+      if (hasRange) {
+        return dateStr >= startDate && dateStr <= endDate;
+      }
+      return !prefixLen || dateStr.slice(0, prefixLen) === prefix;
+    };
 
     let rowSets;
-    if (month) {
+    if (hasRange) {
+      const startYm = startDate.slice(0, 7);
+      const endYm = endDate.slice(0, 7);
+      rowSets = Object.entries(cache)
+        .filter(([k]) => /^\d{4}-\d{2}$/.test(k) && k >= startYm && k <= endYm)
+        .map(([, rows]) => rows);
+    } else if (month) {
       rowSets = [Array.isArray(cache[month]) ? cache[month] : []];
     } else if (year) {
       const yearPrefix = `${year}-`;
@@ -2590,6 +2602,14 @@ export function createLedgerStore({
     return buildPeriodView({ year: String(year || '').slice(0, 4) }, ledger);
   }
 
+  function getDateRangeView(startDate, endDate, ledger = null) {
+    const normalized = normalizeCustomDateRange(startDate, endDate);
+    return buildPeriodView(
+      { startDate: normalized.startDate, endDate: normalized.endDate },
+      ledger,
+    );
+  }
+
   return {
     getConfig,
     hasValidConfig,
@@ -2646,6 +2666,7 @@ export function createLedgerStore({
     applyRemoteYear,
     getMonthView,
     getYearView,
+    getDateRangeView,
   };
 }
 
@@ -3551,12 +3572,93 @@ function resolveAnalyticsMerchant(tx) {
   return m || ANALYTICS_UNNAMED_MERCHANT;
 }
 
+function parseIsoDateUtc(isoDate) {
+  const [y, m, d] = String(isoDate || '').split('-').map(Number);
+  return Date.UTC(y || 2026, (m || 1) - 1, d || 1);
+}
+
 /**
- * 計算分析頁多維統計模型（支援本月 / 整年、支出 / 收入、分類 / 支付方式 / 帳本、時間節奏與 Top 5 店家）。
+ * 將 YYYY-MM-DD 日期依指定天數加減（跨月、跨年、閏年安全）。
+ */
+export function shiftIsoDate(isoDate, deltaDays) {
+  const clean = /^\d{4}-\d{2}-\d{2}$/.test(String(isoDate || ''))
+    ? String(isoDate)
+    : formatLocalDate(new Date());
+  const ms = parseIsoDateUtc(clean) + Math.trunc(Number(deltaDays) || 0) * 86400000;
+  const dt = new Date(ms);
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+}
+
+/**
+ * 正規化自訂分析日期區間（預設近 30 天，自動對調反向起迄日，計算等長前期區間、顆粒度與涵蓋年份）。
+ */
+export function normalizeCustomDateRange(
+  startDate = '',
+  endDate = '',
+  todayIso = formatLocalDate(new Date()),
+) {
+  const cleanToday = /^\d{4}-\d{2}-\d{2}$/.test(String(todayIso || ''))
+    ? String(todayIso)
+    : formatLocalDate(new Date());
+  const validStart = /^\d{4}-\d{2}-\d{2}$/.test(String(startDate || ''))
+    ? String(startDate)
+    : shiftIsoDate(cleanToday, -29);
+  const validEnd = /^\d{4}-\d{2}-\d{2}$/.test(String(endDate || ''))
+    ? String(endDate)
+    : cleanToday;
+  const start = validStart <= validEnd ? validStart : validEnd;
+  const end = validStart <= validEnd ? validEnd : validStart;
+  const dayCount = Math.max(
+    1,
+    Math.round((parseIsoDateUtc(end) - parseIsoDateUtc(start)) / 86400000) + 1,
+  );
+  const prevEndDate = shiftIsoDate(start, -1);
+  const prevStartDate = shiftIsoDate(prevEndDate, -(dayCount - 1));
+  const granularity = dayCount > 62 ? 'month' : 'day';
+  const startYear = Number(start.slice(0, 4));
+  const endYear = Number(end.slice(0, 4));
+  const years = [];
+  for (let y = startYear; y <= endYear; y += 1) {
+    years.push(String(y));
+  }
+  return {
+    startDate: start,
+    endDate: end,
+    dayCount,
+    prevStartDate,
+    prevEndDate,
+    granularity,
+    years,
+  };
+}
+
+/**
+ * 依快捷鍵代碼（7d / 30d / 90d / ytd）解析起迄日期。
+ */
+export function resolveCustomRangePreset(preset, todayIso = formatLocalDate(new Date())) {
+  const cleanToday = /^\d{4}-\d{2}-\d{2}$/.test(String(todayIso || ''))
+    ? String(todayIso)
+    : formatLocalDate(new Date());
+  if (preset === '7d') {
+    return { startDate: shiftIsoDate(cleanToday, -6), endDate: cleanToday };
+  }
+  if (preset === '90d') {
+    return { startDate: shiftIsoDate(cleanToday, -89), endDate: cleanToday };
+  }
+  if (preset === 'ytd') {
+    return { startDate: `${cleanToday.slice(0, 4)}-01-01`, endDate: cleanToday };
+  }
+  return { startDate: shiftIsoDate(cleanToday, -29), endDate: cleanToday };
+}
+
+/**
+ * 計算分析頁多維統計模型（支援本月 / 整年 / 自訂、支出 / 收入、分類 / 支付方式 / 帳本、時間節奏與 Top 5 店家）。
  */
 export function computeAnalyticsModel({
   scope = 'month',
   periodKey = '',
+  customStart = '',
+  customEnd = '',
   txType = TX_TYPE.expense,
   dimension = 'category',
   selectedDimKey = null,
@@ -3564,7 +3666,7 @@ export function computeAnalyticsModel({
   prevTransactions = [],
   todayIso = formatLocalDate(new Date()),
 } = {}) {
-  const safeScope = scope === 'year' ? 'year' : 'month';
+  const safeScope = scope === 'year' ? 'year' : scope === 'custom' ? 'custom' : 'month';
   const safeType = txType === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
   const safeDim = ['category', 'payment', 'ledger'].includes(dimension) ? dimension : 'category';
   const cleanSelectedDimKey =
@@ -3607,6 +3709,11 @@ export function computeAnalyticsModel({
     ? periodKey
     : cleanToday.slice(0, 7);
 
+  const customRange =
+    safeScope === 'custom' ? normalizeCustomDateRange(customStart, customEnd, cleanToday) : null;
+  const granularity =
+    safeScope === 'year' ? 'month' : safeScope === 'custom' ? customRange.granularity : 'day';
+
   let avgDivisor = 1;
   let avgSubtitle = '';
   let monthBucketCount = 30;
@@ -3617,6 +3724,9 @@ export function computeAnalyticsModel({
         : 12;
     avgDivisor = monthsElapsed;
     avgSubtitle = monthsElapsed < 12 ? `已累積 ${monthsElapsed} 個月` : '12 個月平均';
+  } else if (safeScope === 'custom') {
+    avgDivisor = customRange.dayCount;
+    avgSubtitle = `共 ${customRange.dayCount} 天`;
   } else {
     const [yNum, mNum] = cleanMonth.split('-').map(Number);
     const daysInMonth = new Date(yNum, mNum, 0).getDate();
@@ -3655,11 +3765,11 @@ export function computeAnalyticsModel({
       percentage: scopedTotal > 0 ? Math.round((item.amount / scopedTotal) * 1000) / 10 : 0,
     }));
 
-  // Time buckets (12 months in year mode; elapsed days in month mode)
+  // Time buckets (12 months in year mode; elapsed days in month mode; auto day/month in custom mode)
   const bucketTotals = new Map();
   for (const tx of scopedList) {
     const dateStr = String(tx.date || '');
-    const key = safeScope === 'year' ? dateStr.slice(0, 7) : dateStr.slice(0, 10);
+    const key = granularity === 'month' ? dateStr.slice(0, 7) : dateStr.slice(0, 10);
     if (!key) continue;
     const cur = bucketTotals.get(key) || { total: 0, count: 0 };
     cur.total += tx.amount;
@@ -3678,6 +3788,51 @@ export function computeAnalyticsModel({
         tick: String(m),
         shortLabel: `${m}月`,
         fullLabel: `${cleanYear}年 ${m}月`,
+        total: agg.total,
+        count: agg.count,
+      });
+    }
+  } else if (safeScope === 'custom' && granularity === 'month') {
+    const multiYear = customRange.years.length > 1;
+    const [sy, sm] = customRange.startDate.slice(0, 7).split('-').map(Number);
+    const [ey, em] = customRange.endDate.slice(0, 7).split('-').map(Number);
+    let cy = sy;
+    let cm = sm;
+    let idx = 0;
+    while (cy < ey || (cy === ey && cm <= em)) {
+      const key = `${cy}-${String(cm).padStart(2, '0')}`;
+      const agg = bucketTotals.get(key) || { total: 0, count: 0 };
+      const tickLabel = multiYear ? `${String(cy).slice(2)}/${cm}` : `${cm}月`;
+      buckets.push({
+        key,
+        num: idx + 1,
+        tick: tickLabel,
+        shortLabel: tickLabel,
+        fullLabel: `${cy}年 ${cm}月`,
+        total: agg.total,
+        count: agg.count,
+      });
+      cm += 1;
+      if (cm > 12) {
+        cm = 1;
+        cy += 1;
+      }
+      idx += 1;
+    }
+  } else if (safeScope === 'custom') {
+    const tickStep = Math.max(1, Math.ceil(customRange.dayCount / 6));
+    for (let i = 0; i < customRange.dayCount; i += 1) {
+      const key = shiftIsoDate(customRange.startDate, i);
+      const mNum = Number(key.slice(5, 7));
+      const dNum = Number(key.slice(8, 10));
+      const agg = bucketTotals.get(key) || { total: 0, count: 0 };
+      const isEdge = i === 0 || i === customRange.dayCount - 1;
+      buckets.push({
+        key,
+        num: dNum,
+        tick: isEdge || i % tickStep === 0 ? `${mNum}/${dNum}` : '',
+        shortLabel: `${mNum}/${dNum}`,
+        fullLabel: `${mNum}月${dNum}日`,
         total: agg.total,
         count: agg.count,
       });
@@ -3758,6 +3913,7 @@ export function computeAnalyticsModel({
   return {
     scope: safeScope,
     periodKey,
+    customRange,
     txType: safeType,
     dimension: safeDim,
     selectedDimKey: cleanSelectedDimKey,
@@ -3780,6 +3936,7 @@ export function computeAnalyticsModel({
     },
     breakdown,
     timeSeries: {
+      granularity,
       buckets,
       avgTotal: avgBucketTotal,
       maxTotal,
@@ -3817,10 +3974,10 @@ export function filterAnalyticsTransactions(
     }
     if (selectedBucket) {
       const dateStr = String(tx.date || '');
-      const matchesBucket =
-        scope === 'year'
-          ? dateStr.slice(0, 7) === selectedBucket
-          : dateStr.slice(0, 10) === selectedBucket;
+      const isMonthBucket = selectedBucket.length === 7;
+      const matchesBucket = isMonthBucket
+        ? dateStr.slice(0, 7) === selectedBucket
+        : dateStr.slice(0, 10) === selectedBucket;
       if (!matchesBucket) return false;
     }
     if (selectedMerchant && resolveAnalyticsMerchant(tx) !== selectedMerchant) {
@@ -4951,6 +5108,8 @@ function initBrowserApp() {
     'merchants',
   ];
   const SETTINGS_TAB_ORDER = ['connection', 'catalogs', 'recurring', 'about'];
+  const ANALYTICS_SCOPE_ORDER = ['month', 'year', 'custom'];
+  const defaultCustomRange = resolveCustomRangePreset('30d', formatLocalDate(new Date()));
 
   const state = {
     activeTab: 'ledger', // 'ledger' | 'analytics'
@@ -4958,7 +5117,10 @@ function initBrowserApp() {
     selectedMonth: formatLocalDate(new Date()).slice(0, 7),
     activeLedger: store.getActiveLedger(),
     ledgerPopoverOpen: false,
-    analyticsScope: 'month', // 'month' | 'year'
+    analyticsScope: 'month', // 'month' | 'year' | 'custom'
+    analyticsCustomStart: defaultCustomRange.startDate,
+    analyticsCustomEnd: defaultCustomRange.endDate,
+    analyticsCustomPreset: '30d',
     analyticsType: TX_TYPE.expense,
     analyticsDim: 'category', // 'category' | 'payment' | 'ledger'
     analyticsSelectedDim: null,
@@ -5051,6 +5213,11 @@ function initBrowserApp() {
     viewAnalytics: document.getElementById('view-analytics'),
     analyticsScopeSeg: document.getElementById('analytics-scope-seg'),
     analyticsScopeBtns: Array.from(document.querySelectorAll('[data-analytics-scope]')),
+    analyticsCustomBar: document.getElementById('analytics-custom-bar'),
+    analyticsCustomStartBtn: document.getElementById('analytics-custom-start-btn'),
+    analyticsCustomEndBtn: document.getElementById('analytics-custom-end-btn'),
+    analyticsCustomDays: document.getElementById('analytics-custom-days'),
+    analyticsPresetBtns: Array.from(document.querySelectorAll('[data-analytics-preset]')),
     analyticsKpiGrid: document.getElementById('analytics-kpi-grid'),
     analyticsCard: document.getElementById('analytics-card'),
     analyticsDonutTitle: document.getElementById('analytics-donut-title'),
@@ -5590,11 +5757,36 @@ function initBrowserApp() {
 
   function syncAnalyticsSegmentedUi() {
     if (els.analyticsScopeSeg) {
-      els.analyticsScopeSeg.dataset.index = state.analyticsScope === 'year' ? '1' : '0';
+      const scopeIdx = Math.max(0, ANALYTICS_SCOPE_ORDER.indexOf(state.analyticsScope));
+      els.analyticsScopeSeg.dataset.index = String(scopeIdx);
       for (const btn of els.analyticsScopeBtns) {
         const active = btn.dataset.analyticsScope === state.analyticsScope;
         btn.classList.toggle('is-active', active);
         btn.setAttribute('aria-selected', String(active));
+      }
+    }
+    if (els.analyticsCustomBar) {
+      const isCustom = state.analyticsScope === 'custom';
+      els.analyticsCustomBar.hidden = !isCustom;
+      if (isCustom) {
+        const range = normalizeCustomDateRange(
+          state.analyticsCustomStart,
+          state.analyticsCustomEnd,
+        );
+        if (els.analyticsCustomStartBtn) {
+          els.analyticsCustomStartBtn.textContent = range.startDate.replace(/-/g, '/');
+        }
+        if (els.analyticsCustomEndBtn) {
+          els.analyticsCustomEndBtn.textContent = range.endDate.replace(/-/g, '/');
+        }
+        if (els.analyticsCustomDays) {
+          els.analyticsCustomDays.textContent = `${range.dayCount} 天`;
+        }
+        for (const btn of els.analyticsPresetBtns) {
+          const active = btn.dataset.analyticsPreset === state.analyticsCustomPreset;
+          btn.classList.toggle('is-active', active);
+          btn.setAttribute('aria-pressed', String(active));
+        }
       }
     }
     if (els.analyticsTypeSeg) {
@@ -5619,6 +5811,24 @@ function initBrowserApp() {
   function getAnalyticsViewData() {
     const selectedYear = state.selectedMonth.slice(0, 4);
     const isYear = state.analyticsScope === 'year';
+    const isCustom = state.analyticsScope === 'custom';
+    if (isCustom) {
+      const customRange = normalizeCustomDateRange(
+        state.analyticsCustomStart,
+        state.analyticsCustomEnd,
+      );
+      const currentView = store.getDateRangeView(
+        customRange.startDate,
+        customRange.endDate,
+        state.activeLedger,
+      );
+      const prevView = store.getDateRangeView(
+        customRange.prevStartDate,
+        customRange.prevEndDate,
+        state.activeLedger,
+      );
+      return { isYear: false, isCustom: true, customRange, selectedYear, currentView, prevView };
+    }
     const currentView = isYear
       ? store.getYearView(selectedYear, state.activeLedger)
       : store.getMonthView(state.selectedMonth, state.activeLedger);
@@ -5628,7 +5838,7 @@ function initBrowserApp() {
     const prevView = isYear
       ? store.getYearView(prevKey, state.activeLedger)
       : store.getMonthView(prevKey, state.activeLedger);
-    return { isYear, selectedYear, currentView, prevView };
+    return { isYear, isCustom: false, customRange: null, selectedYear, currentView, prevView };
   }
 
   function toggleAnalyticsFilter({ dim = null, bucket = null, merchant = null }) {
@@ -5682,14 +5892,49 @@ function initBrowserApp() {
     }
   }
 
+  async function ensureAnalyticsYearsSynced(years) {
+    const list = Array.isArray(years) ? years : [];
+    for (const y of list) {
+      await ensureAnalyticsYearSynced(y);
+    }
+  }
+
+  function collectCustomRangeSyncYears(range) {
+    const prevRange = normalizeCustomDateRange(range.prevStartDate, range.prevEndDate);
+    return Array.from(new Set([...range.years, ...prevRange.years]));
+  }
+
+  function formatCustomRangeLabel(range) {
+    if (!range) return '';
+    const multiYear = range.years.length > 1;
+    const fmt = (iso) => (multiYear ? iso.replace(/-/g, '/') : iso.slice(5).replace('-', '/'));
+    return `${fmt(range.startDate)} – ${fmt(range.endDate)}`;
+  }
+
+  function applyAnalyticsCustomRange(startDate, endDate, presetKey = '') {
+    const range = normalizeCustomDateRange(startDate, endDate);
+    state.analyticsCustomStart = range.startDate;
+    state.analyticsCustomEnd = range.endDate;
+    state.analyticsCustomPreset = presetKey;
+    resetAnalyticsSelections();
+    refreshAnalyticsOnly({ revealDonut: true });
+    void ensureAnalyticsYearsSynced(collectCustomRangeSyncYears(range));
+  }
+
   function setAnalyticsScope(nextScope) {
-    const resolved = nextScope === 'year' ? 'year' : 'month';
+    const resolved = ANALYTICS_SCOPE_ORDER.includes(nextScope) ? nextScope : 'month';
     if (state.analyticsScope === resolved) return;
     state.analyticsScope = resolved;
     resetAnalyticsSelections();
     refreshAnalyticsOnly({ revealDonut: true });
     if (resolved === 'year') {
       void ensureAnalyticsYearSynced(state.selectedMonth.slice(0, 4));
+    } else if (resolved === 'custom') {
+      const range = normalizeCustomDateRange(
+        state.analyticsCustomStart,
+        state.analyticsCustomEnd,
+      );
+      void ensureAnalyticsYearsSynced(collectCustomRangeSyncYears(range));
     }
   }
 
@@ -5713,9 +5958,10 @@ function initBrowserApp() {
   function renderAnalyticsKpiGrid(model) {
     if (!els.analyticsKpiGrid) return;
     const isYear = model.scope === 'year';
+    const isCustom = model.scope === 'custom';
     const avgLabel = isYear ? '月均支出' : '日均支出';
-    const cmpLabel = isYear ? '較去年變化' : '較上月變化';
-    const saveLabel = isYear ? '年度儲蓄率' : '本月儲蓄率';
+    const cmpLabel = isYear ? '較去年變化' : isCustom ? '較前期變化' : '較上月變化';
+    const saveLabel = isYear ? '年度儲蓄率' : isCustom ? '區間儲蓄率' : '本月儲蓄率';
 
     const { hasBaseline, deltaAmount, deltaPct } = model.kpi.comparison;
     const cmpSign = deltaPct !== null && deltaPct > 0 ? '+' : '';
@@ -5724,6 +5970,8 @@ function initBrowserApp() {
     const cmpSub = !hasBaseline
       ? isYear
         ? '尚無去年紀錄'
+        : isCustom
+        ? '尚無前期紀錄'
         : '尚無上月紀錄'
       : state.privacy.hideExpense
       ? MASKED_AMOUNT
@@ -5782,22 +6030,30 @@ function initBrowserApp() {
   function renderAnalyticsTimeChart(model) {
     if (!els.analyticsTimeCard || !els.analyticsTimeBars) return;
     const isYear = model.scope === 'year';
+    const isCustom = model.scope === 'custom';
+    const isMonthGranularity = model.timeSeries.granularity === 'month';
     const typeLabel = model.txType;
-    const avgPrefix = isYear ? '月均' : '日均';
+    const avgPrefix = isMonthGranularity ? '月均' : '日均';
     const { buckets, avgTotal, maxTotal, peakKey } = model.timeSeries;
     const safeMax = Math.max(100, maxTotal);
 
     if (els.analyticsTimeTitle) {
       els.analyticsTimeTitle.textContent = isYear
         ? `${model.periodKey} 逐月${typeLabel}趨勢`
+        : isCustom
+        ? `自訂區間${isMonthGranularity ? '逐月' : '每日'}${typeLabel}趨勢`
         : `本月每日${typeLabel}節奏`;
     }
     if (els.analyticsTimeRange && buckets.length > 0) {
-      const last = buckets[buckets.length - 1];
-      const mm = String(Number(model.periodKey.slice(5, 7))).padStart(2, '0');
-      els.analyticsTimeRange.textContent = isYear
-        ? '1月 – 12月'
-        : `${mm}/01 – ${mm}/${String(last.num).padStart(2, '0')}`;
+      if (isYear) {
+        els.analyticsTimeRange.textContent = '1月 – 12月';
+      } else if (isCustom && model.customRange) {
+        els.analyticsTimeRange.textContent = formatCustomRangeLabel(model.customRange);
+      } else {
+        const last = buckets[buckets.length - 1];
+        const mm = String(Number(model.periodKey.slice(5, 7))).padStart(2, '0');
+        els.analyticsTimeRange.textContent = `${mm}/01 – ${mm}/${String(last.num).padStart(2, '0')}`;
+      }
     }
 
     if (els.analyticsAvgRule && els.analyticsAvgTag) {
@@ -5826,22 +6082,22 @@ function initBrowserApp() {
         );
       } else if (peakInfo) {
         leftSpan.append(
-          isYear ? '最高月份 ' : '最高單日 ',
+          isMonthGranularity ? '最高月份 ' : '最高單日 ',
           createEl('strong', '', peakInfo.shortLabel),
-          isYear ? ' · 點長條看該月明細' : ' · 點長條看當日明細',
+          isMonthGranularity ? ' · 點長條看該月明細' : ' · 點長條看當日明細',
         );
         els.analyticsTimeCallout.append(
           leftSpan,
           createEl('strong', 'tabular', formatTxRawAmount(model.txType, peakInfo.total)),
         );
       } else {
-        leftSpan.textContent = isYear ? '年度尚無紀錄' : '本月尚無紀錄';
+        leftSpan.textContent = isYear ? '年度尚無紀錄' : isCustom ? '此區間尚無紀錄' : '本月尚無紀錄';
         els.analyticsTimeCallout.appendChild(leftSpan);
       }
     }
 
     els.analyticsTimeBars.style.setProperty('--bar-count', String(Math.max(1, buckets.length)));
-    els.analyticsTimeBars.classList.toggle('is-year-mode', isYear);
+    els.analyticsTimeBars.classList.toggle('is-year-mode', isMonthGranularity);
     els.analyticsTimeBars.replaceChildren();
 
     for (const b of buckets) {
@@ -5987,11 +6243,14 @@ function initBrowserApp() {
 
   function renderAnalyticsView() {
     syncAnalyticsSegmentedUi();
-    const { isYear, selectedYear, currentView, prevView } = getAnalyticsViewData();
+    const { isYear, isCustom, customRange, selectedYear, currentView, prevView } =
+      getAnalyticsViewData();
     const periodKey = isYear ? selectedYear : state.selectedMonth;
     const model = computeAnalyticsModel({
       scope: state.analyticsScope,
       periodKey,
+      customStart: customRange ? customRange.startDate : '',
+      customEnd: customRange ? customRange.endDate : '',
       txType: state.analyticsType,
       dimension: state.analyticsDim,
       selectedDimKey: state.analyticsSelectedDim,
@@ -6024,7 +6283,7 @@ function initBrowserApp() {
       resolveSliceColor,
     );
 
-    const scopeNoun = isYear ? '全年總' : '本月總';
+    const scopeNoun = isYear ? '全年總' : isCustom ? '區間總' : '本月總';
     els.donutCenterLabel.textContent = activeItem
       ? `${activeItem.key}（${activeItem.percentage}%）`
       : `${scopeNoun}${model.txType}`;
@@ -6036,7 +6295,11 @@ function initBrowserApp() {
     els.breakdownList.replaceChildren();
     if (model.breakdown.length === 0) {
       els.breakdownList.appendChild(
-        createEl('div', 'empty-state', `${isYear ? '本年' : '本月'}尚無${model.txType}紀錄`),
+        createEl(
+          'div',
+          'empty-state',
+          `${isYear ? '本年' : isCustom ? '此區間' : '本月'}尚無${model.txType}紀錄`,
+        ),
       );
     } else {
       model.breakdown.forEach((item, idx) => {
@@ -6110,6 +6373,12 @@ function initBrowserApp() {
     if (!els.monthLabel) return;
     if (state.activeTab === 'analytics' && state.analyticsScope === 'year') {
       els.monthLabel.textContent = `${state.selectedMonth.slice(0, 4)}年 全年`;
+    } else if (state.activeTab === 'analytics' && state.analyticsScope === 'custom') {
+      const range = normalizeCustomDateRange(
+        state.analyticsCustomStart,
+        state.analyticsCustomEnd,
+      );
+      els.monthLabel.textContent = formatCustomRangeLabel(range);
     } else {
       els.monthLabel.textContent = formatMonthPillLabel(state.selectedMonth);
     }
@@ -6120,6 +6389,8 @@ function initBrowserApp() {
       state.activeTab === 'analytics'
         ? state.analyticsScope === 'year'
           ? '年度分析'
+          : state.analyticsScope === 'custom'
+          ? '區間分析'
           : '本月分析'
         : `共 ${view.transactions.length} 筆`;
   }
@@ -6873,6 +7144,15 @@ function initBrowserApp() {
   }
 
   function selectCalendarDate(isoDate) {
+    if (state.calendarContext === 'analyticsStart' || state.calendarContext === 'analyticsEnd') {
+      const nextStart =
+        state.calendarContext === 'analyticsStart' ? isoDate : state.analyticsCustomStart;
+      const nextEnd =
+        state.calendarContext === 'analyticsEnd' ? isoDate : state.analyticsCustomEnd;
+      closeDateModal();
+      applyAnalyticsCustomRange(nextStart, nextEnd, '');
+      return;
+    }
     state.sheetDate = isoDate;
     state.calendarMonth = resolveYearMonth(isoDate);
     state.calendarViewMode = 'days';
@@ -6972,20 +7252,43 @@ function initBrowserApp() {
       return;
     }
 
+    const activeSelectedDate =
+      state.calendarContext === 'analyticsStart'
+        ? state.analyticsCustomStart
+        : state.calendarContext === 'analyticsEnd'
+        ? state.analyticsCustomEnd
+        : state.sheetDate;
     els.calDaysGrid.replaceChildren();
     for (const cell of grid.cells) {
       const classes = ['cal-day-btn'];
       if (!cell.inCurrentMonth) classes.push('is-outside');
       if (cell.date === today) classes.push('is-today');
-      if (cell.date === state.sheetDate) classes.push('is-selected');
+      if (cell.date === activeSelectedDate) classes.push('is-selected');
       const btn = createEl('button', classes.join(' '), String(cell.day));
       btn.type = 'button';
       btn.dataset.calDate = cell.date;
       btn.setAttribute('aria-label', formatDateDisplayLabel(cell.date));
-      btn.setAttribute('aria-pressed', String(cell.date === state.sheetDate));
+      btn.setAttribute('aria-pressed', String(cell.date === activeSelectedDate));
       btn.addEventListener('click', () => selectCalendarDate(cell.date));
       els.calDaysGrid.appendChild(btn);
     }
+  }
+
+  function openAnalyticsDateModal(bound) {
+    if (!els.dateModal) return;
+    const isStart = bound === 'start';
+    state.calendarContext = isStart ? 'analyticsStart' : 'analyticsEnd';
+    const currentIso = isStart ? state.analyticsCustomStart : state.analyticsCustomEnd;
+    state.calendarMonth = resolveYearMonth(currentIso);
+    state.calendarViewMode = 'days';
+    if (els.analyticsCustomStartBtn) {
+      els.analyticsCustomStartBtn.setAttribute('aria-expanded', String(isStart));
+    }
+    if (els.analyticsCustomEndBtn) {
+      els.analyticsCustomEndBtn.setAttribute('aria-expanded', String(!isStart));
+    }
+    els.dateModal.hidden = false;
+    renderCalendarModal();
   }
 
   function openDateModal() {
@@ -7015,6 +7318,12 @@ function initBrowserApp() {
     els.dateModal.hidden = true;
     if (els.editDateBtn) els.editDateBtn.setAttribute('aria-expanded', 'false');
     if (els.monthPill) els.monthPill.setAttribute('aria-expanded', 'false');
+    if (els.analyticsCustomStartBtn) {
+      els.analyticsCustomStartBtn.setAttribute('aria-expanded', 'false');
+    }
+    if (els.analyticsCustomEndBtn) {
+      els.analyticsCustomEndBtn.setAttribute('aria-expanded', 'false');
+    }
   }
 
   function presentEditorSheet(merchant, note) {
@@ -8823,7 +9132,7 @@ function initBrowserApp() {
     };
 
     els.calCard.addEventListener('pointerdown', (e) => {
-      if (state.calendarContext !== 'editor' || state.calendarViewMode !== 'days') return;
+      if (state.calendarContext === 'period' || state.calendarViewMode !== 'days') return;
       if (e.button !== 0 && e.pointerType === 'mouse') return;
       if (e.target.closest('.cal-header, .cal-footer')) return;
       window.clearTimeout(snapBackTimer);
@@ -8910,13 +9219,29 @@ function initBrowserApp() {
     state.isSyncing = true;
     updateStatusIndicators();
     try {
+      const isCustomScope = state.activeTab === 'analytics' && state.analyticsScope === 'custom';
       const isYearScope = state.activeTab === 'analytics' && state.analyticsScope === 'year';
       const targetYear = state.selectedMonth.slice(0, 4);
-      const res = isYearScope
-        ? await syncEngine.refreshYear(targetYear)
-        : await syncEngine.refreshMonth(state.selectedMonth);
-      if (isYearScope && res.ok) {
-        state.syncedYears.add(targetYear);
+      let res;
+      if (isCustomScope) {
+        const range = normalizeCustomDateRange(
+          state.analyticsCustomStart,
+          state.analyticsCustomEnd,
+        );
+        const years = collectCustomRangeSyncYears(range);
+        res = { ok: true };
+        for (const y of years) {
+          const yrRes = await syncEngine.refreshYear(y);
+          if (yrRes.ok) state.syncedYears.add(y);
+          else res = yrRes;
+        }
+      } else {
+        res = isYearScope
+          ? await syncEngine.refreshYear(targetYear)
+          : await syncEngine.refreshMonth(state.selectedMonth);
+        if (isYearScope && res.ok) {
+          state.syncedYears.add(targetYear);
+        }
       }
       const created = runRecurringCheck({ showNotification: false });
       if (!els.settingsModal.hidden) renderRecurringManager();
@@ -9518,6 +9843,22 @@ function initBrowserApp() {
   for (const btn of els.analyticsScopeBtns) {
     btn.addEventListener('click', () => setAnalyticsScope(btn.dataset.analyticsScope));
   }
+  if (els.analyticsCustomStartBtn) {
+    els.analyticsCustomStartBtn.addEventListener('click', () => openAnalyticsDateModal('start'));
+  }
+  if (els.analyticsCustomEndBtn) {
+    els.analyticsCustomEndBtn.addEventListener('click', () => openAnalyticsDateModal('end'));
+  }
+  for (const btn of els.analyticsPresetBtns) {
+    btn.addEventListener('click', () => {
+      const preset = btn.dataset.analyticsPreset || '30d';
+      const { startDate, endDate } = resolveCustomRangePreset(
+        preset,
+        formatLocalDate(new Date()),
+      );
+      applyAnalyticsCustomRange(startDate, endDate, preset);
+    });
+  }
   for (const btn of els.analyticsTypeBtns) {
     btn.addEventListener('click', () => setAnalyticsType(btn.dataset.analyticsType));
   }
@@ -9544,9 +9885,9 @@ function initBrowserApp() {
     onSelect: (idx) => setEditorType(idx === 1 ? TX_TYPE.income : TX_TYPE.expense),
   });
   bindSegmentedDrag(els.analyticsScopeSeg, {
-    count: 2,
-    getIndex: () => (state.analyticsScope === 'year' ? 1 : 0),
-    onSelect: (idx) => setAnalyticsScope(idx === 1 ? 'year' : 'month'),
+    count: ANALYTICS_SCOPE_ORDER.length,
+    getIndex: () => Math.max(0, ANALYTICS_SCOPE_ORDER.indexOf(state.analyticsScope)),
+    onSelect: (idx) => setAnalyticsScope(ANALYTICS_SCOPE_ORDER[idx] || 'month'),
   });
   bindSegmentedDrag(els.analyticsTypeSeg, {
     count: 2,

@@ -1145,6 +1145,90 @@ button:active:not(:disabled) {
   font-size: 12.5px;
 }
 
+.analytics-custom-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 10px;
+  margin-bottom: 11px;
+  border-radius: 16px;
+}
+
+.analytics-custom-bar[hidden] {
+  display: none;
+}
+
+.analytics-custom-dates {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.analytics-date-pill {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.analytics-date-pill:active {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.analytics-custom-arrow {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.analytics-custom-days {
+  flex: 0 0 auto;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  padding-left: 2px;
+}
+
+.analytics-preset-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.analytics-preset-btn {
+  height: 27px;
+  padding: 0 4px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.analytics-preset-btn.is-active {
+  border-color: rgba(10, 132, 255, 0.65);
+  background: rgba(10, 132, 255, 0.24);
+  color: #eaf3ff;
+  font-weight: 600;
+}
+
+.analytics-preset-btn:active {
+  background: rgba(255, 255, 255, 0.14);
+}
+
 .analytics-kpi-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

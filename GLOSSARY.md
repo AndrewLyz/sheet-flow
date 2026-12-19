@@ -55,3 +55,7 @@ _Avoid_：Upload State、Delivery State
 **Ledger Month（帳務月份）**：
 嚴格依 **Transaction（記帳紀錄）** 記錄日期（而非建立或同步時間）決定的 `YYYY-MM` 日曆月份，用於彙總目前所選 **Ledger（帳本）** 的每月收支結餘與支出分類佔比。
 _Avoid_：Billing Cycle、同步月份
+
+**Custom Date Range（自訂分析區間）**：
+分析頁在「本月」與「整年」之外的任意 `[startDate, endDate]` 含頭尾日期區間（預設近 30 天），支援常用快捷鍵（`近7天`、`近30天`、`近90天`、`今年迄今`）與共用月曆挑選起迄日；區間 `<= 62` 天按「日」呈現趨勢長條、`> 62` 天自動改按「月」呈現，並與緊鄰的前一段等長區間對比。
+_Avoid_：Date Filter、Query Window
