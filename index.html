@@ -358,6 +358,7 @@
               <button type="button" class="segmented-btn edit-segment-btn" data-edit-type="收入" role="tab" aria-selected="false">收入</button>
             </div>
             <div class="sheet-nav-right">
+              <button type="button" id="edit-save-more-btn" class="sheet-nav-btn is-bold">再記一筆</button>
               <button type="button" id="edit-revert-btn" class="sheet-nav-btn is-subtle" hidden>還原</button>
               <button type="button" id="edit-delete-btn" class="sheet-nav-btn is-danger" hidden>刪除</button>
             </div>
@@ -367,8 +368,8 @@
         <form id="edit-form" class="sheet-body sheet-body-compact" novalidate>
           <div class="calc-display" aria-label="金額顯示">
             <div class="calc-display-left">
-              <span id="calc-expr" class="calc-expr tabular"></span>
               <span id="edit-budget-hint" class="edit-budget-hint tabular" hidden></span>
+              <span id="calc-expr" class="calc-expr tabular"></span>
             </div>
             <div class="calc-amount-wrap">
               <span class="calc-currency">NT$</span>
@@ -571,7 +572,7 @@
               </section>
 
               <div class="version-footer">
-                <p id="app-version" class="app-version">SheetFlow v0.12.1.0</p>
+                <p id="app-version" class="app-version">SheetFlow v0.12.2.0</p>
                 <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
               </div>
             </div>

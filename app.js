@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.12.1.0';
+export const APP_VERSION = '0.12.2.0';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -5741,6 +5741,7 @@ function initBrowserApp() {
     editModalTitle: document.getElementById('edit-modal-title'),
     editTypeSeg: document.getElementById('edit-type-seg'),
     editSegmentBtns: Array.from(document.querySelectorAll('.edit-segment-btn')),
+    editSaveMoreBtn: document.getElementById('edit-save-more-btn'),
     editRevertBtn: document.getElementById('edit-revert-btn'),
     editDeleteBtn: document.getElementById('edit-delete-btn'),
     editForm: document.getElementById('edit-form'),
@@ -7597,6 +7598,7 @@ function initBrowserApp() {
   function renderEditorSheet() {
     const isEdit = Boolean(state.editingTx);
     els.editModalTitle.textContent = isEdit ? '編輯記帳紀錄' : '記一筆';
+    if (els.editSaveMoreBtn) els.editSaveMoreBtn.hidden = isEdit;
     els.editDeleteBtn.hidden = !isEdit;
     els.editRevertBtn.hidden = !(isEdit && state.editingTx?.op === QUEUE_OP.update);
 
@@ -10269,14 +10271,14 @@ function initBrowserApp() {
     renderEditorSheet();
   });
 
-  els.editForm.addEventListener('submit', (e) => {
-    e.preventDefault();
+  function submitEditorTransaction({ keepOpen = false } = {}) {
     if (calc.hasOperator()) {
       calc.evaluate();
       renderEditorSheet();
       return;
     }
 
+    const canKeepOpen = Boolean(keepOpen && !state.editingTx);
     const amount = calc.getValue();
     const payload = {
       date: state.sheetDate,
@@ -10309,10 +10311,81 @@ function initBrowserApp() {
       return;
     }
 
+    if (canKeepOpen) {
+      calc.clear();
+      if (els.editMerchant) els.editMerchant.value = '';
+      state.sheetNote = '';
+      if (els.editNote) els.editNote.value = '';
+      els.editError.hidden = true;
+      renderAll();
+      renderEditorSheet();
+      void runBackgroundSync();
+      return;
+    }
+
     closeEditSheet();
     renderAll();
     void runBackgroundSync();
+  }
+
+  els.editForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    submitEditorTransaction({ keepOpen: false });
   });
+
+  if (els.editSaveMoreBtn) {
+    els.editSaveMoreBtn.addEventListener('click', () => {
+      submitEditorTransaction({ keepOpen: true });
+    });
+  }
+
+  if (els.calcSubmitBtn) {
+    let longPressTimer = null;
+    let suppressNextSubmitClick = false;
+    const clearLongPress = () => {
+      if (longPressTimer !== null) {
+        window.clearTimeout(longPressTimer);
+        longPressTimer = null;
+      }
+      els.calcSubmitBtn.classList.remove('is-long-press');
+    };
+    els.calcSubmitBtn.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      if (state.editingTx || els.calcSubmitBtn.disabled) return;
+      suppressNextSubmitClick = false;
+      clearLongPress();
+      longPressTimer = window.setTimeout(() => {
+        longPressTimer = null;
+        suppressNextSubmitClick = true;
+        els.calcSubmitBtn.classList.add('is-long-press');
+        if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+          try {
+            navigator.vibrate(15);
+          } catch {
+            // 安全忽略
+          }
+        }
+        submitEditorTransaction({ keepOpen: true });
+        window.setTimeout(() => {
+          els.calcSubmitBtn.classList.remove('is-long-press');
+        }, 160);
+      }, 420);
+    });
+    els.calcSubmitBtn.addEventListener('pointerup', clearLongPress);
+    els.calcSubmitBtn.addEventListener('pointercancel', clearLongPress);
+    els.calcSubmitBtn.addEventListener('pointerleave', clearLongPress);
+    els.calcSubmitBtn.addEventListener(
+      'click',
+      (e) => {
+        if (suppressNextSubmitClick) {
+          suppressNextSubmitClick = false;
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      },
+      true,
+    );
+  }
 
   if (els.sheetLedgerBtn) {
     els.sheetLedgerBtn.addEventListener('click', () => {
