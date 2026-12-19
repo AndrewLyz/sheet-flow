@@ -1286,6 +1286,11 @@ test('Slice J: computeSwipeRevealState clamps left drag to delete button width a
   assert.equal(flickOpen.snappedOffset, -92);
   assert.equal(flickOpen.isOpen, true);
 
+  // Light one-handed thumb flick opens cleanly on first try
+  const lightFlickOpen = computeSwipeRevealState({ deltaX: -16, wasOpen: false, actionWidth: 92, velocityX: -0.25 });
+  assert.equal(lightFlickOpen.snappedOffset, -92);
+  assert.equal(lightFlickOpen.isOpen, true);
+
   // Fast right flick closes even before 48% threshold
   const flickClose = computeSwipeRevealState({ deltaX: 24, wasOpen: true, actionWidth: 92, velocityX: 0.6 });
   assert.equal(flickClose.snappedOffset, 0);
