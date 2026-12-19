@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.12.0.1';
+export const APP_VERSION = '0.12.1.0';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -430,23 +430,66 @@ function sanitizeRecurringRules(list) {
   return result;
 }
 
+function sanitizeBudgetSnapshot(raw) {
+  if (!isPlainObject(raw)) return { monthlyTotal: 0, categories: {} };
+  const monthlyTotal = Math.max(0, Math.round(Number(raw.monthlyTotal) || 0));
+  const categories = {};
+  if (isPlainObject(raw.categories)) {
+    for (const [rawCat, rawAmt] of Object.entries(raw.categories)) {
+      const catName = String(rawCat || '').trim().slice(0, 30);
+      const amt = Math.max(0, Math.round(Number(rawAmt) || 0));
+      if (catName && amt > 0) categories[catName] = amt;
+    }
+  }
+  return { monthlyTotal, categories };
+}
+
+function hasBudgetSnapshotValues(snap) {
+  return Boolean(
+    snap && (snap.monthlyTotal > 0 || Object.keys(snap.categories || {}).length > 0),
+  );
+}
+
 function sanitizeBudgetsMap(raw) {
   if (!isPlainObject(raw)) return {};
   const result = {};
   for (const [rawLedger, entry] of Object.entries(raw)) {
     const ledgerName = String(rawLedger || '').trim().slice(0, 30);
     if (!ledgerName || !isPlainObject(entry)) continue;
-    const monthlyTotal = Math.max(0, Math.round(Number(entry.monthlyTotal) || 0));
-    const categories = {};
-    if (isPlainObject(entry.categories)) {
-      for (const [rawCat, rawAmt] of Object.entries(entry.categories)) {
-        const catName = String(rawCat || '').trim().slice(0, 30);
-        const amt = Math.max(0, Math.round(Number(rawAmt) || 0));
-        if (catName && amt > 0) categories[catName] = amt;
+
+    // Per-month schema: { months: { 'YYYY-MM': snap }, futureDefault: { effectiveFrom, ... } | null }
+    if (isPlainObject(entry.months) || 'futureDefault' in entry) {
+      const months = {};
+      if (isPlainObject(entry.months)) {
+        for (const [mk, mv] of Object.entries(entry.months)) {
+          if (!/^\d{4}-\d{2}$/.test(mk)) continue;
+          months[mk] = sanitizeBudgetSnapshot(mv);
+        }
       }
+      let futureDefault = null;
+      if (isPlainObject(entry.futureDefault)) {
+        const eff = String(entry.futureDefault.effectiveFrom || '').trim();
+        if (/^\d{4}-\d{2}$/.test(eff)) {
+          const snap = sanitizeBudgetSnapshot(entry.futureDefault);
+          if (hasBudgetSnapshotValues(snap)) {
+            futureDefault = { effectiveFrom: eff, ...snap };
+          }
+        }
+      }
+      if (Object.keys(months).length > 0 || futureDefault) {
+        result[ledgerName] = { months, futureDefault };
+      }
+      continue;
     }
-    if (monthlyTotal > 0 || Object.keys(categories).length > 0) {
-      result[ledgerName] = { monthlyTotal, categories };
+
+    // Legacy flat schema migrated to an empty-months entry carrying futureDefault?
+    // Keep it active from '2000-01' until user edits or syncs a specific month.
+    const snap = sanitizeBudgetSnapshot(entry);
+    if (hasBudgetSnapshotValues(snap)) {
+      result[ledgerName] = {
+        months: {},
+        futureDefault: { effectiveFrom: '2000-01', ...snap },
+      };
     }
   }
   return result;
@@ -455,12 +498,55 @@ function sanitizeBudgetsMap(raw) {
 function cloneBudgetsMap(map) {
   const out = {};
   for (const [ledgerName, entry] of Object.entries(map || {})) {
-    out[ledgerName] = {
-      monthlyTotal: Number(entry?.monthlyTotal) || 0,
-      categories: { ...(entry?.categories || {}) },
-    };
+    const months = {};
+    if (isPlainObject(entry?.months)) {
+      for (const [mk, mv] of Object.entries(entry.months)) {
+        months[mk] = {
+          monthlyTotal: Number(mv?.monthlyTotal) || 0,
+          categories: { ...(mv?.categories || {}) },
+        };
+      }
+    }
+    const fd = entry?.futureDefault;
+    const futureDefault = fd && /^\d{4}-\d{2}$/.test(String(fd.effectiveFrom || ''))
+      ? {
+          effectiveFrom: String(fd.effectiveFrom),
+          monthlyTotal: Number(fd.monthlyTotal) || 0,
+          categories: { ...(fd.categories || {}) },
+        }
+      : null;
+    if (Object.keys(months).length > 0 || futureDefault) {
+      out[ledgerName] = { months, futureDefault };
+    }
   }
   return out;
+}
+
+/**
+ * 計算單一支出分類在指定月份交易清單下的剩餘預算狀態（供記帳編輯器即時提示使用）。
+ */
+export function computeCategoryBudgetRemaining({
+  category = '',
+  limit = 0,
+  transactions = [],
+} = {}) {
+  const cleanLimit = Math.max(0, Math.round(Number(limit) || 0));
+  if (!category || cleanLimit <= 0) return null;
+  let spent = 0;
+  for (const tx of Array.isArray(transactions) ? transactions : []) {
+    if (!tx || tx.type === TX_TYPE.income) continue;
+    if (String(tx.category || '').trim() !== category) continue;
+    spent += Math.max(0, Math.round(Number(tx.amount) || 0));
+  }
+  const remaining = cleanLimit - spent;
+  const pct = Math.round((spent / cleanLimit) * 100);
+  return {
+    limit: cleanLimit,
+    spent,
+    remaining,
+    pct,
+    severity: getBudgetSeverity(spent, cleanLimit),
+  };
 }
 
 function getBudgetSeverity(spent, limit) {
@@ -1576,11 +1662,15 @@ export function createLedgerStore({
     );
     if (kind === 'expenseCategories') {
       const nextBudgets = cloneBudgetsMap(catalogs.budgets);
-      for (const entry of Object.values(nextBudgets)) {
-        if (entry.categories && entry.categories[oldName]) {
-          entry.categories[nextName] = entry.categories[oldName];
-          delete entry.categories[oldName];
+      const renameCat = (catMap) => {
+        if (catMap && catMap[oldName]) {
+          catMap[nextName] = catMap[oldName];
+          delete catMap[oldName];
         }
+      };
+      for (const entry of Object.values(nextBudgets)) {
+        for (const mSnap of Object.values(entry.months || {})) renameCat(mSnap.categories);
+        if (entry.futureDefault) renameCat(entry.futureDefault.categories);
       }
       catalogs.budgets = nextBudgets;
     } else if (kind === 'ledgers' && catalogs.budgets[oldName]) {
@@ -1625,11 +1715,17 @@ export function createLedgerStore({
     } else if (kind === 'expenseCategories') {
       const nextBudgets = cloneBudgetsMap(catalogs.budgets);
       for (const [ledgerKey, entry] of Object.entries(nextBudgets)) {
-        if (entry.categories && entry.categories[name]) {
-          delete entry.categories[name];
-          if (entry.monthlyTotal <= 0 && Object.keys(entry.categories).length === 0) {
-            delete nextBudgets[ledgerKey];
+        for (const mSnap of Object.values(entry.months || {})) {
+          if (mSnap.categories && mSnap.categories[name]) delete mSnap.categories[name];
+        }
+        if (entry.futureDefault?.categories && entry.futureDefault.categories[name]) {
+          delete entry.futureDefault.categories[name];
+          if (!hasBudgetSnapshotValues(entry.futureDefault)) {
+            entry.futureDefault = null;
           }
+        }
+        if (Object.keys(entry.months || {}).length === 0 && !entry.futureDefault) {
+          delete nextBudgets[ledgerKey];
         }
       }
       catalogs.budgets = nextBudgets;
@@ -2300,30 +2396,49 @@ export function createLedgerStore({
     saveCatalogsState(catalogs);
   }
 
-  function getLedgerBudget(ledger = MASTER_LEDGER_NAME) {
-    const name = normalizeLedgerName(ledger);
-    const entry = getCatalogs().budgets[name];
-    return {
-      monthlyTotal: Number(entry?.monthlyTotal) || 0,
-      categories: { ...(entry?.categories || {}) },
-    };
+  function resolveBudgetMonthKey(month) {
+    const clean = String(month || '').trim();
+    return /^\d{4}-\d{2}$/.test(clean) ? clean : formatLocalDate(new Date(clock())).slice(0, 7);
   }
 
-  function saveLedgerBudget(ledger, { monthlyTotal = 0, categories = {} } = {}) {
+  function getLedgerBudget(ledger = MASTER_LEDGER_NAME, month = '') {
     const name = normalizeLedgerName(ledger);
+    const cleanMonth = resolveBudgetMonthKey(month);
+    const entry = getCatalogs().budgets[name];
+    if (!entry) return { monthlyTotal: 0, categories: {} };
+    if (entry.months && Object.prototype.hasOwnProperty.call(entry.months, cleanMonth)) {
+      const mSnap = entry.months[cleanMonth];
+      return {
+        monthlyTotal: Number(mSnap?.monthlyTotal) || 0,
+        categories: { ...(mSnap?.categories || {}) },
+      };
+    }
+    if (entry.futureDefault && cleanMonth >= entry.futureDefault.effectiveFrom) {
+      return {
+        monthlyTotal: Number(entry.futureDefault.monthlyTotal) || 0,
+        categories: { ...(entry.futureDefault.categories || {}) },
+      };
+    }
+    return { monthlyTotal: 0, categories: {} };
+  }
+
+  function saveLedgerBudget(ledger, { monthlyTotal = 0, categories = {} } = {}, month = '') {
+    const name = normalizeLedgerName(ledger);
+    const cleanMonth = resolveBudgetMonthKey(month);
     const catalogs = getCatalogs();
     const nextBudgets = cloneBudgetsMap(catalogs.budgets);
-    const cleanTotal = Math.max(0, Math.round(Number(monthlyTotal) || 0));
-    const cleanCats = {};
-    if (isPlainObject(categories)) {
-      for (const [rawCat, rawAmt] of Object.entries(categories)) {
-        const catName = String(rawCat || '').trim().slice(0, 30);
-        const amt = Math.max(0, Math.round(Number(rawAmt) || 0));
-        if (catName && amt > 0) cleanCats[catName] = amt;
-      }
+    const entry = nextBudgets[name] || { months: {}, futureDefault: null };
+    const snap = sanitizeBudgetSnapshot({ monthlyTotal, categories });
+    const inheritsDefault = Boolean(
+      entry.futureDefault && cleanMonth >= entry.futureDefault.effectiveFrom,
+    );
+    if (hasBudgetSnapshotValues(snap) || inheritsDefault) {
+      entry.months[cleanMonth] = snap;
+    } else {
+      delete entry.months[cleanMonth];
     }
-    if (cleanTotal > 0 || Object.keys(cleanCats).length > 0) {
-      nextBudgets[name] = { monthlyTotal: cleanTotal, categories: cleanCats };
+    if (Object.keys(entry.months).length > 0 || entry.futureDefault) {
+      nextBudgets[name] = entry;
     } else {
       delete nextBudgets[name];
     }
@@ -2331,11 +2446,72 @@ export function createLedgerStore({
     catalogs.updatedAt = clock();
     catalogs.dirty = true;
     saveCatalogsState(catalogs);
-    return getLedgerBudget(name);
+    return getLedgerBudget(name, cleanMonth);
   }
 
-  function clearLedgerBudget(ledger) {
-    return saveLedgerBudget(ledger, { monthlyTotal: 0, categories: {} });
+  function clearLedgerBudget(ledger, month = '') {
+    return saveLedgerBudget(ledger, { monthlyTotal: 0, categories: {} }, month);
+  }
+
+  function syncLedgerBudgetToFutureMonths(
+    ledger,
+    { monthlyTotal = 0, categories = {} } = {},
+    todayIso = formatLocalDate(new Date(clock())),
+  ) {
+    const name = normalizeLedgerName(ledger);
+    const cleanToday = /^\d{4}-\d{2}-\d{2}$/.test(String(todayIso || ''))
+      ? String(todayIso)
+      : formatLocalDate(new Date(clock()));
+    const todayMonth = cleanToday.slice(0, 7);
+    const nextMonth = shiftYearMonth(todayMonth, 1);
+    const catalogs = getCatalogs();
+    const nextBudgets = cloneBudgetsMap(catalogs.budgets);
+    const entry = nextBudgets[name] || { months: {}, futureDefault: null };
+
+    // Freeze any months <= todayMonth that previously inherited an older futureDefault
+    // so past and current months are never modified by syncing to future months.
+    if (entry.futureDefault && entry.futureDefault.effectiveFrom <= todayMonth) {
+      const oldSnap = {
+        monthlyTotal: entry.futureDefault.monthlyTotal,
+        categories: { ...entry.futureDefault.categories },
+      };
+      // Guard against huge legacy ranges (e.g. '2000-01') by freezing at most 240 months back
+      const floorMonth = shiftYearMonth(todayMonth, -240);
+      let cursor =
+        entry.futureDefault.effectiveFrom > floorMonth
+          ? entry.futureDefault.effectiveFrom
+          : floorMonth;
+      while (cursor <= todayMonth) {
+        if (!Object.prototype.hasOwnProperty.call(entry.months, cursor)) {
+          entry.months[cursor] = {
+            monthlyTotal: oldSnap.monthlyTotal,
+            categories: { ...oldSnap.categories },
+          };
+        }
+        cursor = shiftYearMonth(cursor, 1);
+      }
+    }
+
+    // Clear explicit overrides on future months (>= nextMonth) so all future months adopt the synced budget
+    for (const mk of Object.keys(entry.months)) {
+      if (mk >= nextMonth) delete entry.months[mk];
+    }
+
+    const snap = sanitizeBudgetSnapshot({ monthlyTotal, categories });
+    entry.futureDefault = hasBudgetSnapshotValues(snap)
+      ? { effectiveFrom: nextMonth, ...snap }
+      : null;
+
+    if (Object.keys(entry.months).length > 0 || entry.futureDefault) {
+      nextBudgets[name] = entry;
+    } else {
+      delete nextBudgets[name];
+    }
+    catalogs.budgets = nextBudgets;
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    saveCatalogsState(catalogs);
+    return { effectiveFrom: nextMonth, ...snap };
   }
 
   function getRecurringRules() {
@@ -2886,6 +3062,7 @@ export function createLedgerStore({
     getLedgerBudget,
     saveLedgerBudget,
     clearLedgerBudget,
+    syncLedgerBudgetToFutureMonths,
     ensureRemoteTransactionCached,
     searchLocalTransactions,
     mergeCloudSearchResults,
@@ -5497,7 +5674,9 @@ function initBrowserApp() {
     budgetTotalInput: document.getElementById('budget-total-input'),
     budgetCatSumHint: document.getElementById('budget-cat-sum-hint'),
     budgetCatInputs: document.getElementById('budget-cat-inputs'),
+    budgetSyncFutureBtn: document.getElementById('budget-sync-future-btn'),
     budgetClearBtn: document.getElementById('budget-clear-btn'),
+    editBudgetHint: document.getElementById('edit-budget-hint'),
     analyticsScopeSeg: document.getElementById('analytics-scope-seg'),
     analyticsScopeBtns: Array.from(document.querySelectorAll('[data-analytics-scope]')),
     analyticsCustomBar: document.getElementById('analytics-custom-bar'),
@@ -7058,7 +7237,7 @@ function initBrowserApp() {
     return computeBudgetModel({
       month: state.selectedMonth,
       ledger: state.activeLedger,
-      budgetConfig: store.getLedgerBudget(state.activeLedger),
+      budgetConfig: store.getLedgerBudget(state.activeLedger, state.selectedMonth),
       expenseCategories: catalogs.expenseCategories,
       transactions: view.transactions,
       todayIso: formatLocalDate(new Date()),
@@ -7113,7 +7292,7 @@ function initBrowserApp() {
     els.budgetHeroBody.replaceChildren();
     if (!model.hasBudget) {
       const wrap = createEl('div', 'budget-empty-wrap');
-      wrap.appendChild(createEl('p', '', `尚未設定「${state.activeLedger}」的每月預算`));
+      wrap.appendChild(createEl('p', '', `尚未設定「${state.activeLedger}」${formatMonthPillLabel(state.selectedMonth)}的預算`));
       const cta = createEl('button', 'budget-edit-btn', '立即設定預算');
       cta.type = 'button';
       cta.addEventListener('click', openBudgetModal);
@@ -7231,12 +7410,25 @@ function initBrowserApp() {
     els.budgetCatSumHint.textContent = sum > 0 ? `分類加總 NT$ ${formatCurrency(sum)}` : '未設定';
   }
 
+  function readBudgetFormValues() {
+    const monthlyTotal = Math.max(0, Math.round(Number(els.budgetTotalInput?.value) || 0));
+    const categories = {};
+    if (els.budgetCatInputs) {
+      for (const input of els.budgetCatInputs.querySelectorAll('input[data-budget-cat]')) {
+        const cat = input.dataset.budgetCat;
+        const amt = Math.max(0, Math.round(Number(input.value) || 0));
+        if (cat && amt > 0) categories[cat] = amt;
+      }
+    }
+    return { monthlyTotal, categories };
+  }
+
   function openBudgetModal() {
     if (!els.budgetModal || !els.budgetCatInputs) return;
     const catalogs = store.getCatalogs();
-    const cfg = store.getLedgerBudget(state.activeLedger);
+    const cfg = store.getLedgerBudget(state.activeLedger, state.selectedMonth);
     if (els.budgetModalTitle) {
-      els.budgetModalTitle.textContent = `編輯「${state.activeLedger}」預算`;
+      els.budgetModalTitle.textContent = `編輯 ${formatMonthPillLabel(state.selectedMonth)} 預算`;
     }
     if (els.budgetTotalInput) {
       els.budgetTotalInput.value = cfg.monthlyTotal > 0 ? String(cfg.monthlyTotal) : '';
@@ -7521,6 +7713,43 @@ function initBrowserApp() {
     els.calcValue.textContent = nextCalcText;
     if (prevCalcText !== nextCalcText) {
       triggerTransientClass(els.calcValue, 'is-pop', 160);
+    }
+
+    if (els.editBudgetHint) {
+      if (state.sheetType !== TX_TYPE.expense || !state.sheetCategory) {
+        els.editBudgetHint.hidden = true;
+      } else {
+        const rawTxMonth = String(state.sheetDate || '').slice(0, 7);
+        const txMonth = /^\d{4}-\d{2}$/.test(rawTxMonth)
+          ? rawTxMonth
+          : formatLocalDate(new Date()).slice(0, 7);
+        const cfg = store.getLedgerBudget(state.sheetLedger, txMonth);
+        const catLimit = Number(cfg?.categories?.[state.sheetCategory]) || 0;
+        if (catLimit <= 0) {
+          els.editBudgetHint.hidden = true;
+        } else {
+          const mView = store.getMonthView(txMonth, state.sheetLedger);
+          const info = computeCategoryBudgetRemaining({
+            category: state.sheetCategory,
+            limit: catLimit,
+            transactions: mView.transactions,
+          });
+          if (!info) {
+            els.editBudgetHint.hidden = true;
+          } else {
+            const mNum = Number(txMonth.slice(5, 7));
+            const amtStr = state.privacy.hideExpense
+              ? MASKED_AMOUNT
+              : `NT$ ${formatCurrency(Math.abs(info.remaining))}`;
+            els.editBudgetHint.hidden = false;
+            els.editBudgetHint.className = `edit-budget-hint tabular${
+              info.severity === 'over' ? ' is-over' : info.severity === 'warn' ? ' is-warn' : ''
+            }`;
+            els.editBudgetHint.textContent =
+              info.remaining < 0 ? `${mNum}月 超支 ${amtStr}` : `${mNum}月 剩 ${amtStr}`;
+          }
+        }
+      }
     }
 
     els.calcSubmitBtn.textContent = '✓';
@@ -10593,35 +10822,49 @@ function initBrowserApp() {
   if (els.budgetForm) {
     els.budgetForm.addEventListener('submit', (e) => {
       e.preventDefault();
-      const monthlyTotal = Math.max(0, Math.round(Number(els.budgetTotalInput?.value) || 0));
-      const categories = {};
-      if (els.budgetCatInputs) {
-        for (const input of els.budgetCatInputs.querySelectorAll('input[data-budget-cat]')) {
-          const cat = input.dataset.budgetCat;
-          const amt = Math.max(0, Math.round(Number(input.value) || 0));
-          if (cat && amt > 0) categories[cat] = amt;
-        }
-      }
-      store.saveLedgerBudget(state.activeLedger, { monthlyTotal, categories });
+      const { monthlyTotal, categories } = readBudgetFormValues();
+      store.saveLedgerBudget(state.activeLedger, { monthlyTotal, categories }, state.selectedMonth);
       closeBudgetModal();
       renderAll();
-      showToast(`已儲存「${state.activeLedger}」預算`);
+      showToast(`已儲存「${state.activeLedger}」${formatMonthPillLabel(state.selectedMonth)}預算`);
+      void runBackgroundSync();
+    });
+  }
+  if (els.budgetSyncFutureBtn) {
+    els.budgetSyncFutureBtn.addEventListener('click', async () => {
+      const today = formatLocalDate(new Date());
+      const nextMonth = shiftYearMonth(today.slice(0, 7), 1);
+      const confirmed = await openConfirmDialog({
+        title: `同步至 ${formatMonthPillLabel(nextMonth)} 起的所有月份？`,
+        message: `將會把目前輸入的「${state.activeLedger}」預算套用到尚未到來的月份（${formatMonthPillLabel(nextMonth)}起），不會修改以往或當前月份的預算。`,
+        confirmLabel: '同步',
+      });
+      if (!confirmed) return;
+      const { monthlyTotal, categories } = readBudgetFormValues();
+      store.syncLedgerBudgetToFutureMonths(
+        state.activeLedger,
+        { monthlyTotal, categories },
+        today,
+      );
+      closeBudgetModal();
+      renderAll();
+      showToast(`已同步至 ${formatMonthPillLabel(nextMonth)} 起尚未到來的月份`);
       void runBackgroundSync();
     });
   }
   if (els.budgetClearBtn) {
     els.budgetClearBtn.addEventListener('click', async () => {
       const confirmed = await openConfirmDialog({
-        title: `清除「${state.activeLedger}」所有預算？`,
-        message: '清除後將不再顯示此帳本的預算上限與進度條（歷史交易紀錄會保留）。',
+        title: `清除 ${formatMonthPillLabel(state.selectedMonth)} 的預算？`,
+        message: `清除後將移除「${state.activeLedger}」在 ${formatMonthPillLabel(state.selectedMonth)} 的預算上限（其他月份與歷史交易紀錄不受影響）。`,
         confirmLabel: '清除',
         danger: true,
       });
       if (!confirmed) return;
-      store.clearLedgerBudget(state.activeLedger);
+      store.clearLedgerBudget(state.activeLedger, state.selectedMonth);
       closeBudgetModal();
       renderAll();
-      showToast(`已清除「${state.activeLedger}」預算`);
+      showToast(`已清除 ${formatMonthPillLabel(state.selectedMonth)} 預算`);
       void runBackgroundSync();
     });
   }

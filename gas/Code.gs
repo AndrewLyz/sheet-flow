@@ -633,6 +633,23 @@ function sanitizeSkippedRecurringIds_(list) {
   return result.length > 500 ? result.slice(result.length - 500) : result;
 }
 
+function sanitizeBudgetSnapshot_(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { monthlyTotal: 0, categories: {} };
+  }
+  const monthlyTotal = Math.max(0, Math.round(Number(raw.monthlyTotal) || 0));
+  const categories = {};
+  if (raw.categories && typeof raw.categories === 'object' && !Array.isArray(raw.categories)) {
+    const catKeys = Object.keys(raw.categories);
+    for (var j = 0; j < catKeys.length; j++) {
+      const catName = String(catKeys[j] || '').trim().slice(0, 30);
+      const amt = Math.max(0, Math.round(Number(raw.categories[catKeys[j]]) || 0));
+      if (catName && amt > 0) categories[catName] = amt;
+    }
+  }
+  return { monthlyTotal: monthlyTotal, categories: categories };
+}
+
 function sanitizeBudgetsMap_(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
   const result = {};
@@ -642,18 +659,42 @@ function sanitizeBudgetsMap_(raw) {
     if (!ledgerName) continue;
     const entry = raw[ledgerKeys[i]];
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
-    const monthlyTotal = Math.max(0, Math.round(Number(entry.monthlyTotal) || 0));
-    const categories = {};
-    if (entry.categories && typeof entry.categories === 'object' && !Array.isArray(entry.categories)) {
-      const catKeys = Object.keys(entry.categories);
-      for (var j = 0; j < catKeys.length; j++) {
-        const catName = String(catKeys[j] || '').trim().slice(0, 30);
-        const amt = Math.max(0, Math.round(Number(entry.categories[catKeys[j]]) || 0));
-        if (catName && amt > 0) categories[catName] = amt;
+
+    // New per-month schema: { months: { 'YYYY-MM': snapshot }, futureDefault: { effectiveFrom, ... } | null }
+    if ((entry.months && typeof entry.months === 'object') || 'futureDefault' in entry) {
+      const months = {};
+      if (entry.months && typeof entry.months === 'object' && !Array.isArray(entry.months)) {
+        const mKeys = Object.keys(entry.months);
+        for (var k = 0; k < mKeys.length; k++) {
+          const mk = String(mKeys[k] || '').trim();
+          if (!/^\d{4}-\d{2}$/.test(mk)) continue;
+          months[mk] = sanitizeBudgetSnapshot_(entry.months[mKeys[k]]);
+        }
       }
+      var futureDefault = null;
+      if (entry.futureDefault && typeof entry.futureDefault === 'object' && !Array.isArray(entry.futureDefault)) {
+        const eff = String(entry.futureDefault.effectiveFrom || '').trim();
+        if (/^\d{4}-\d{2}$/.test(eff)) {
+          const snap = sanitizeBudgetSnapshot_(entry.futureDefault);
+          if (snap.monthlyTotal > 0 || Object.keys(snap.categories).length > 0) {
+            futureDefault = {
+              effectiveFrom: eff,
+              monthlyTotal: snap.monthlyTotal,
+              categories: snap.categories,
+            };
+          }
+        }
+      }
+      if (Object.keys(months).length > 0 || futureDefault) {
+        result[ledgerName] = { months: months, futureDefault: futureDefault };
+      }
+      continue;
     }
-    if (monthlyTotal > 0 || Object.keys(categories).length > 0) {
-      result[ledgerName] = { monthlyTotal: monthlyTotal, categories: categories };
+
+    // Legacy flat schema preserved as-is for backward compatibility
+    const snap = sanitizeBudgetSnapshot_(entry);
+    if (snap.monthlyTotal > 0 || Object.keys(snap.categories).length > 0) {
+      result[ledgerName] = snap;
     }
   }
   return result;

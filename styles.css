@@ -2371,6 +2371,49 @@ button:active:not(:disabled) {
   box-shadow: var(--shadow-glass), inset 0 1px 0 rgba(255, 255, 255, 0.28);
 }
 
+.calc-display-left {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 3px;
+  min-width: 0;
+  align-self: stretch;
+}
+
+.edit-budget-hint {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border: 1px solid rgba(46, 196, 182, 0.35);
+  background: rgba(46, 196, 182, 0.14);
+  color: #6ee7df;
+}
+
+.edit-budget-hint.is-warn {
+  border-color: rgba(255, 214, 10, 0.42);
+  background: rgba(255, 214, 10, 0.15);
+  color: #ffd60a;
+}
+
+.edit-budget-hint.is-over {
+  border-color: rgba(255, 105, 97, 0.45);
+  background: rgba(255, 69, 58, 0.16);
+  color: #ff8079;
+}
+
+.edit-budget-hint[hidden] {
+  display: none;
+}
+
 .calc-expr {
   font-size: 13px;
   font-weight: 600;
@@ -3865,6 +3908,22 @@ button:active:not(:disabled) {
   flex: 0 0 auto;
   text-align: right;
   height: 34px;
+}
+
+.budget-sync-future-btn {
+  width: 100%;
+  height: 40px;
+  border-radius: 12px;
+  border: 1px solid rgba(10, 132, 255, 0.4);
+  background: rgba(10, 132, 255, 0.15);
+  color: #7cc0ff;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.budget-sync-future-btn:active {
+  background: rgba(10, 132, 255, 0.28);
 }
 
 #budget-form input[type="number"] {

@@ -14,6 +14,7 @@ import {
   resolveHeaderMonthSwipe,
   resolveCalendarSwipeStep,
   computeBudgetModel,
+  computeCategoryBudgetRemaining,
   formatLocalDate,
   formatCurrency,
   validateGasUrl,
@@ -4599,20 +4600,20 @@ test('Slice AR: budget model, per-ledger CRUD, cascade, GAS sync, and 3-tab swip
   const storage = createMemoryStorage();
   const store = createLedgerStore({ storage, clock: () => '2026-12-19T08:00:00Z' });
   store.addCatalogItem('ledgers', '旅遊');
-  store.saveLedgerBudget('總帳本', { monthlyTotal: 15000, categories: { 飲食: 6000 } });
-  store.saveLedgerBudget('旅遊', { monthlyTotal: 8000, categories: { 交通: 3000 } });
-  assert.equal(store.getLedgerBudget('總帳本').monthlyTotal, 15000);
-  assert.equal(store.getLedgerBudget('旅遊').monthlyTotal, 8000);
+  store.saveLedgerBudget('總帳本', { monthlyTotal: 15000, categories: { 飲食: 6000 } }, '2026-12');
+  store.saveLedgerBudget('旅遊', { monthlyTotal: 8000, categories: { 交通: 3000 } }, '2026-12');
+  assert.equal(store.getLedgerBudget('總帳本', '2026-12').monthlyTotal, 15000);
+  assert.equal(store.getLedgerBudget('旅遊', '2026-12').monthlyTotal, 8000);
 
   // Category rename cascades into all ledger budgets
   store.renameCatalogItem('expenseCategories', '飲食', '餐飲');
-  assert.equal(store.getLedgerBudget('總帳本').categories['飲食'], undefined);
-  assert.equal(store.getLedgerBudget('總帳本').categories['餐飲'], 6000);
+  assert.equal(store.getLedgerBudget('總帳本', '2026-12').categories['飲食'], undefined);
+  assert.equal(store.getLedgerBudget('總帳本', '2026-12').categories['餐飲'], 6000);
 
   // Ledger rename cascades budget key
   store.renameCatalogItem('ledgers', '旅遊', '出國');
-  assert.equal(store.getLedgerBudget('旅遊').monthlyTotal, 0);
-  assert.equal(store.getLedgerBudget('出國').monthlyTotal, 8000);
+  assert.equal(store.getLedgerBudget('旅遊', '2026-12').monthlyTotal, 0);
+  assert.equal(store.getLedgerBudget('出國', '2026-12').monthlyTotal, 8000);
 
   // Ledger delete cleans up its budget
   store.deleteCatalogItem('ledgers', '出國');
@@ -4639,7 +4640,7 @@ test('Slice AR: budget model, per-ledger CRUD, cascade, GAS sync, and 3-tab swip
   assert.equal(res.ok, true);
   const saveBody = posted.find((p) => p.action === 'saveSettings');
   assert.ok(saveBody);
-  assert.equal(saveBody.catalogs.budgets['總帳本'].monthlyTotal, 15000);
+  assert.equal(saveBody.catalogs.budgets['總帳本'].months['2026-12'].monthlyTotal, 15000);
 
   store.applyRemoteCatalogs(
     {
@@ -4651,10 +4652,10 @@ test('Slice AR: budget model, per-ledger CRUD, cascade, GAS sync, and 3-tab swip
     },
     { force: true },
   );
-  assert.equal(store.getLedgerBudget('總帳本').monthlyTotal, 15000);
+  assert.equal(store.getLedgerBudget('總帳本', '2026-12').monthlyTotal, 15000);
 
-  store.clearLedgerBudget('總帳本');
-  assert.equal(store.getLedgerBudget('總帳本').monthlyTotal, 0);
+  store.clearLedgerBudget('總帳本', '2026-12');
+  assert.equal(store.getLedgerBudget('總帳本', '2026-12').monthlyTotal, 0);
 
   // 3. 3-tab swipe & droplet math
   assert.equal(computeSwipeTargetPage({ currentPage: 0, deltaX: -120, viewportWidth: 390, pageCount: 3 }), 1);
@@ -4666,4 +4667,74 @@ test('Slice AR: budget model, per-ledger CRUD, cascade, GAS sync, and 3-tab swip
   const d3 = computeDropletVisualState({ x: 2, swell: 0, trackW: 260, trackH: 58, tabCount: 3 });
   assert.ok(Math.abs(d3.curW - (260 - 8) / 3) < 0.01);
   assert.ok(d3.lensLeft > 165);
+});
+
+test('Slice AS: per-month independent budgets, future-month sync freezes past/current, and category remaining helper', () => {
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage, clock: () => '2026-12-19T08:00:00Z' });
+
+  // Separate budgets per month do not overwrite each other
+  store.saveLedgerBudget('總帳本', { monthlyTotal: 12000, categories: { 飲食: 4000 } }, '2026-11');
+  store.saveLedgerBudget('總帳本', { monthlyTotal: 15000, categories: { 飲食: 5000 } }, '2026-12');
+  assert.equal(store.getLedgerBudget('總帳本', '2026-11').monthlyTotal, 12000);
+  assert.equal(store.getLedgerBudget('總帳本', '2026-12').monthlyTotal, 15000);
+  assert.equal(store.getLedgerBudget('總帳本', '2027-01').monthlyTotal, 0);
+
+  // Sync to future months only affects months > todayMonth (2027-01+), never 2026-11 or 2026-12
+  store.saveLedgerBudget('總帳本', { monthlyTotal: 9000, categories: { 飲食: 2500 } }, '2027-02');
+  store.syncLedgerBudgetToFutureMonths(
+    '總帳本',
+    { monthlyTotal: 18000, categories: { 飲食: 6000 } },
+    '2026-12-19',
+  );
+  assert.equal(store.getLedgerBudget('總帳本', '2026-11').monthlyTotal, 12000);
+  assert.equal(store.getLedgerBudget('總帳本', '2026-12').monthlyTotal, 15000);
+  assert.equal(store.getLedgerBudget('總帳本', '2027-01').monthlyTotal, 18000);
+  assert.equal(store.getLedgerBudget('總帳本', '2027-02').monthlyTotal, 18000);
+  assert.equal(store.getLedgerBudget('總帳本', '2028-06').categories['飲食'], 6000);
+
+  // Clearing one inherited future month keeps it cleared without breaking subsequent months
+  store.clearLedgerBudget('總帳本', '2027-03');
+  assert.equal(store.getLedgerBudget('總帳本', '2027-03').monthlyTotal, 0);
+  assert.equal(store.getLedgerBudget('總帳本', '2027-04').monthlyTotal, 18000);
+
+  // Category rename cascades into both months and futureDefault
+  store.renameCatalogItem('expenseCategories', '飲食', '餐飲');
+  assert.equal(store.getLedgerBudget('總帳本', '2026-12').categories['餐飲'], 5000);
+  assert.equal(store.getLedgerBudget('總帳本', '2027-04').categories['餐飲'], 6000);
+
+  // Re-syncing in a later month (2027-01) freezes 2027-01 (which inherited futureDefault) so it is NOT overwritten
+  store.syncLedgerBudgetToFutureMonths(
+    '總帳本',
+    { monthlyTotal: 25000, categories: { 餐飲: 8000 } },
+    '2027-01-15',
+  );
+  assert.equal(store.getLedgerBudget('總帳本', '2027-01').monthlyTotal, 18000);
+  assert.equal(store.getLedgerBudget('總帳本', '2027-02').monthlyTotal, 25000);
+
+  // Pure computeCategoryBudgetRemaining helper
+  const okRem = computeCategoryBudgetRemaining({
+    category: '飲食',
+    limit: 3000,
+    transactions: [
+      { type: '支出', category: '飲食', amount: 1200 },
+      { type: '收入', category: '飲食', amount: 500 },
+      { type: '支出', category: '交通', amount: 800 },
+    ],
+  });
+  assert.deepEqual(okRem, {
+    limit: 3000,
+    spent: 1200,
+    remaining: 1800,
+    pct: 40,
+    severity: 'ok',
+  });
+  const overRem = computeCategoryBudgetRemaining({
+    category: '飲食',
+    limit: 3000,
+    transactions: [{ type: '支出', category: '飲食', amount: 3400 }],
+  });
+  assert.equal(overRem.remaining, -400);
+  assert.equal(overRem.severity, 'over');
+  assert.equal(computeCategoryBudgetRemaining({ category: '飲食', limit: 0, transactions: [] }), null);
 });

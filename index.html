@@ -366,7 +366,10 @@
 
         <form id="edit-form" class="sheet-body sheet-body-compact" novalidate>
           <div class="calc-display" aria-label="金額顯示">
-            <span id="calc-expr" class="calc-expr tabular"></span>
+            <div class="calc-display-left">
+              <span id="calc-expr" class="calc-expr tabular"></span>
+              <span id="edit-budget-hint" class="edit-budget-hint tabular" hidden></span>
+            </div>
             <div class="calc-amount-wrap">
               <span class="calc-currency">NT$</span>
               <span id="calc-value" class="calc-value tabular">0</span>
@@ -568,7 +571,7 @@
               </section>
 
               <div class="version-footer">
-                <p id="app-version" class="app-version">SheetFlow v0.12.0.1</p>
+                <p id="app-version" class="app-version">SheetFlow v0.12.1.0</p>
                 <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
               </div>
             </div>
@@ -675,7 +678,7 @@
         </div>
 
         <form id="budget-form" class="sheet-body budget-form" novalidate>
-          <p id="budget-modal-subtitle" class="budget-modal-subtitle">設定後將自動套用至每個月（留空或填 0 代表不設上限）</p>
+          <p id="budget-modal-subtitle" class="budget-modal-subtitle">僅套用至所選月份（留空或填 0 代表不設上限）</p>
 
           <section class="inset-group recurring-group">
             <div class="settings-row">
@@ -692,7 +695,8 @@
             <div id="budget-cat-inputs" class="budget-cat-inputs"></div>
           </section>
 
-          <button type="button" id="budget-clear-btn" class="danger-link-btn">清除此帳本所有預算</button>
+          <button type="button" id="budget-sync-future-btn" class="budget-sync-future-btn">一鍵同步至尚未到來的月份</button>
+          <button type="button" id="budget-clear-btn" class="danger-link-btn">清除此月份預算</button>
         </form>
       </section>
     </div>
