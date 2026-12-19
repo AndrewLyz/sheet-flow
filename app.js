@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.12.2.0';
+export const APP_VERSION = '0.12.3.0';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -5557,6 +5557,7 @@ function initBrowserApp() {
   const state = {
     activeTab: 'ledger', // 'ledger' | 'analytics' | 'budget'
     currentPage: 0,
+    dirtyPages: { ledger: false, analytics: false, budget: false },
     budgetExpandedCat: null,
     selectedMonth: formatLocalDate(new Date()).slice(0, 7),
     activeLedger: store.getActiveLedger(),
@@ -6887,6 +6888,20 @@ function initBrowserApp() {
     setLedgerPopoverExpanded(state.ledgerPopoverOpen);
   }
 
+  let headerCollapseRaf = 0;
+
+  function scheduleHeaderCollapse() {
+    if (headerCollapseRaf) return;
+    if (typeof window.requestAnimationFrame !== 'function') {
+      syncHeaderCollapse();
+      return;
+    }
+    headerCollapseRaf = window.requestAnimationFrame(() => {
+      headerCollapseRaf = 0;
+      syncHeaderCollapse();
+    });
+  }
+
   function syncHeaderCollapse() {
     if (!els.topHeader) return;
     const activeScroller =
@@ -6944,6 +6959,32 @@ function initBrowserApp() {
     els.ledgerPopover.appendChild(manageBtn);
   }
 
+  function flushDirtyPages(targets = MAIN_TABS, cachedView = null) {
+    const list = Array.isArray(targets) ? targets : [targets];
+    const needLedger = list.includes('ledger') && state.dirtyPages.ledger;
+    const needAnalytics = list.includes('analytics') && state.dirtyPages.analytics;
+    const needBudget = list.includes('budget') && state.dirtyPages.budget;
+    if (!needLedger && !needAnalytics && !needBudget) return;
+    const view = cachedView || store.getMonthView(state.selectedMonth, state.activeLedger);
+    if (needLedger) {
+      state.dirtyPages.ledger = false;
+      renderTxGroupList(
+        els.txGroups,
+        view.transactions,
+        '此月份尚無明細，點右下角「＋」開始記一筆',
+        false,
+      );
+    }
+    if (needAnalytics) {
+      state.dirtyPages.analytics = false;
+      renderAnalyticsView();
+    }
+    if (needBudget) {
+      state.dirtyPages.budget = false;
+      renderBudgetView(view);
+    }
+  }
+
   function renderAll({ animateDirection = 0, animateCurrency = false, revealDonut = false } = {}) {
     state.activeLedger = store.getActiveLedger();
     const view = store.getMonthView(state.selectedMonth, state.activeLedger);
@@ -6987,16 +7028,29 @@ function initBrowserApp() {
     renderStatusBanner(view);
     updateStatusIndicators();
 
-    // 雙頁並排保持最新狀態，支援即時跟手橫向滑動預覽下一頁
-    renderTxGroupList(
-      els.txGroups,
-      view.transactions,
-      '此月份尚無明細，點右下角「＋」開始記一筆',
-      animateDirection !== 0,
-    );
     renderLedgerBudgetStrip(view);
-    renderAnalyticsView();
-    renderBudgetView(view);
+    // 僅立即重繪目前可見分頁，其餘分頁標記為 dirty，於切頁或滑動時按需更新
+    if (state.activeTab === 'ledger') {
+      state.dirtyPages.ledger = false;
+      renderTxGroupList(
+        els.txGroups,
+        view.transactions,
+        '此月份尚無明細，點右下角「＋」開始記一筆',
+        animateDirection !== 0,
+      );
+      state.dirtyPages.analytics = true;
+      state.dirtyPages.budget = true;
+    } else if (state.activeTab === 'analytics') {
+      state.dirtyPages.analytics = false;
+      renderAnalyticsView();
+      state.dirtyPages.ledger = true;
+      state.dirtyPages.budget = true;
+    } else {
+      state.dirtyPages.budget = false;
+      renderBudgetView(view);
+      state.dirtyPages.ledger = true;
+      state.dirtyPages.analytics = true;
+    }
     if (els.searchModal && !els.searchModal.hidden) {
       renderSearchResults();
     }
@@ -7182,6 +7236,7 @@ function initBrowserApp() {
     const prevPage = state.currentPage;
     state.currentPage = target;
     state.activeTab = MAIN_TABS[target] || 'ledger';
+    flushDirtyPages(state.activeTab);
     if (els.glassTabs) {
       els.glassTabs.dataset.active = String(target);
     }
@@ -7762,7 +7817,6 @@ function initBrowserApp() {
     if (!els.appStage) return;
     els.appStage.style.transform = '';
     els.appStage.style.borderRadius = '';
-    els.appStage.style.filter = '';
     els.appStage.classList.toggle('is-sheet-open', open);
   }
 
@@ -7772,17 +7826,14 @@ function initBrowserApp() {
       els.appStage.style.transition = '';
       els.appStage.style.transform = '';
       els.appStage.style.borderRadius = '';
-      els.appStage.style.filter = '';
       return;
     }
     els.appStage.style.transition = 'none';
     const scale = 0.945 + 0.055 * dismissRatio;
     const ty = 8 * (1 - dismissRatio);
     const radius = 26 * (1 - dismissRatio);
-    const bright = 0.86 + 0.14 * dismissRatio;
-    els.appStage.style.transform = `scale(${scale.toFixed(4)}) translateY(${ty.toFixed(2)}px)`;
+    els.appStage.style.transform = `scale(${scale.toFixed(4)}) translate3d(0, ${ty.toFixed(2)}px, 0)`;
     els.appStage.style.borderRadius = `${radius.toFixed(1)}px`;
-    els.appStage.style.filter = `brightness(${bright.toFixed(3)})`;
   }
 
   function updateNoteCharCount() {
@@ -9647,6 +9698,7 @@ function initBrowserApp() {
       if (!dragging) {
         dragging = true;
         state.suppressTabClick = true;
+        flushDirtyPages(MAIN_TABS);
         if (typeof els.glassTabs.setPointerCapture === 'function') {
           try {
             els.glassTabs.setPointerCapture(e.pointerId);
@@ -9723,6 +9775,7 @@ function initBrowserApp() {
           }
         }
         lockedHorizontal = true;
+        flushDirtyPages(MAIN_TABS);
         if (typeof els.pagerViewport.setPointerCapture === 'function') {
           try {
             els.pagerViewport.setPointerCapture(e.pointerId);
@@ -10861,8 +10914,8 @@ function initBrowserApp() {
     els.viewLedger.addEventListener(
       'scroll',
       () => {
-        closeAllOpenSwipeRows();
-        syncHeaderCollapse();
+        if (document.querySelector('.tx-swipe-wrap.is-open')) closeAllOpenSwipeRows();
+        scheduleHeaderCollapse();
       },
       { passive: true },
     );
@@ -10954,8 +11007,8 @@ function initBrowserApp() {
     els.viewAnalytics.addEventListener(
       'scroll',
       () => {
-        closeAllOpenSwipeRows();
-        syncHeaderCollapse();
+        if (document.querySelector('.tx-swipe-wrap.is-open')) closeAllOpenSwipeRows();
+        scheduleHeaderCollapse();
       },
       { passive: true },
     );
@@ -10964,8 +11017,8 @@ function initBrowserApp() {
     els.viewBudget.addEventListener(
       'scroll',
       () => {
-        closeAllOpenSwipeRows();
-        syncHeaderCollapse();
+        if (document.querySelector('.tx-swipe-wrap.is-open')) closeAllOpenSwipeRows();
+        scheduleHeaderCollapse();
       },
       { passive: true },
     );

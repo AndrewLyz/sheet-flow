@@ -84,7 +84,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.12.2.0'));
+  assert.ok(html.includes('SheetFlow v0.12.3.0'));
   assert.ok(html.includes('id="edit-save-more-btn"'));
   assert.ok(html.includes('id="budget-sync-future-btn"'));
   assert.ok(html.includes('id="edit-budget-hint"'));
@@ -283,6 +283,21 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
     '.segmented must use box-shadow rather than CSS border so --seg-count thumb alignment stays sub-pixel exact',
   );
   assert.equal(/backdrop-filter:\s*url\(/i.test(css), false, 'SVG backdrop-filter url() forbidden in production CSS');
+  assert.doesNotMatch(
+    css,
+    /\.inset-card\s*\{[^}]*backdrop-filter:/s,
+    '.inset-card must not carry backdrop-filter inside scrolling list',
+  );
+  assert.doesNotMatch(
+    css,
+    /\.sheet-backdrop\s*\{[^}]*backdrop-filter:/s,
+    '.sheet-backdrop must not blur the entire viewport behind sheets',
+  );
+  assert.doesNotMatch(
+    css,
+    /\.app-stage\.is-sheet-open\s*\{[^}]*filter:/s,
+    '.app-stage.is-sheet-open must animate pure GPU transform without filter()',
+  );
   assert.match(
     css,
     /@media\s*\(hover:\s*hover\)\s*and\s*\(pointer:\s*fine\)\s*\{[\s\S]*?\.breakdown-row:hover/s,
