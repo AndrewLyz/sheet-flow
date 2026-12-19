@@ -1280,6 +1280,16 @@ test('Slice J: computeSwipeRevealState clamps left drag to delete button width a
   assert.equal(closeSwipe.offset, -32);
   assert.equal(closeSwipe.snappedOffset, 0);
   assert.equal(closeSwipe.isOpen, false);
+
+  // Fast left flick opens even before 48% threshold
+  const flickOpen = computeSwipeRevealState({ deltaX: -24, wasOpen: false, actionWidth: 92, velocityX: -0.6 });
+  assert.equal(flickOpen.snappedOffset, -92);
+  assert.equal(flickOpen.isOpen, true);
+
+  // Fast right flick closes even before 48% threshold
+  const flickClose = computeSwipeRevealState({ deltaX: 24, wasOpen: true, actionWidth: 92, velocityX: 0.6 });
+  assert.equal(flickClose.snappedOffset, 0);
+  assert.equal(flickClose.isOpen, false);
 });
 
 test('Slice H: 6-field schema, legacy history compatibility, custom catalogs CRUD, merchant suggestions, filtering, and Settings sync', async () => {

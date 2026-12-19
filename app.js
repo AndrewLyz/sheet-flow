@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.12.3.0';
+export const APP_VERSION = '0.12.3.1';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -4700,11 +4700,24 @@ function attachSheetDrag(
 /**
  * 計算交易列左滑展開「刪除」按鈕之位移（嚴格限制於 [-actionWidth, 0]，不直接滑到底刪除）。
  */
-export function computeSwipeRevealState({ deltaX = 0, wasOpen = false, actionWidth = 92 }) {
+export function computeSwipeRevealState({
+  deltaX = 0,
+  wasOpen = false,
+  actionWidth = 92,
+  velocityX = 0,
+}) {
   const width = Math.max(1, Number(actionWidth) || 92);
   const base = wasOpen ? -width : 0;
   const offset = Math.max(-width, Math.min(0, base + (Number(deltaX) || 0)));
-  const snappedOffset = offset <= -Math.round(width * 0.48) ? -width : 0;
+  const vx = Number(velocityX) || 0;
+  let snappedOffset;
+  if (vx <= -0.35 && offset <= -16) {
+    snappedOffset = -width;
+  } else if (vx >= 0.35 && offset > -width + 16) {
+    snappedOffset = 0;
+  } else {
+    snappedOffset = offset <= -Math.round(width * 0.48) ? -width : 0;
+  }
   return {
     offset,
     snappedOffset,
@@ -4714,11 +4727,11 @@ export function computeSwipeRevealState({ deltaX = 0, wasOpen = false, actionWid
 
 function closeAllOpenSwipeRows(exceptWrap = null) {
   if (typeof document === 'undefined') return;
-  for (const wrap of document.querySelectorAll('.tx-swipe-wrap.is-open')) {
+  for (const wrap of document.querySelectorAll('.tx-swipe-wrap.is-open, .tx-swipe-wrap.is-swiping')) {
     if (exceptWrap && wrap === exceptWrap) continue;
     wrap.classList.remove('is-open', 'is-swiping');
     const fg = wrap.querySelector('.tx-row-fg');
-    if (fg) fg.style.transform = 'translateX(0)';
+    if (fg) fg.style.transform = 'translate3d(0, 0, 0)';
   }
 }
 
@@ -4726,17 +4739,43 @@ function bindSwipeRow(wrapEl, fgEl) {
   const ACTION_WIDTH = 92;
   let startX = 0;
   let startY = 0;
+  let lockX = 0;
+  let lastX = 0;
+  let prevX = 0;
+  let lastTime = 0;
+  let prevTime = 0;
+  let activePointerId = null;
+  let hasCapture = false;
   let currentX = 0;
   let wasOpen = false;
   let dragging = false;
   let lockedVertical = false;
   let moved = false;
 
+  const releaseCapture = () => {
+    if (hasCapture && activePointerId !== null && typeof fgEl.releasePointerCapture === 'function') {
+      try {
+        fgEl.releasePointerCapture(activePointerId);
+      } catch {
+        // 安全忽略
+      }
+    }
+    hasCapture = false;
+    activePointerId = null;
+  };
+
   fgEl.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     startX = e.clientX;
     startY = e.clientY;
-    wasOpen = wrapEl.classList.contains('is-open') || fgEl.style.transform.includes(`-${ACTION_WIDTH}`);
+    lockX = startX;
+    lastX = startX;
+    prevX = startX;
+    lastTime = performance.now();
+    prevTime = lastTime;
+    activePointerId = e.pointerId;
+    hasCapture = false;
+    wasOpen = wrapEl.classList.contains('is-open');
     currentX = wasOpen ? -ACTION_WIDTH : 0;
     dragging = true;
     lockedVertical = false;
@@ -4745,33 +4784,74 @@ function bindSwipeRow(wrapEl, fgEl) {
 
   fgEl.addEventListener('pointermove', (e) => {
     if (!dragging || lockedVertical) return;
+    if (activePointerId !== null && e.pointerId !== activePointerId) return;
     const dx = e.clientX - startX;
     const dy = e.clientY - startY;
-    if (!moved && Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 6) {
-      lockedVertical = true;
-      dragging = false;
-      return;
-    }
-    if (!wasOpen && dx > 6 && !moved) {
-      lockedVertical = true;
-      dragging = false;
-      return;
-    }
-    if (Math.abs(dx) > 6) {
-      if (!moved) {
-        moved = true;
-        wrapEl.classList.add('is-swiping');
-        fgEl.classList.add('is-dragging');
-        closeAllOpenSwipeRows(wrapEl);
+    if (!moved) {
+      if (Math.abs(dy) > 6 && Math.abs(dy) >= Math.abs(dx)) {
+        lockedVertical = true;
+        dragging = false;
+        activePointerId = null;
+        return;
       }
-      currentX = computeSwipeRevealState({ deltaX: dx, wasOpen, actionWidth: ACTION_WIDTH }).offset;
-      fgEl.style.transform = `translateX(${currentX}px)`;
+      if (!wasOpen && dx > 6) {
+        lockedVertical = true;
+        dragging = false;
+        activePointerId = null;
+        return;
+      }
+      if (Math.abs(dx) < 6 || Math.abs(dx) <= Math.abs(dy) * 1.1) return;
+      moved = true;
+      lockX = e.clientX;
+      lastX = e.clientX;
+      prevX = e.clientX;
+      lastTime = performance.now();
+      prevTime = lastTime;
+      wrapEl.classList.add('is-swiping');
+      fgEl.classList.add('is-dragging');
+      closeAllOpenSwipeRows(wrapEl);
+      if (typeof fgEl.setPointerCapture === 'function') {
+        try {
+          fgEl.setPointerCapture(e.pointerId);
+          hasCapture = true;
+        } catch {
+          hasCapture = false;
+        }
+      }
     }
+
+    e.stopPropagation();
+    const now = performance.now();
+    prevX = lastX;
+    prevTime = lastTime;
+    lastX = e.clientX;
+    lastTime = now;
+
+    // 從鎖定瞬間起算位移，避免跨越門檻時突然跳動
+    const dragDx = e.clientX - lockX;
+    currentX = computeSwipeRevealState({
+      deltaX: dragDx,
+      wasOpen,
+      actionWidth: ACTION_WIDTH,
+    }).offset;
+    fgEl.style.transform = `translate3d(${currentX.toFixed(1)}px, 0, 0)`;
   });
 
-  const finish = () => {
+  fgEl.addEventListener(
+    'touchmove',
+    (e) => {
+      if (moved) e.preventDefault();
+    },
+    { passive: false },
+  );
+
+  const finish = (e) => {
     if (!dragging) return;
+    if (activePointerId !== null && e && e.pointerId !== undefined && e.pointerId !== activePointerId) {
+      return;
+    }
     dragging = false;
+    releaseCapture();
     wrapEl.classList.remove('is-swiping');
     fgEl.classList.remove('is-dragging');
     if (!moved) return;
@@ -4781,17 +4861,22 @@ function bindSwipeRow(wrapEl, fgEl) {
       delete fgEl.dataset.justSwiped;
     }, 80);
 
+    const dt = Math.max(1, lastTime - prevTime);
+    const velocityX = (lastX - prevX) / dt;
+    const base = wasOpen ? -ACTION_WIDTH : 0;
     const { snappedOffset, isOpen } = computeSwipeRevealState({
-      deltaX: currentX - (wasOpen ? -ACTION_WIDTH : 0),
+      deltaX: currentX - base,
       wasOpen,
       actionWidth: ACTION_WIDTH,
+      velocityX,
     });
     wrapEl.classList.toggle('is-open', isOpen);
-    fgEl.style.transform = isOpen ? `translateX(${snappedOffset}px)` : 'translateX(0)';
+    fgEl.style.transform = isOpen ? `translate3d(${snappedOffset}px, 0, 0)` : 'translate3d(0, 0, 0)';
   };
 
   fgEl.addEventListener('pointerup', finish);
   fgEl.addEventListener('pointercancel', finish);
+  fgEl.addEventListener('lostpointercapture', finish);
 }
 
 function renderDonutSvg(

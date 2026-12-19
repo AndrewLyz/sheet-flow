@@ -1015,7 +1015,7 @@ button:active:not(:disabled) {
   touch-action: pan-y;
   user-select: none;
   cursor: pointer;
-  transition: transform 260ms var(--spring), background-color 140ms ease;
+  transition: transform 240ms var(--spring-glass), background-color 140ms ease;
 }
 
 .tx-row-fg.is-dragging {
@@ -1025,6 +1025,7 @@ button:active:not(:disabled) {
 .tx-swipe-wrap.is-swiping .tx-row-fg,
 .tx-swipe-wrap.is-open .tx-row-fg {
   background: var(--bg-swipe-cover);
+  will-change: transform;
 }
 
 .tx-row-fg:active {
