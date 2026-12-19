@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.11.3.1';
+export const APP_VERSION = '0.11.3.2';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -3482,6 +3482,9 @@ function triggerTransientClass(el, className, durationMs = 340) {
  * 計算 Bottom Sheet 向下拖曳關閉仲裁狀態：
  * 支援頂部把手立即拖曳，或於內部捲動位於頂端時自表身任一處向下滑動關閉（水平滑動／內部捲動互不衝突）。
  */
+const SHEET_DISMISS_AXIS_SLOPE = 1.15;
+const SHEET_DISMISS_MAX_SCROLL_TOP = 1;
+
 export function computeSheetDismissState({
   dy = 0,
   dx = 0,
@@ -3510,14 +3513,30 @@ export function computeSheetDismissState({
   if (numDy < -6 && Math.abs(numDy) > Math.abs(numDx)) {
     return { action: 'lockout', dragY: 0, shouldDismiss: false };
   }
-  if (numScrollTop > 1) {
+  if (numScrollTop > SHEET_DISMISS_MAX_SCROLL_TOP) {
     return { action: 'ignore', dragY: 0, shouldDismiss: false };
   }
-  if (numDy >= startThreshold && numDy > Math.abs(numDx) * 1.15) {
+  if (numDy >= startThreshold && numDy > Math.abs(numDx) * SHEET_DISMISS_AXIS_SLOPE) {
     return makeDragResult(numDy - startThreshold);
   }
 
   return { action: 'pending', dragY: 0, shouldDismiss: false };
+}
+
+export function shouldPreventSheetPullTouchMove({
+  active = false,
+  lockedOut = false,
+  dragging = false,
+  dy = 0,
+  dx = 0,
+  scrollTop = 0,
+} = {}) {
+  if (dragging) return true;
+  if (!active || lockedOut) return false;
+  if ((Number(scrollTop) || 0) > SHEET_DISMISS_MAX_SCROLL_TOP) return false;
+  const numDy = Number(dy) || 0;
+  const numDx = Number(dx) || 0;
+  return numDy > 6 && numDy > Math.abs(numDx) * SHEET_DISMISS_AXIS_SLOPE;
 }
 
 function findVerticalScrollTop(target, rootEl) {
@@ -3585,9 +3604,10 @@ function attachSheetDrag(
 
   triggerEl.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
+    if (e.target.closest('.segmented')) return;
     if (ignoreSelector && e.target.closest(ignoreSelector)) return;
     fromGrab = Boolean(grabEl.contains(e.target));
-    if (fromGrab && e.target.closest('button, .segmented')) return;
+    if (fromGrab && e.target.closest('button')) return;
     if (!fullPanel && !fromGrab) return;
     if (!fromGrab && findVerticalScrollTop(e.target, panelEl) > 1) return;
 
@@ -3663,7 +3683,20 @@ function attachSheetDrag(
     triggerEl.addEventListener(
       'touchmove',
       (e) => {
-        if (dragging && e.cancelable) {
+        if (!e.cancelable) return;
+        const touch = e.touches && e.touches[0];
+        const scrollTop =
+          dragging || fromGrab ? 0 : findVerticalScrollTop(e.target, panelEl);
+        if (
+          shouldPreventSheetPullTouchMove({
+            active,
+            lockedOut,
+            dragging,
+            dy: touch ? touch.clientY - startY : rawDy,
+            dx: touch ? touch.clientX - startX : 0,
+            scrollTop,
+          })
+        ) {
           e.preventDefault();
         }
       },
@@ -8631,6 +8664,7 @@ function initBrowserApp() {
     els.settingsSheetPanel,
     closeSettingsSheet,
     interpolateStageDepth,
+    { fullPanel: true, ignoreSelector: '.catalog-drag-handle' },
   );
   if (els.searchSheetGrab && els.searchSheetPanel) {
     attachSheetDrag(
@@ -8638,6 +8672,7 @@ function initBrowserApp() {
       els.searchSheetPanel,
       closeSearchSheet,
       interpolateStageDepth,
+      { fullPanel: true },
     );
   }
   if (els.searchTypeSeg) {

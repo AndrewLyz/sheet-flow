@@ -36,6 +36,7 @@ import {
   resolveCalendarYearMonthSelection,
   computeYearListScrollTop,
   computeSheetDismissState,
+  shouldPreventSheetPullTouchMove,
   getTransactionSyncBadge,
   stepDropletSpring,
   computeDropletVisualState,
@@ -4058,5 +4059,45 @@ test('Slice AL: formatSavingsRateDisplay masks savings rate whenever balance is 
   assert.deepEqual(
     formatSavingsRateDisplay({ savingsRate: null, hideExpense: true, hideIncome: true }),
     { text: MASKED_AMOUNT, cls: '', masked: true },
+  );
+});
+
+test('Slice AM: shouldPreventSheetPullTouchMove prevents iOS bounce only during downward top-of-sheet pulls', () => {
+  assert.equal(shouldPreventSheetPullTouchMove({ dragging: true }), true);
+  assert.equal(
+    shouldPreventSheetPullTouchMove({ active: true, lockedOut: false, scrollTop: 0, dy: 7, dx: 1 }),
+    true,
+  );
+  assert.equal(
+    shouldPreventSheetPullTouchMove({ active: true, lockedOut: false, scrollTop: 0, dy: 6, dx: 0 }),
+    false,
+  );
+  assert.equal(
+    shouldPreventSheetPullTouchMove({ active: true, lockedOut: false, scrollTop: 1, dy: 8, dx: 0 }),
+    true,
+  );
+  assert.equal(
+    shouldPreventSheetPullTouchMove({ active: true, lockedOut: false, scrollTop: 12, dy: 12, dx: 0 }),
+    false,
+  );
+  assert.equal(
+    shouldPreventSheetPullTouchMove({ active: true, lockedOut: false, scrollTop: 0, dy: 11.5, dx: 10 }),
+    false,
+  );
+  assert.equal(
+    shouldPreventSheetPullTouchMove({ active: true, lockedOut: false, scrollTop: 0, dy: -10, dx: 0 }),
+    false,
+  );
+  assert.equal(
+    shouldPreventSheetPullTouchMove({ active: true, lockedOut: false, scrollTop: 0, dy: 6, dx: 14 }),
+    false,
+  );
+  assert.equal(
+    shouldPreventSheetPullTouchMove({ active: false, lockedOut: false, scrollTop: 0, dy: 12, dx: 0 }),
+    false,
+  );
+  assert.equal(
+    shouldPreventSheetPullTouchMove({ active: true, lockedOut: true, scrollTop: 0, dy: 12, dx: 0 }),
+    false,
   );
 });

@@ -84,7 +84,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.11.3.1'));
+  assert.ok(html.includes('SheetFlow v0.11.3.2'));
   assert.ok(html.includes('id="open-search-btn"'));
   assert.ok(html.includes('id="search-modal"'));
   assert.ok(html.includes('id="search-input"'));
@@ -281,6 +281,21 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
     appSource,
     /function bindCalendarSwipe\(/,
     'app.js must define bindCalendarSwipe for horizontal month swipe in editor date picker',
+  );
+  assert.match(
+    appSource,
+    /attachSheetDrag\(\s*els\.editSheetGrab,\s*els\.editSheetPanel,[\s\S]*?fullPanel:\s*true/,
+    'editSheetPanel must use fullPanel downward drag-to-dismiss',
+  );
+  assert.match(
+    appSource,
+    /attachSheetDrag\(\s*els\.settingsSheetGrab,\s*els\.settingsSheetPanel,[\s\S]*?fullPanel:\s*true[\s\S]*?ignoreSelector:\s*['"]\.catalog-drag-handle['"]/,
+    'settingsSheetPanel must use fullPanel downward drag-to-dismiss while ignoring .catalog-drag-handle',
+  );
+  assert.match(
+    appSource,
+    /attachSheetDrag\(\s*els\.searchSheetGrab,\s*els\.searchSheetPanel,[\s\S]*?fullPanel:\s*true/,
+    'searchSheetPanel must use fullPanel downward drag-to-dismiss',
   );
   assert.match(
     appSource,

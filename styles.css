@@ -2061,6 +2061,9 @@ button:active:not(:disabled) {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  touch-action: pan-y;
   padding: 10px 14px calc(18px + var(--safe-bottom));
 }
 
@@ -2248,6 +2251,7 @@ button:active:not(:disabled) {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
   scrollbar-width: none;
   display: flex;
   flex-direction: column;
