@@ -581,6 +581,58 @@ function sanitizeMerchantNotesMap_(raw) {
   return result;
 }
 
+function sanitizeRecurringRules_(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = Object.create(null);
+  const result = [];
+  for (var i = 0; i < list.length; i++) {
+    const raw = list[i];
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const id = String(raw.id || '').trim().slice(0, 64);
+    if (!id || Object.prototype.hasOwnProperty.call(seen, id)) continue;
+    seen[id] = true;
+    const type = String(raw.type || '') === '收入' ? '收入' : '支出';
+    const frequency = String(raw.frequency || '') === 'yearly' ? 'yearly' : 'monthly';
+    const monthOfYear = Math.max(1, Math.min(12, Math.trunc(Number(raw.monthOfYear) || 1)));
+    const dayOfMonth = Math.max(1, Math.min(31, Math.trunc(Number(raw.dayOfMonth) || 1)));
+    const amount = Math.max(1, Math.round(Number(raw.amount) || 0));
+    const startDateRaw = String(raw.startDate || '').trim();
+    const startDate = /^\d{4}-\d{2}-\d{2}$/.test(startDateRaw) ? startDateRaw : '';
+    result.push({
+      id: id,
+      type: type,
+      amount: amount,
+      category: String(raw.category || (type === '收入' ? '薪資' : '固定與其他')).trim().slice(0, 30),
+      paymentMethod: String(raw.paymentMethod || '現金').trim().slice(0, 30),
+      ledger: normalizeLedgerValue_(raw.ledger),
+      merchant: String(raw.merchant || '').trim().slice(0, 60),
+      note: String(raw.note || '').trim().slice(0, 200),
+      frequency: frequency,
+      monthOfYear: monthOfYear,
+      dayOfMonth: dayOfMonth,
+      startDate: startDate,
+      enabled: raw.enabled !== false,
+      createdAt: String(raw.createdAt || ''),
+    });
+  }
+  return result;
+}
+
+function sanitizeSkippedRecurringIds_(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = Object.create(null);
+  const result = [];
+  for (var i = 0; i < list.length; i++) {
+    const clean = String(list[i] || '').trim().slice(0, 120);
+    if (!clean || clean.indexOf('rec_') !== 0 || Object.prototype.hasOwnProperty.call(seen, clean)) {
+      continue;
+    }
+    seen[clean] = true;
+    result.push(clean);
+  }
+  return result.length > 500 ? result.slice(result.length - 500) : result;
+}
+
 function readSettingsCatalogs_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = ss.getSheetByName(SETTINGS_SHEET_NAME);
@@ -603,6 +655,8 @@ function readSettingsCatalogs_() {
         hiddenMerchants: sanitizeMerchantList_(parsed.hiddenMerchants),
         merchantNotes: sanitizeMerchantNotesMap_(parsed.merchantNotes),
         hiddenMerchantNotes: sanitizeMerchantNotesMap_(parsed.hiddenMerchantNotes),
+        recurringRules: sanitizeRecurringRules_(parsed.recurringRules),
+        skippedRecurringIds: sanitizeSkippedRecurringIds_(parsed.skippedRecurringIds),
         updatedAt: String(parsed.updatedAt || rows[i][2] || ''),
       };
     } catch (_) {
@@ -632,6 +686,14 @@ function handleSaveSettings_(payload, syncTime) {
     !Array.isArray(incoming.hiddenMerchantNotes)
       ? sanitizeMerchantNotesMap_(incoming.hiddenMerchantNotes)
       : sanitizeMerchantNotesMap_(existing.hiddenMerchantNotes);
+  const recurringRules = Array.isArray(incoming.recurringRules)
+    ? sanitizeRecurringRules_(incoming.recurringRules)
+    : sanitizeRecurringRules_(existing.recurringRules);
+  const skippedRecurringIds = Array.isArray(incoming.skippedRecurringIds)
+    ? sanitizeSkippedRecurringIds_(
+        existing.skippedRecurringIds.concat(incoming.skippedRecurringIds),
+      )
+    : sanitizeSkippedRecurringIds_(existing.skippedRecurringIds);
   if (!expenseCategories || !incomeCategories || !paymentMethods) {
     return {
       ok: false,
@@ -652,6 +714,8 @@ function handleSaveSettings_(payload, syncTime) {
     hiddenMerchants: hiddenMerchants,
     merchantNotes: merchantNotes,
     hiddenMerchantNotes: hiddenMerchantNotes,
+    recurringRules: recurringRules,
+    skippedRecurringIds: skippedRecurringIds,
     updatedAt: updatedAt,
   });
 

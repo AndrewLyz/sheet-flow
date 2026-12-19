@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.11.3.2';
+export const APP_VERSION = '0.11.4.0';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -289,6 +289,151 @@ export function formatLocalDate(date = new Date()) {
 export function formatCurrency(amount) {
   const n = Number.isFinite(amount) ? Math.trunc(amount) : 0;
   return n.toLocaleString('en-US');
+}
+
+const MAX_SKIPPED_RECURRING_IDS = 500;
+
+/**
+ * 計算指定年月之固定扣款日（若為 29–31 日且遇到小月或平年 2 月，自動對齊該月最後一天）。
+ */
+export function resolveMonthlyOccurrenceDate(year, month, dayOfMonth) {
+  const safeYear = Math.max(1900, Math.min(2999, Math.trunc(Number(year) || 2026)));
+  const safeMonth = Math.max(1, Math.min(12, Math.trunc(Number(month) || 1)));
+  const daysInMonth = new Date(safeYear, safeMonth, 0).getDate();
+  const safeDay = Math.max(1, Math.min(daysInMonth, Math.trunc(Number(dayOfMonth) || 1)));
+  return `${safeYear}-${String(safeMonth).padStart(2, '0')}-${String(safeDay).padStart(2, '0')}`;
+}
+
+/**
+ * 列出啟用中固定收支規則於 [startDate, todayIso] 區間內已到期的所有期別與確定性交易 ID。
+ */
+export function computeDueRecurringOccurrences(rule, todayIso = formatLocalDate(new Date())) {
+  if (!rule || rule.enabled === false || !rule.id) return [];
+  const cleanToday = /^\d{4}-\d{2}-\d{2}$/.test(String(todayIso || ''))
+    ? String(todayIso)
+    : formatLocalDate(new Date());
+  const cleanStart = /^\d{4}-\d{2}-\d{2}$/.test(String(rule.startDate || ''))
+    ? String(rule.startDate)
+    : cleanToday;
+  if (cleanStart > cleanToday) return [];
+
+  const occurrences = [];
+  if (rule.frequency === 'yearly') {
+    const startY = Number(cleanStart.slice(0, 4));
+    const endY = Number(cleanToday.slice(0, 4));
+    const monthOfYear = Math.max(1, Math.min(12, Math.trunc(Number(rule.monthOfYear) || 1)));
+    for (let y = startY; y <= endY; y += 1) {
+      const date = resolveMonthlyOccurrenceDate(y, monthOfYear, rule.dayOfMonth || 1);
+      if (date >= cleanStart && date <= cleanToday) {
+        occurrences.push({ id: `rec_${rule.id}_${y}`, date, periodKey: String(y) });
+      }
+    }
+    return occurrences;
+  }
+
+  let y = Number(cleanStart.slice(0, 4));
+  let m = Number(cleanStart.slice(5, 7));
+  const endY = Number(cleanToday.slice(0, 4));
+  const endM = Number(cleanToday.slice(5, 7));
+  while (y < endY || (y === endY && m <= endM)) {
+    const date = resolveMonthlyOccurrenceDate(y, m, rule.dayOfMonth || 1);
+    const periodKey = `${y}-${String(m).padStart(2, '0')}`;
+    if (date >= cleanStart && date <= cleanToday) {
+      occurrences.push({ id: `rec_${rule.id}_${periodKey}`, date, periodKey });
+    }
+    m += 1;
+    if (m > 12) {
+      m = 1;
+      y += 1;
+    }
+  }
+  return occurrences;
+}
+
+/**
+ * 計算固定收支規則下一次預計入帳日期（供設定頁與彈窗預覽）。
+ */
+export function computeNextRecurringOccurrenceDate(
+  rule,
+  referenceDate = formatLocalDate(new Date()),
+) {
+  const cleanRef = /^\d{4}-\d{2}-\d{2}$/.test(String(referenceDate || ''))
+    ? String(referenceDate)
+    : formatLocalDate(new Date());
+  const anchor =
+    /^\d{4}-\d{2}-\d{2}$/.test(String(rule?.startDate || '')) && rule.startDate > cleanRef
+      ? String(rule.startDate)
+      : cleanRef;
+
+  if (rule?.frequency === 'yearly') {
+    const y = Number(anchor.slice(0, 4));
+    const mo = Math.max(1, Math.min(12, Math.trunc(Number(rule.monthOfYear) || 1)));
+    const candidate = resolveMonthlyOccurrenceDate(y, mo, rule.dayOfMonth || 1);
+    return candidate >= anchor
+      ? candidate
+      : resolveMonthlyOccurrenceDate(y + 1, mo, rule.dayOfMonth || 1);
+  }
+
+  const y = Number(anchor.slice(0, 4));
+  const m = Number(anchor.slice(5, 7));
+  const candidate = resolveMonthlyOccurrenceDate(y, m, rule?.dayOfMonth || 1);
+  if (candidate >= anchor) return candidate;
+  const nextM = m === 12 ? 1 : m + 1;
+  const nextY = m === 12 ? y + 1 : y;
+  return resolveMonthlyOccurrenceDate(nextY, nextM, rule?.dayOfMonth || 1);
+}
+
+function sanitizeRecurringRules(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const result = [];
+  for (const raw of list) {
+    if (!isPlainObject(raw)) continue;
+    const id = typeof raw.id === 'string' ? raw.id.trim().slice(0, 64) : '';
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const frequency = raw.frequency === 'yearly' ? 'yearly' : 'monthly';
+    const monthOfYear = Math.max(1, Math.min(12, Math.trunc(Number(raw.monthOfYear) || 1)));
+    const dayOfMonth = Math.max(1, Math.min(31, Math.trunc(Number(raw.dayOfMonth) || 1)));
+    const amount = Math.max(1, Math.round(Number(raw.amount) || 0));
+    const type = raw.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
+    const startDate =
+      typeof raw.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.startDate.trim())
+        ? raw.startDate.trim()
+        : formatLocalDate(new Date());
+    result.push({
+      id,
+      type,
+      amount,
+      category: String(raw.category || (type === TX_TYPE.income ? '薪資' : '固定與其他')).trim().slice(0, 30),
+      paymentMethod: String(raw.paymentMethod || '現金').trim().slice(0, 30),
+      ledger: normalizeLedgerName(raw.ledger),
+      merchant: typeof raw.merchant === 'string' ? raw.merchant.trim().slice(0, 60) : '',
+      note: typeof raw.note === 'string' ? raw.note.trim().slice(0, 200) : '',
+      frequency,
+      monthOfYear,
+      dayOfMonth,
+      startDate,
+      enabled: raw.enabled !== false,
+      createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : '',
+    });
+  }
+  return result;
+}
+
+function sanitizeSkippedRecurringIds(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const res = [];
+  for (const raw of list) {
+    const clean = typeof raw === 'string' ? raw.trim().slice(0, 120) : '';
+    if (!clean || !clean.startsWith('rec_') || seen.has(clean)) continue;
+    seen.add(clean);
+    res.push(clean);
+  }
+  return res.length > MAX_SKIPPED_RECURRING_IDS
+    ? res.slice(res.length - MAX_SKIPPED_RECURRING_IDS)
+    : res;
 }
 
 /**
@@ -962,6 +1107,8 @@ export function createLedgerStore({
         hiddenMerchants: [],
         merchantNotes: {},
         hiddenMerchantNotes: {},
+        recurringRules: [],
+        skippedRecurringIds: [],
         updatedAt: '',
         dirty: false,
       };
@@ -977,6 +1124,8 @@ export function createLedgerStore({
       hiddenMerchants: sanitizeOptionalList(raw.hiddenMerchants, 60),
       merchantNotes: sanitizeMerchantNotesMap(raw.merchantNotes),
       hiddenMerchantNotes: sanitizeMerchantNotesMap(raw.hiddenMerchantNotes),
+      recurringRules: sanitizeRecurringRules(raw.recurringRules),
+      skippedRecurringIds: sanitizeSkippedRecurringIds(raw.skippedRecurringIds),
       updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
       dirty: Boolean(raw.dirty),
     };
@@ -994,6 +1143,8 @@ export function createLedgerStore({
       hiddenMerchants: sanitizeOptionalList(next.hiddenMerchants, 60),
       merchantNotes: sanitizeMerchantNotesMap(next.merchantNotes),
       hiddenMerchantNotes: sanitizeMerchantNotesMap(next.hiddenMerchantNotes),
+      recurringRules: sanitizeRecurringRules(next.recurringRules),
+      skippedRecurringIds: sanitizeSkippedRecurringIds(next.skippedRecurringIds),
       updatedAt: typeof next.updatedAt === 'string' ? next.updatedAt : '',
       dirty: Boolean(next.dirty),
     };
@@ -1008,6 +1159,8 @@ export function createLedgerStore({
       hiddenMerchants: [...normalized.hiddenMerchants],
       merchantNotes: cloneNotesMap(normalized.merchantNotes),
       hiddenMerchantNotes: cloneNotesMap(normalized.hiddenMerchantNotes),
+      recurringRules: normalized.recurringRules.map((r) => ({ ...r })),
+      skippedRecurringIds: [...normalized.skippedRecurringIds],
     };
   }
 
@@ -1230,6 +1383,9 @@ export function createLedgerStore({
     const nextList = [...list];
     nextList[idx] = nextName;
     catalogs[kind] = nextList;
+    catalogs.recurringRules = catalogs.recurringRules.map((r) =>
+      rewriteTxField(r, kind, oldName, nextName),
+    );
     catalogs.updatedAt = clock();
     catalogs.dirty = true;
     const saved = saveCatalogsState(catalogs);
@@ -1254,6 +1410,11 @@ export function createLedgerStore({
     if (!list.includes(name)) throw new Error('找不到要刪除的項目');
     if (list.length <= 1) throw new Error('至少須保留 1 個項目，無法刪除最後一項');
     catalogs[kind] = list.filter((item) => item !== name);
+    if (kind === 'ledgers') {
+      catalogs.recurringRules = catalogs.recurringRules.map((r) =>
+        normalizeLedgerName(r.ledger) === name ? { ...r, ledger: MASTER_LEDGER_NAME } : r,
+      );
+    }
     catalogs.updatedAt = clock();
     catalogs.dirty = true;
     const saved = saveCatalogsState(catalogs);
@@ -1318,6 +1479,15 @@ export function createLedgerStore({
       hiddenMerchantNotes: isPlainObject(remote.hiddenMerchantNotes)
         ? sanitizeMerchantNotesMap(remote.hiddenMerchantNotes)
         : local.hiddenMerchantNotes,
+      recurringRules: Array.isArray(remote.recurringRules)
+        ? sanitizeRecurringRules(remote.recurringRules)
+        : local.recurringRules,
+      skippedRecurringIds: Array.isArray(remote.skippedRecurringIds)
+        ? sanitizeSkippedRecurringIds([
+            ...local.skippedRecurringIds,
+            ...remote.skippedRecurringIds,
+          ])
+        : local.skippedRecurringIds,
       updatedAt: remoteUpdatedAt || local.updatedAt,
       dirty: false,
     };
@@ -1438,6 +1608,9 @@ export function createLedgerStore({
       );
       delete catalogs.hiddenMerchantNotes[cleanOld];
     }
+    catalogs.recurringRules = catalogs.recurringRules.map((r) =>
+      r.merchant === cleanOld ? { ...r, merchant: nextName } : r,
+    );
     catalogs.updatedAt = clock();
     catalogs.dirty = true;
     const saved = saveCatalogsState(catalogs);
@@ -1880,6 +2053,176 @@ export function createLedgerStore({
     return queueEditTransaction(id, fields);
   }
 
+  function recordSkippedRecurringId(id) {
+    const clean = typeof id === 'string' ? id.trim() : '';
+    if (!clean || !clean.startsWith('rec_')) return;
+    const catalogs = getCatalogs();
+    if (catalogs.skippedRecurringIds.includes(clean)) return;
+    catalogs.skippedRecurringIds = sanitizeSkippedRecurringIds([
+      ...catalogs.skippedRecurringIds,
+      clean,
+    ]);
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    saveCatalogsState(catalogs);
+  }
+
+  function clearSkippedRecurringId(id) {
+    const clean = typeof id === 'string' ? id.trim() : '';
+    if (!clean || !clean.startsWith('rec_')) return;
+    const catalogs = getCatalogs();
+    if (!catalogs.skippedRecurringIds.includes(clean)) return;
+    catalogs.skippedRecurringIds = catalogs.skippedRecurringIds.filter((item) => item !== clean);
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    saveCatalogsState(catalogs);
+  }
+
+  function getRecurringRules() {
+    return getCatalogs().recurringRules.map((r) => ({ ...r }));
+  }
+
+  function validateRecurringRuleInput(raw) {
+    const amount = Math.round(Number(raw?.amount) || 0);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      throw new Error('固定金額必須為大於 0 的整數');
+    }
+    const frequency = raw?.frequency === 'yearly' ? 'yearly' : 'monthly';
+    const monthOfYear = Math.max(1, Math.min(12, Math.trunc(Number(raw?.monthOfYear) || 1)));
+    const dayOfMonth = Math.max(1, Math.min(31, Math.trunc(Number(raw?.dayOfMonth) || 1)));
+    const type = raw?.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
+    const catalogs = getCatalogs();
+    const defaultCat =
+      type === TX_TYPE.income
+        ? catalogs.incomeCategories[0] || INCOME_CATEGORIES[0]
+        : catalogs.expenseCategories[0] || EXPENSE_CATEGORIES[0];
+    const category = String(raw?.category || defaultCat).trim().slice(0, 30) || defaultCat;
+    const paymentMethod =
+      String(raw?.paymentMethod || catalogs.paymentMethods[0] || PAYMENT_METHODS[0])
+        .trim()
+        .slice(0, 30) || PAYMENT_METHODS[0];
+    const ledger = normalizeLedgerName(raw?.ledger || getActiveLedger());
+    const merchant = typeof raw?.merchant === 'string' ? raw.merchant.trim().slice(0, 60) : '';
+    const note = typeof raw?.note === 'string' ? raw.note.trim().slice(0, 200) : '';
+    const startDate =
+      typeof raw?.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.startDate.trim())
+        ? raw.startDate.trim()
+        : formatLocalDate(new Date(clock()));
+    return {
+      type,
+      amount,
+      category,
+      paymentMethod,
+      ledger,
+      merchant,
+      note,
+      frequency,
+      monthOfYear,
+      dayOfMonth,
+      startDate,
+      enabled: raw?.enabled !== false,
+    };
+  }
+
+  function addRecurringRule(raw) {
+    const valid = validateRecurringRuleInput(raw);
+    const rule = {
+      id: idGenerator(),
+      ...valid,
+      createdAt: clock(),
+    };
+    const catalogs = getCatalogs();
+    catalogs.recurringRules = [rule, ...catalogs.recurringRules];
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    saveCatalogsState(catalogs);
+    return { ...rule };
+  }
+
+  function updateRecurringRule(id, patch) {
+    const targetId = String(id || '').trim();
+    if (!targetId) throw new Error('找不到要編輯的固定規則');
+    const catalogs = getCatalogs();
+    const idx = catalogs.recurringRules.findIndex((r) => r.id === targetId);
+    if (idx === -1) throw new Error('找不到要編輯的固定規則');
+    const existing = catalogs.recurringRules[idx];
+    const valid = validateRecurringRuleInput({ ...existing, ...patch });
+    const updated = { ...existing, ...valid };
+    const nextRules = [...catalogs.recurringRules];
+    nextRules[idx] = updated;
+    catalogs.recurringRules = nextRules;
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    saveCatalogsState(catalogs);
+    return { ...updated };
+  }
+
+  function toggleRecurringRule(id, enabled) {
+    return updateRecurringRule(id, { enabled: Boolean(enabled) });
+  }
+
+  function deleteRecurringRule(id) {
+    const targetId = String(id || '').trim();
+    const catalogs = getCatalogs();
+    if (!catalogs.recurringRules.some((r) => r.id === targetId)) {
+      throw new Error('找不到要刪除的固定規則');
+    }
+    catalogs.recurringRules = catalogs.recurringRules.filter((r) => r.id !== targetId);
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    return saveCatalogsState(catalogs);
+  }
+
+  function applyDueRecurringRules(todayIso = formatLocalDate(new Date(clock()))) {
+    const catalogs = getCatalogs();
+    const activeRules = catalogs.recurringRules.filter((r) => r.enabled !== false);
+    if (activeRules.length === 0) return [];
+
+    const existingIds = new Set(catalogs.skippedRecurringIds);
+    const queue = readQueue();
+    for (const item of queue) {
+      if (item && item.id) existingIds.add(item.id);
+    }
+    const cache = readRemoteCache();
+    for (const rows of Object.values(cache)) {
+      if (!Array.isArray(rows)) continue;
+      for (const row of rows) {
+        if (row && row.id) existingIds.add(row.id);
+      }
+    }
+
+    const created = [];
+    for (const rule of activeRules) {
+      const dueList = computeDueRecurringOccurrences(rule, todayIso);
+      for (const occ of dueList) {
+        if (existingIds.has(occ.id)) continue;
+        const tx = {
+          id: occ.id,
+          op: QUEUE_OP.create,
+          date: occ.date,
+          type: rule.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense,
+          merchant: rule.merchant || '',
+          category: rule.category,
+          amount: Math.max(0, Math.round(Number(rule.amount) || 0)),
+          paymentMethod: rule.paymentMethod,
+          note: rule.note || '',
+          ledger: normalizeLedgerName(rule.ledger),
+          syncStatus: SYNC_STATUS.pending,
+          lastError: '',
+          createdAt: clock(),
+        };
+        queue.push(tx);
+        existingIds.add(occ.id);
+        created.push({ ...tx });
+      }
+    }
+
+    if (created.length > 0) {
+      writeQueue(queue);
+    }
+    return created;
+  }
+
   function queueDeleteTransaction(id) {
     const targetId = String(id || '').trim();
     if (!targetId) {
@@ -1893,6 +2236,7 @@ export function createLedgerStore({
       if (existing.op === QUEUE_OP.create) {
         queue.splice(index, 1);
         writeQueue(queue);
+        recordSkippedRecurringId(targetId);
         return { coalesced: 'discarded', id: targetId };
       }
       queue[index] = {
@@ -1902,6 +2246,7 @@ export function createLedgerStore({
         lastError: '',
       };
       writeQueue(queue);
+      recordSkippedRecurringId(targetId);
       return { coalesced: 'delete', id: targetId };
     }
 
@@ -1920,6 +2265,7 @@ export function createLedgerStore({
       createdAt: String(cached.createdAt || clock()),
     });
     writeQueue(queue);
+    recordSkippedRecurringId(targetId);
     return { coalesced: 'delete', id: targetId };
   }
 
@@ -1942,6 +2288,7 @@ export function createLedgerStore({
     const { changed } = removeFromRemoteCache(cache, targetId);
     if (changed) {
       writeRemoteCache(cache);
+      recordSkippedRecurringId(targetId);
     }
   }
 
@@ -1997,8 +2344,10 @@ export function createLedgerStore({
   }
 
   function discardQueueItem(id) {
-    const queue = readQueue().filter((item) => item.id !== id);
+    const targetId = String(id || '').trim();
+    const queue = readQueue().filter((item) => item.id !== targetId);
     writeQueue(queue);
+    clearSkippedRecurringId(targetId);
   }
 
   function restoreQueueItem(snapshot) {
@@ -2016,6 +2365,7 @@ export function createLedgerStore({
     const queue = readQueue().filter((item) => item.id !== normalized.id);
     queue.push(normalized);
     writeQueue(queue);
+    clearSkippedRecurringId(normalized.id);
     return { ...normalized };
   }
 
@@ -2258,6 +2608,12 @@ export function createLedgerStore({
     deleteMerchantNoteHistory,
     getMerchantNoteSuggestions,
     getLatestMerchantNoteAmount,
+    getRecurringRules,
+    addRecurringRule,
+    updateRecurringRule,
+    toggleRecurringRule,
+    deleteRecurringRule,
+    applyDueRecurringRules,
     ensureRemoteTransactionCached,
     searchLocalTransactions,
     mergeCloudSearchResults,
@@ -2484,6 +2840,8 @@ export function createSyncEngine({
           hiddenMerchants: catalogs.hiddenMerchants,
           merchantNotes: catalogs.merchantNotes,
           hiddenMerchantNotes: catalogs.hiddenMerchantNotes,
+          recurringRules: catalogs.recurringRules,
+          skippedRecurringIds: catalogs.skippedRecurringIds,
           updatedAt: sentUpdatedAt || new Date().toISOString(),
         },
       });
@@ -4582,6 +4940,7 @@ function initBrowserApp() {
     'paymentMethods',
     'merchants',
   ];
+  const SETTINGS_TAB_ORDER = ['connection', 'catalogs', 'recurring', 'about'];
 
   const state = {
     activeTab: 'ledger', // 'ledger' | 'analytics'
@@ -4603,6 +4962,12 @@ function initBrowserApp() {
     editingCatalogName: null,
     selectedMerchantForNotes: null,
     editingMerchantNote: null,
+    editingRecurringRule: null,
+    recurringFormType: TX_TYPE.expense,
+    recurringFormFreq: 'monthly',
+    recurringFormCategory: EXPENSE_CATEGORIES[0],
+    recurringFormPayment: PAYMENT_METHODS[0],
+    recurringFormLedger: MASTER_LEDGER_NAME,
     settingsTabIndex: 0,
     privacy: store.getPrivacyPrefs(),
     isSyncing: false,
@@ -4796,6 +5161,36 @@ function initBrowserApp() {
     catalogAddForm: document.getElementById('catalog-add-form'),
     catalogAddInput: document.getElementById('catalog-add-input'),
     catalogItemsList: document.getElementById('catalog-items-list'),
+    recurringSummaryText: document.getElementById('recurring-summary-text'),
+    recurringAddBtn: document.getElementById('recurring-add-btn'),
+    recurringRulesList: document.getElementById('recurring-rules-list'),
+    recurringModal: document.getElementById('recurring-modal'),
+    recurringSheetPanel: document.getElementById('recurring-sheet-panel'),
+    recurringSheetGrab: document.getElementById('recurring-sheet-grab'),
+    recurringModalTitle: document.getElementById('recurring-modal-title'),
+    recurringCancelBtn: document.getElementById('recurring-cancel-btn'),
+    recurringSaveBtn: document.getElementById('recurring-save-btn'),
+    recurringForm: document.getElementById('recurring-form'),
+    recurringTypeSeg: document.getElementById('recurring-type-seg'),
+    recurringTypeBtns: Array.from(document.querySelectorAll('.recurring-type-btn')),
+    recurringFreqSeg: document.getElementById('recurring-freq-seg'),
+    recurringFreqBtns: Array.from(document.querySelectorAll('.recurring-freq-btn')),
+    recurringAmountInput: document.getElementById('recurring-amount-input'),
+    recurringMonthWrap: document.getElementById('recurring-month-wrap'),
+    recurringMonthInput: document.getElementById('recurring-month-input'),
+    recurringDayPrefix: document.getElementById('recurring-day-prefix'),
+    recurringDayInput: document.getElementById('recurring-day-input'),
+    recurringNextHint: document.getElementById('recurring-next-hint'),
+    recurringIncludeCurrentWrap: document.getElementById('recurring-include-current-wrap'),
+    recurringIncludeCurrent: document.getElementById('recurring-include-current'),
+    recurringIncludeCurrentLabel: document.getElementById('recurring-include-current-label'),
+    recurringCategoryPills: document.getElementById('recurring-category-pills'),
+    recurringPaymentPills: document.getElementById('recurring-payment-pills'),
+    recurringLedgerPills: document.getElementById('recurring-ledger-pills'),
+    recurringMerchantInput: document.getElementById('recurring-merchant-input'),
+    recurringNoteInput: document.getElementById('recurring-note-input'),
+    recurringFormError: document.getElementById('recurring-form-error'),
+    recurringDeleteBtn: document.getElementById('recurring-delete-btn'),
     checkUpdateBtn: document.getElementById('check-update-btn'),
     appVersion: document.getElementById('app-version'),
     confirmModal: document.getElementById('confirm-modal'),
@@ -6110,7 +6505,7 @@ function initBrowserApp() {
     if (res.coalesced === 'noop') return;
 
     renderAll();
-    const shouldSync = res.coalesced !== 'discarded';
+    const shouldSync = res.coalesced !== 'discarded' || String(tx.id).startsWith('rec_');
     const flushTimer = window.setTimeout(() => {
       state.pendingDeleteFlush = null;
       if (shouldSync) void runBackgroundSync();
@@ -7277,28 +7672,29 @@ function initBrowserApp() {
     if (els.settingsPagerViewport && els.settingsPagerViewport.scrollLeft !== 0) {
       els.settingsPagerViewport.scrollLeft = 0;
     }
+    const maxPage = SETTINGS_TAB_ORDER.length - 1;
     setSegmentedThumbPreview(
       els.settingsTabSeg,
-      Math.max(0, Math.min(2, progress)),
+      Math.max(0, Math.min(maxPage, progress)),
       dragging,
     );
     if (!els.settingsPagerTrack) return;
-    const clamped = Math.max(-0.15, Math.min(2.15, progress));
+    const clamped = Math.max(-0.15, Math.min(maxPage + 0.15, progress));
     els.settingsPagerTrack.classList.toggle('is-dragging', dragging);
-    els.settingsPagerTrack.style.transform = `translate3d(${((-100 / 3) * clamped).toFixed(4)}%, 0, 0)`;
+    els.settingsPagerTrack.style.transform = `translate3d(${((-100 / SETTINGS_TAB_ORDER.length) * clamped).toFixed(4)}%, 0, 0)`;
   }
 
   function setSettingsTab(index, { animate = true } = {}) {
     if (els.settingsPagerViewport && els.settingsPagerViewport.scrollLeft !== 0) {
       els.settingsPagerViewport.scrollLeft = 0;
     }
-    const target = Math.max(0, Math.min(2, Math.round(Number(index) || 0)));
+    const maxPage = SETTINGS_TAB_ORDER.length - 1;
+    const target = Math.max(0, Math.min(maxPage, Math.round(Number(index) || 0)));
     state.settingsTabIndex = target;
     if (els.settingsTabSeg) {
       els.settingsTabSeg.dataset.index = String(target);
     }
-    const tabKeys = ['connection', 'catalogs', 'about'];
-    const activeKey = tabKeys[target];
+    const activeKey = SETTINGS_TAB_ORDER[target];
     for (const btn of els.settingsTabBtns) {
       const active = btn.dataset.settingsTab === activeKey;
       btn.classList.toggle('is-active', active);
@@ -7425,6 +7821,7 @@ function initBrowserApp() {
         deltaX: lastX - startX,
         viewportWidth: width,
         velocityX: vx,
+        pageCount: SETTINGS_TAB_ORDER.length,
       });
       setSettingsTab(target);
     };
@@ -7536,12 +7933,237 @@ function initBrowserApp() {
     els.sheetCatGrid.addEventListener('pointercancel', finish);
   }
 
+  function formatRecurringScheduleLabel(rule) {
+    if (rule.frequency === 'yearly') {
+      return `每年 ${rule.monthOfYear}月${rule.dayOfMonth}日`;
+    }
+    return `每月 ${rule.dayOfMonth}日`;
+  }
+
+  function runRecurringCheck({ showNotification = false } = {}) {
+    const today = formatLocalDate(new Date());
+    const created = store.applyDueRecurringRules(today);
+    if (created.length > 0 && showNotification) {
+      showToast(`已自動補記 ${created.length} 筆固定收支`);
+    }
+    return created;
+  }
+
+  function renderRecurringManager() {
+    if (!els.recurringRulesList) return;
+    const rules = store.getRecurringRules();
+    const activeCount = rules.filter((r) => r.enabled !== false).length;
+    if (els.recurringSummaryText) {
+      els.recurringSummaryText.textContent =
+        rules.length === 0 ? '尚無固定規則' : `共 ${rules.length} 筆 · ${activeCount} 筆啟用`;
+    }
+    els.recurringRulesList.replaceChildren();
+    if (rules.length === 0) {
+      els.recurringRulesList.appendChild(
+        createEl('div', 'empty-state', '尚未設定固定支出或收入，點右上「＋ 新增」建立規則'),
+      );
+      return;
+    }
+
+    const today = formatLocalDate(new Date());
+    for (const rule of rules) {
+      const row = createEl('div', `recurring-rule-row${rule.enabled === false ? ' is-paused' : ''}`);
+      const trigger = createEl('button', 'recurring-rule-trigger');
+      trigger.type = 'button';
+      trigger.appendChild(createCategoryBadgeEl(rule.category, 32, 9));
+
+      const main = createEl('div', 'recurring-rule-main');
+      const titleRow = createEl('div', 'recurring-rule-title-row');
+      titleRow.appendChild(createEl('span', 'recurring-rule-name', rule.merchant || rule.category));
+      titleRow.appendChild(createEl('span', 'recurring-schedule-chip', formatRecurringScheduleLabel(rule)));
+
+      const nextDate = computeNextRecurringOccurrenceDate(rule, today);
+      const statusText = rule.enabled === false ? '已暫停' : `下次 ${nextDate.slice(5).replace('-', '/')}`;
+      const metaParts = [rule.category, rule.paymentMethod];
+      if (rule.ledger && rule.ledger !== MASTER_LEDGER_NAME) metaParts.push(rule.ledger);
+      metaParts.push(statusText);
+      main.append(titleRow, createEl('span', 'recurring-rule-meta tabular', metaParts.join(' · ')));
+
+      const amt = createEl(
+        'span',
+        `recurring-rule-amt tabular${rule.type === TX_TYPE.income ? ' is-income' : ''}`,
+        `${rule.type === TX_TYPE.income ? '+' : '-'}NT$ ${formatCurrency(rule.amount)}`,
+      );
+      trigger.append(main, amt);
+      trigger.addEventListener('click', () => openRecurringModal(rule));
+
+      const toggleBtn = createEl(
+        'button',
+        `recurring-switch${rule.enabled !== false ? ' is-on' : ''}`,
+      );
+      toggleBtn.type = 'button';
+      toggleBtn.setAttribute('role', 'switch');
+      toggleBtn.setAttribute('aria-checked', String(rule.enabled !== false));
+      toggleBtn.setAttribute('aria-label', `${rule.merchant || rule.category} 啟用切換`);
+      toggleBtn.addEventListener('click', () => {
+        const nextEnabled = rule.enabled === false;
+        store.toggleRecurringRule(rule.id, nextEnabled);
+        if (nextEnabled) runRecurringCheck({ showNotification: true });
+        renderRecurringManager();
+        renderAll();
+        void runBackgroundSync();
+      });
+
+      row.append(trigger, toggleBtn);
+      els.recurringRulesList.appendChild(row);
+    }
+  }
+
+  function renderRecurringFormPills() {
+    const catalogs = store.getCatalogs();
+    const catList =
+      state.recurringFormType === TX_TYPE.income
+        ? catalogs.incomeCategories
+        : catalogs.expenseCategories;
+    if (!catList.includes(state.recurringFormCategory)) {
+      state.recurringFormCategory = catList[0] || (state.recurringFormType === TX_TYPE.income ? '薪資' : '固定與其他');
+    }
+    if (!catalogs.paymentMethods.includes(state.recurringFormPayment)) {
+      state.recurringFormPayment = catalogs.paymentMethods[0] || '現金';
+    }
+    if (!catalogs.ledgers.includes(state.recurringFormLedger)) {
+      state.recurringFormLedger = MASTER_LEDGER_NAME;
+    }
+
+    const renderGroup = (container, items, activeVal, onPick) => {
+      if (!container) return;
+      container.replaceChildren();
+      for (const item of items) {
+        const btn = createEl('button', `recurring-pill${item === activeVal ? ' is-active' : ''}`, item);
+        btn.type = 'button';
+        btn.setAttribute('role', 'radio');
+        btn.setAttribute('aria-checked', String(item === activeVal));
+        btn.addEventListener('click', () => {
+          onPick(item);
+          renderRecurringFormPills();
+        });
+        container.appendChild(btn);
+      }
+    };
+
+    renderGroup(els.recurringCategoryPills, catList, state.recurringFormCategory, (v) => {
+      state.recurringFormCategory = v;
+    });
+    renderGroup(els.recurringPaymentPills, catalogs.paymentMethods, state.recurringFormPayment, (v) => {
+      state.recurringFormPayment = v;
+    });
+    renderGroup(els.recurringLedgerPills, catalogs.ledgers, state.recurringFormLedger, (v) => {
+      state.recurringFormLedger = v;
+    });
+  }
+
+  function updateRecurringFormHints() {
+    const isYearly = state.recurringFormFreq === 'yearly';
+    if (els.recurringTypeSeg) {
+      els.recurringTypeSeg.dataset.index = state.recurringFormType === TX_TYPE.income ? '1' : '0';
+      for (const btn of els.recurringTypeBtns) {
+        const active = btn.dataset.recurringType === state.recurringFormType;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-selected', String(active));
+      }
+    }
+    if (els.recurringFreqSeg) {
+      els.recurringFreqSeg.dataset.index = isYearly ? '1' : '0';
+      for (const btn of els.recurringFreqBtns) {
+        const active = btn.dataset.recurringFreq === state.recurringFormFreq;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-selected', String(active));
+      }
+    }
+    if (els.recurringMonthWrap) els.recurringMonthWrap.hidden = !isYearly;
+    if (els.recurringDayPrefix) els.recurringDayPrefix.textContent = isYearly ? '' : '每月';
+
+    const today = formatLocalDate(new Date());
+    const [todayY, todayM] = today.split('-').map(Number);
+    const monthVal = Math.max(1, Math.min(12, Math.trunc(Number(els.recurringMonthInput?.value) || todayM)));
+    const dayVal = Math.max(1, Math.min(31, Math.trunc(Number(els.recurringDayInput?.value) || 1)));
+
+    const currentPeriodDate = isYearly
+      ? resolveMonthlyOccurrenceDate(todayY, monthVal, dayVal)
+      : resolveMonthlyOccurrenceDate(todayY, todayM, dayVal);
+    const passedCurrent = !state.editingRecurringRule && currentPeriodDate < today;
+    if (els.recurringIncludeCurrentWrap) {
+      els.recurringIncludeCurrentWrap.hidden = !passedCurrent;
+    }
+    if (els.recurringIncludeCurrentLabel && passedCurrent) {
+      els.recurringIncludeCurrentLabel.textContent = isYearly
+        ? `今年 ${currentPeriodDate} 已過，立即補記今年一筆`
+        : `本月 ${currentPeriodDate} 已過，立即補記本月一筆`;
+    }
+
+    const previewStart =
+      passedCurrent && els.recurringIncludeCurrent?.checked
+        ? currentPeriodDate
+        : state.editingRecurringRule
+        ? state.editingRecurringRule.startDate
+        : today;
+    const nextDate = computeNextRecurringOccurrenceDate(
+      {
+        frequency: state.recurringFormFreq,
+        monthOfYear: monthVal,
+        dayOfMonth: dayVal,
+        startDate: previewStart,
+      },
+      today,
+    );
+    if (els.recurringNextHint) {
+      const clampNote = dayVal >= 29 ? '（遇小月自動對齊月底）' : '';
+      els.recurringNextHint.textContent = `預計下次入帳：${formatDateDisplayLabel(nextDate)}${clampNote}`;
+    }
+  }
+
+  function openRecurringModal(rule = null) {
+    if (!els.recurringModal) return;
+    const catalogs = store.getCatalogs();
+    const today = formatLocalDate(new Date());
+    const [, todayM, todayD] = today.split('-').map(Number);
+    state.editingRecurringRule = rule;
+    state.recurringFormType = rule ? rule.type : TX_TYPE.expense;
+    state.recurringFormFreq = rule ? rule.frequency : 'monthly';
+    state.recurringFormCategory = rule
+      ? rule.category
+      : catalogs.expenseCategories[0] || EXPENSE_CATEGORIES[0];
+    state.recurringFormPayment = rule
+      ? rule.paymentMethod
+      : store.getLastPaymentMethod() || catalogs.paymentMethods[0] || PAYMENT_METHODS[0];
+    state.recurringFormLedger = rule ? rule.ledger : state.activeLedger;
+
+    if (els.recurringModalTitle) {
+      els.recurringModalTitle.textContent = rule ? '編輯固定收支' : '新增固定收支';
+    }
+    if (els.recurringAmountInput) els.recurringAmountInput.value = rule ? String(rule.amount) : '';
+    if (els.recurringMonthInput) els.recurringMonthInput.value = String(rule ? rule.monthOfYear : todayM);
+    if (els.recurringDayInput) els.recurringDayInput.value = String(rule ? rule.dayOfMonth : todayD);
+    if (els.recurringMerchantInput) els.recurringMerchantInput.value = rule ? rule.merchant || '' : '';
+    if (els.recurringNoteInput) els.recurringNoteInput.value = rule ? rule.note || '' : '';
+    if (els.recurringIncludeCurrent) els.recurringIncludeCurrent.checked = false;
+    if (els.recurringFormError) els.recurringFormError.hidden = true;
+    if (els.recurringDeleteBtn) els.recurringDeleteBtn.hidden = !rule;
+    if (els.recurringSheetPanel) els.recurringSheetPanel.style.transform = '';
+
+    renderRecurringFormPills();
+    updateRecurringFormHints();
+    els.recurringModal.hidden = false;
+  }
+
+  function closeRecurringModal() {
+    if (!els.recurringModal || els.recurringModal.hidden) return;
+    state.editingRecurringRule = null;
+    els.recurringModal.hidden = true;
+  }
+
   function renderSettingsSheet() {
     const cfg = store.getConfig();
     els.gasUrlInput.value = cfg.gasUrl;
     els.gasTokenInput.value = cfg.token;
     els.onboardingBanner.hidden = store.hasValidConfig();
     renderCatalogManager();
+    renderRecurringManager();
   }
 
   function openSettingsSheet(forcedTabIndex = null) {
@@ -7565,6 +8187,7 @@ function initBrowserApp() {
   }
 
   function closeSettingsSheet() {
+    closeRecurringModal();
     state.editingCatalogName = null;
     state.selectedMerchantForNotes = null;
     state.editingMerchantNote = null;
@@ -8254,8 +8877,14 @@ function initBrowserApp() {
       if (isYearScope && res.ok) {
         state.syncedYears.add(targetYear);
       }
+      const created = runRecurringCheck({ showNotification: false });
+      if (!els.settingsModal.hidden) renderRecurringManager();
       renderAll();
-      showToast(res.ok ? '已同步最新帳本' : res.message || '同步未完成');
+      if (res.ok && created.length > 0) {
+        showToast(`已同步最新帳本，並補記 ${created.length} 筆固定收支`);
+      } else {
+        showToast(res.ok ? '已同步最新帳本' : res.message || '同步未完成');
+      }
     } finally {
       state.isSyncing = false;
       updateStatusIndicators();
@@ -8526,6 +9155,7 @@ function initBrowserApp() {
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     if (els.confirmModal && !els.confirmModal.hidden) resolveConfirmDialog(false);
+    else if (els.recurringModal && !els.recurringModal.hidden) closeRecurringModal();
     else if (els.noteModal && !els.noteModal.hidden) closeNoteModal(true);
     else if (els.dateModal && !els.dateModal.hidden) closeDateModal();
     else if (state.sheetLedgerMenuOpen) closeSheetLedgerMenu();
@@ -8608,9 +9238,152 @@ function initBrowserApp() {
 
   for (const btn of els.settingsTabBtns) {
     btn.addEventListener('click', () => {
-      const tabOrder = ['connection', 'catalogs', 'about'];
-      const idx = tabOrder.indexOf(btn.dataset.settingsTab);
+      const idx = SETTINGS_TAB_ORDER.indexOf(btn.dataset.settingsTab);
       if (idx >= 0) setSettingsTab(idx);
+    });
+  }
+
+  if (els.recurringAddBtn) {
+    els.recurringAddBtn.addEventListener('click', () => openRecurringModal(null));
+  }
+  if (els.recurringCancelBtn) {
+    els.recurringCancelBtn.addEventListener('click', closeRecurringModal);
+  }
+  if (els.recurringModal) {
+    els.recurringModal.addEventListener('click', (e) => {
+      if (e.target === els.recurringModal) closeRecurringModal();
+    });
+  }
+  if (els.recurringSaveBtn) {
+    els.recurringSaveBtn.addEventListener('click', () => {
+      if (els.recurringForm) {
+        if (typeof els.recurringForm.requestSubmit === 'function') {
+          els.recurringForm.requestSubmit();
+        } else {
+          els.recurringForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        }
+      }
+    });
+  }
+  for (const btn of els.recurringTypeBtns) {
+    btn.addEventListener('click', () => {
+      state.recurringFormType =
+        btn.dataset.recurringType === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
+      renderRecurringFormPills();
+      updateRecurringFormHints();
+    });
+  }
+  for (const btn of els.recurringFreqBtns) {
+    btn.addEventListener('click', () => {
+      state.recurringFormFreq = btn.dataset.recurringFreq === 'yearly' ? 'yearly' : 'monthly';
+      updateRecurringFormHints();
+    });
+  }
+  if (els.recurringMonthInput) {
+    els.recurringMonthInput.addEventListener('input', updateRecurringFormHints);
+  }
+  if (els.recurringDayInput) {
+    els.recurringDayInput.addEventListener('input', updateRecurringFormHints);
+  }
+  if (els.recurringIncludeCurrent) {
+    els.recurringIncludeCurrent.addEventListener('change', updateRecurringFormHints);
+  }
+  if (els.recurringForm) {
+    els.recurringForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (els.recurringFormError) els.recurringFormError.hidden = true;
+      const today = formatLocalDate(new Date());
+      const [todayY, todayM] = today.split('-').map(Number);
+      const isYearly = state.recurringFormFreq === 'yearly';
+      const monthVal = Math.max(
+        1,
+        Math.min(12, Math.trunc(Number(els.recurringMonthInput?.value) || todayM)),
+      );
+      const dayVal = Math.max(
+        1,
+        Math.min(31, Math.trunc(Number(els.recurringDayInput?.value) || 1)),
+      );
+      const rawAmount = Number(els.recurringAmountInput?.value);
+      const payload = {
+        type: state.recurringFormType,
+        amount: rawAmount,
+        category: state.recurringFormCategory,
+        paymentMethod: state.recurringFormPayment,
+        ledger: state.recurringFormLedger,
+        merchant: els.recurringMerchantInput ? els.recurringMerchantInput.value : '',
+        note: els.recurringNoteInput ? els.recurringNoteInput.value : '',
+        frequency: state.recurringFormFreq,
+        monthOfYear: monthVal,
+        dayOfMonth: dayVal,
+      };
+      try {
+        let isEdit = false;
+        if (state.editingRecurringRule) {
+          isEdit = true;
+          const prev = state.editingRecurringRule;
+          const scheduleChanged =
+            prev.frequency !== payload.frequency ||
+            prev.monthOfYear !== payload.monthOfYear ||
+            prev.dayOfMonth !== payload.dayOfMonth;
+          store.updateRecurringRule(
+            prev.id,
+            scheduleChanged ? { ...payload, startDate: today } : payload,
+          );
+        } else {
+          const includeCurrent = Boolean(
+            els.recurringIncludeCurrent &&
+              !els.recurringIncludeCurrentWrap?.hidden &&
+              els.recurringIncludeCurrent.checked,
+          );
+          const startDate = includeCurrent
+            ? resolveMonthlyOccurrenceDate(todayY, isYearly ? monthVal : todayM, dayVal)
+            : today;
+          store.addRecurringRule({ ...payload, startDate, enabled: true });
+        }
+        const created = runRecurringCheck({ showNotification: false });
+        closeRecurringModal();
+        renderRecurringManager();
+        renderAll();
+        if (created.length > 0) {
+          showToast(
+            isEdit
+              ? `已更新規則並補記 ${created.length} 筆固定收支`
+              : `已新增規則並自動補記 ${created.length} 筆`,
+          );
+        } else {
+          showToast(isEdit ? '已更新固定收支規則' : '已新增固定收支規則');
+        }
+        void runBackgroundSync();
+      } catch (err) {
+        if (els.recurringFormError) {
+          els.recurringFormError.textContent = err.message || '無法儲存固定收支規則';
+          els.recurringFormError.hidden = false;
+        }
+      }
+    });
+  }
+  if (els.recurringDeleteBtn) {
+    els.recurringDeleteBtn.addEventListener('click', async () => {
+      const rule = state.editingRecurringRule;
+      if (!rule) return;
+      const label = rule.merchant || rule.category;
+      const confirmed = await openConfirmDialog({
+        title: `刪除固定規則「${label}」？`,
+        message: '刪除後未來將不再自動產生此筆收支，已產生的歷史紀錄會保留不受影響。',
+        confirmLabel: '刪除',
+        danger: true,
+      });
+      if (!confirmed) return;
+      try {
+        store.deleteRecurringRule(rule.id);
+        closeRecurringModal();
+        renderRecurringManager();
+        renderAll();
+        showToast(`已刪除固定規則「${label}」`);
+        void runBackgroundSync();
+      } catch (err) {
+        showToast(err.message || '無法刪除固定收支規則');
+      }
     });
   }
 
@@ -8675,6 +9448,15 @@ function initBrowserApp() {
       { fullPanel: true },
     );
   }
+  if (els.recurringSheetGrab && els.recurringSheetPanel) {
+    attachSheetDrag(
+      els.recurringSheetGrab,
+      els.recurringSheetPanel,
+      closeRecurringModal,
+      null,
+      { fullPanel: true },
+    );
+  }
   if (els.searchTypeSeg) {
     bindSegmentedDrag(els.searchTypeSeg, {
       count: 3,
@@ -8735,13 +9517,34 @@ function initBrowserApp() {
     onSelect: (idx) => setAnalyticsDim(['category', 'payment', 'ledger'][idx] || 'category'),
   });
   bindSegmentedDrag(els.settingsTabSeg, {
-    count: 3,
+    count: SETTINGS_TAB_ORDER.length,
     getIndex: () => state.settingsTabIndex,
     onProgress: (progress, dragging) => {
       if (dragging) setSettingsPagerProgress(progress, true);
     },
     onSelect: (idx) => setSettingsTab(idx),
   });
+  if (els.recurringTypeSeg) {
+    bindSegmentedDrag(els.recurringTypeSeg, {
+      count: 2,
+      getIndex: () => (state.recurringFormType === TX_TYPE.income ? 1 : 0),
+      onSelect: (idx) => {
+        state.recurringFormType = idx === 1 ? TX_TYPE.income : TX_TYPE.expense;
+        renderRecurringFormPills();
+        updateRecurringFormHints();
+      },
+    });
+  }
+  if (els.recurringFreqSeg) {
+    bindSegmentedDrag(els.recurringFreqSeg, {
+      count: 2,
+      getIndex: () => (state.recurringFormFreq === 'yearly' ? 1 : 0),
+      onSelect: (idx) => {
+        state.recurringFormFreq = idx === 1 ? 'yearly' : 'monthly';
+        updateRecurringFormHints();
+      },
+    });
+  }
   bindSegmentedDrag(els.catalogSeg, {
     count: CATALOG_TAB_ORDER.length,
     getIndex: () => Math.max(0, CATALOG_TAB_ORDER.indexOf(state.catalogTab)),
@@ -8851,6 +9654,7 @@ function initBrowserApp() {
   }
 
   els.appVersion.textContent = `SheetFlow v${APP_VERSION}`;
+  runRecurringCheck({ showNotification: true });
   renderAll();
   goToPage(0, { animate: false });
   if (lensRenderer && typeof window.requestAnimationFrame === 'function') {

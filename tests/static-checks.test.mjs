@@ -84,7 +84,11 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.11.3.2'));
+  assert.ok(html.includes('SheetFlow v0.11.4.0'));
+  assert.ok(html.includes('data-settings-tab="recurring"'));
+  assert.ok(html.includes('id="recurring-rules-list"'));
+  assert.ok(html.includes('id="recurring-modal"'));
+  assert.ok(html.includes('id="recurring-form"'));
   assert.ok(html.includes('id="open-search-btn"'));
   assert.ok(html.includes('id="search-modal"'));
   assert.ok(html.includes('id="search-input"'));
@@ -401,6 +405,8 @@ test('Slice 6: gas/Code.gs implements setupSheet, LockService, token auth, ping,
   assert.ok(gs.includes('merchants'));
   assert.ok(gs.includes('merchantNotes'));
   assert.ok(gs.includes('hiddenMerchantNotes'));
+  assert.ok(gs.includes('recurringRules'));
+  assert.ok(gs.includes('skippedRecurringIds'));
   assert.ok(gs.includes('ping'));
   assert.ok(gs.includes('list'));
   assert.ok(gs.includes('listYear'));

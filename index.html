@@ -403,11 +403,12 @@
         </div>
 
         <div class="settings-tabs-bar">
-          <div id="settings-tab-seg" class="segmented settings-tab-seg" data-index="0" role="tablist" aria-label="設定分頁">
+          <div id="settings-tab-seg" class="segmented settings-tab-seg" data-index="0" style="--seg-count: 4;" role="tablist" aria-label="設定分頁">
             <div class="segmented-thumb"></div>
-            <button type="button" class="segmented-btn settings-tab-btn is-active" data-settings-tab="connection" role="tab" aria-selected="true">雲端連線</button>
-            <button type="button" class="segmented-btn settings-tab-btn" data-settings-tab="catalogs" role="tab" aria-selected="false">帳本與分類</button>
-            <button type="button" class="segmented-btn settings-tab-btn" data-settings-tab="about" role="tab" aria-selected="false">說明與版本</button>
+            <button type="button" class="segmented-btn settings-tab-btn is-active" data-settings-tab="connection" role="tab" aria-selected="true">連線</button>
+            <button type="button" class="segmented-btn settings-tab-btn" data-settings-tab="catalogs" role="tab" aria-selected="false">帳本分類</button>
+            <button type="button" class="segmented-btn settings-tab-btn" data-settings-tab="recurring" role="tab" aria-selected="false">固定收支</button>
+            <button type="button" class="segmented-btn settings-tab-btn" data-settings-tab="about" role="tab" aria-selected="false">說明</button>
           </div>
         </div>
 
@@ -487,6 +488,20 @@
               </section>
             </div>
 
+            <div class="settings-pane" data-settings-pane="recurring">
+              <div class="recurring-header-bar">
+                <div class="recurring-summary-wrap">
+                  <span class="settings-label">固定收支規則</span>
+                  <span id="recurring-summary-text" class="recurring-summary-text tabular">目前 0 筆啟用</span>
+                </div>
+                <button type="button" id="recurring-add-btn" class="ios-secondary-chip is-primary-chip">＋ 新增</button>
+              </div>
+              <section class="inset-group recurring-list-group" aria-label="固定收支規則清單">
+                <div id="recurring-rules-list" class="recurring-rules-list"></div>
+              </section>
+              <p class="recurring-footnote">開啟 App 時會自動補記已到期的期數（小月自動對齊月底）。修改、暫停或刪除規則不會影響過去已入帳的紀錄；若手動刪除某期自動入帳的明細，該期將不再補回。</p>
+            </div>
+
             <div class="settings-pane" data-settings-pane="about">
               <section class="inset-group">
                 <div class="settings-row">
@@ -500,12 +515,97 @@
               </section>
 
               <div class="version-footer">
-                <p id="app-version" class="app-version">SheetFlow v0.11.3.2</p>
+                <p id="app-version" class="app-version">SheetFlow v0.11.4.0</p>
                 <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
               </div>
             </div>
           </div>
         </div>
+      </section>
+    </div>
+
+    <!-- 固定收支規則新增／編輯彈窗（可下拉關閉） -->
+    <div id="recurring-modal" class="sheet-backdrop recurring-backdrop" role="dialog" aria-modal="true" aria-labelledby="recurring-modal-title" hidden>
+      <section id="recurring-sheet-panel" class="sheet-panel sheet-panel-recurring">
+        <div id="recurring-sheet-grab" class="sheet-grab-area">
+          <span class="sheet-grabber" aria-hidden="true"></span>
+          <div class="sheet-nav">
+            <button type="button" id="recurring-cancel-btn" class="sheet-nav-btn">取消</button>
+            <h3 id="recurring-modal-title" class="sheet-title">新增固定收支</h3>
+            <button type="button" id="recurring-save-btn" class="sheet-nav-btn is-bold">儲存</button>
+          </div>
+        </div>
+
+        <form id="recurring-form" class="sheet-body recurring-form" novalidate>
+          <div class="recurring-field-row">
+            <div id="recurring-type-seg" class="segmented recurring-seg" data-index="0" style="--seg-count: 2;" role="tablist" aria-label="收支類型">
+              <div class="segmented-thumb"></div>
+              <button type="button" class="segmented-btn recurring-type-btn is-active" data-recurring-type="支出" role="tab" aria-selected="true">支出</button>
+              <button type="button" class="segmented-btn recurring-type-btn" data-recurring-type="收入" role="tab" aria-selected="false">收入</button>
+            </div>
+            <div id="recurring-freq-seg" class="segmented recurring-seg" data-index="0" style="--seg-count: 2;" role="tablist" aria-label="重複週期">
+              <div class="segmented-thumb"></div>
+              <button type="button" class="segmented-btn recurring-freq-btn is-active" data-recurring-freq="monthly" role="tab" aria-selected="true">每月</button>
+              <button type="button" class="segmented-btn recurring-freq-btn" data-recurring-freq="yearly" role="tab" aria-selected="false">每年</button>
+            </div>
+          </div>
+
+          <section class="inset-group recurring-group">
+            <div class="settings-row">
+              <label class="settings-label" for="recurring-amount-input">金額（NT$）</label>
+              <input id="recurring-amount-input" type="number" inputmode="numeric" min="1" max="99999999" step="1" class="text-input tabular" placeholder="例如：15000" required>
+            </div>
+            <div class="settings-row">
+              <span class="settings-label">扣款／入帳日</span>
+              <div class="recurring-schedule-row">
+                <label id="recurring-month-wrap" class="recurring-num-field" hidden>
+                  <span>每年</span>
+                  <input id="recurring-month-input" type="number" inputmode="numeric" min="1" max="12" step="1" class="text-input tabular" value="1">
+                  <span>月</span>
+                </label>
+                <label class="recurring-num-field">
+                  <span id="recurring-day-prefix">每月</span>
+                  <input id="recurring-day-input" type="number" inputmode="numeric" min="1" max="31" step="1" class="text-input tabular" value="1">
+                  <span>日</span>
+                </label>
+              </div>
+              <span id="recurring-next-hint" class="recurring-next-hint tabular"></span>
+              <label id="recurring-include-current-wrap" class="recurring-checkbox-row" hidden>
+                <input id="recurring-include-current" type="checkbox">
+                <span id="recurring-include-current-label">本月扣款日已過，立即補記本月一筆</span>
+              </label>
+            </div>
+          </section>
+
+          <section class="inset-group recurring-group">
+            <div class="settings-row">
+              <span class="settings-label">分類</span>
+              <div id="recurring-category-pills" class="recurring-pills-grid" role="radiogroup" aria-label="選擇分類"></div>
+            </div>
+            <div class="settings-row">
+              <span class="settings-label">付款方式</span>
+              <div id="recurring-payment-pills" class="recurring-pills-grid" role="radiogroup" aria-label="選擇付款方式"></div>
+            </div>
+            <div class="settings-row">
+              <span class="settings-label">帳本</span>
+              <div id="recurring-ledger-pills" class="recurring-pills-grid" role="radiogroup" aria-label="選擇帳本"></div>
+            </div>
+          </section>
+
+          <section class="inset-group recurring-group">
+            <div class="settings-row">
+              <label class="settings-label" for="recurring-merchant-input">店家／對象（選填）</label>
+              <input id="recurring-merchant-input" type="text" maxlength="60" class="text-input" placeholder="例如：房東、中華電信、Spotify" autocomplete="off">
+            </div>
+            <div class="settings-row">
+              <label class="settings-label" for="recurring-note-input">備註（選填）</label>
+              <input id="recurring-note-input" type="text" maxlength="200" class="text-input" placeholder="例如：每月固定房租" autocomplete="off">
+            </div>
+          </section>
+
+          <p id="recurring-form-error" class="sheet-error" role="alert" hidden></p>
+          <button type="button" id="recurring-delete-btn" class="danger-row-btn recurring-delete-btn" hidden>刪除此固定規則（保留歷史明細）</button>
+        </form>
       </section>
     </div>
 

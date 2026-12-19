@@ -49,6 +49,9 @@ import {
   formatSavingsRateDisplay,
   matchesTransactionSearch,
   filterAndSummarizeSearchTransactions,
+  resolveMonthlyOccurrenceDate,
+  computeDueRecurringOccurrences,
+  computeNextRecurringOccurrenceDate,
   createLedgerStore,
   createSyncEngine,
 } from '../app.js';
@@ -4100,4 +4103,236 @@ test('Slice AM: shouldPreventSheetPullTouchMove prevents iOS bounce only during 
     shouldPreventSheetPullTouchMove({ active: true, lockedOut: true, scrollTop: 0, dy: 12, dx: 0 }),
     false,
   );
+});
+
+test('Slice AN: recurring schedule math clamps short months, computes due occurrences, and resolves next date', () => {
+  assert.equal(resolveMonthlyOccurrenceDate(2026, 2, 31), '2026-02-28');
+  assert.equal(resolveMonthlyOccurrenceDate(2024, 2, 31), '2024-02-29');
+  assert.equal(resolveMonthlyOccurrenceDate(2026, 4, 31), '2026-04-30');
+  assert.equal(resolveMonthlyOccurrenceDate(2026, 12, 5), '2026-12-05');
+
+  const monthlyRule = {
+    id: 'rent',
+    frequency: 'monthly',
+    dayOfMonth: 5,
+    startDate: '2026-10-01',
+    enabled: true,
+  };
+  assert.deepEqual(
+    computeDueRecurringOccurrences(monthlyRule, '2026-12-19'),
+    [
+      { id: 'rec_rent_2026-10', date: '2026-10-05', periodKey: '2026-10' },
+      { id: 'rec_rent_2026-11', date: '2026-11-05', periodKey: '2026-11' },
+      { id: 'rec_rent_2026-12', date: '2026-12-05', periodKey: '2026-12' },
+    ],
+  );
+
+  // Rule starting after this month's due date waits until next month
+  assert.deepEqual(
+    computeDueRecurringOccurrences({ ...monthlyRule, startDate: '2026-12-19' }, '2026-12-19'),
+    [],
+  );
+  assert.equal(
+    computeNextRecurringOccurrenceDate({ ...monthlyRule, startDate: '2026-12-19' }, '2026-12-19'),
+    '2027-01-05',
+  );
+  assert.equal(
+    computeNextRecurringOccurrenceDate({ ...monthlyRule, startDate: '2026-12-01' }, '2026-12-03'),
+    '2026-12-05',
+  );
+
+  // Yearly rule on Feb 29 clamps to Feb 28 in non-leap years
+  const yearlyRule = {
+    id: 'insurance',
+    frequency: 'yearly',
+    monthOfYear: 2,
+    dayOfMonth: 29,
+    startDate: '2024-01-01',
+    enabled: true,
+  };
+  assert.deepEqual(
+    computeDueRecurringOccurrences(yearlyRule, '2026-12-19'),
+    [
+      { id: 'rec_insurance_2024', date: '2024-02-29', periodKey: '2024' },
+      { id: 'rec_insurance_2025', date: '2025-02-28', periodKey: '2025' },
+      { id: 'rec_insurance_2026', date: '2026-02-28', periodKey: '2026' },
+    ],
+  );
+  assert.equal(
+    computeNextRecurringOccurrenceDate(yearlyRule, '2026-12-19'),
+    '2027-02-28',
+  );
+
+  // Disabled rule yields []
+  assert.deepEqual(
+    computeDueRecurringOccurrences({ ...monthlyRule, enabled: false }, '2026-12-19'),
+    [],
+  );
+});
+
+test('Slice AO: recurring rules CRUD, idempotent auto-generation, delete-skip + undo, cascade, and GAS sync', async () => {
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({
+    storage,
+    clock: () => '2026-12-19T06:00:00Z',
+    idGenerator: (() => {
+      let seq = 0;
+      return () => `rule_${++seq}`;
+    })(),
+  });
+
+  // 1. Add validation + CRUD
+  assert.throws(() => store.addRecurringRule({ amount: 0, category: '飲食', frequency: 'monthly', dayOfMonth: 5 }), /金額/);
+  const rule = store.addRecurringRule({
+    type: '支出',
+    amount: 15000,
+    category: '居住日用',
+    paymentMethod: '現金',
+    ledger: '總帳本',
+    merchant: '房東',
+    note: '房租',
+    frequency: 'monthly',
+    dayOfMonth: 5,
+    startDate: '2026-11-01',
+    enabled: true,
+  });
+  assert.equal(rule.id, 'rule_1');
+  assert.equal(store.getRecurringRules().length, 1);
+  assert.equal(store.getCatalogs().dirty, true);
+
+  // 2. Auto-generation is idempotent and respects remoteCache
+  store.applyRemoteMonth('2026-11', [
+    {
+      id: 'rec_rule_1_2026-11',
+      date: '2026-11-05',
+      type: '支出',
+      merchant: '房東',
+      category: '居住日用',
+      amount: 15000,
+      paymentMethod: '現金',
+      note: '房租',
+      ledger: '總帳本',
+    },
+  ]);
+
+  const createdFirst = store.applyDueRecurringRules('2026-12-19');
+  assert.equal(createdFirst.length, 1);
+  assert.equal(createdFirst[0].id, 'rec_rule_1_2026-12');
+  assert.equal(createdFirst[0].date, '2026-12-05');
+  assert.equal(createdFirst[0].amount, 15000);
+
+  // Calling again creates 0 duplicates
+  assert.equal(store.applyDueRecurringRules('2026-12-19').length, 0);
+
+  // 3. Deleting a generated tx records skippedRecurringIds so it is NOT re-created; undo removes skip
+  store.queueDeleteTransaction('rec_rule_1_2026-12');
+  assert.ok(store.getCatalogs().skippedRecurringIds.includes('rec_rule_1_2026-12'));
+  assert.equal(store.applyDueRecurringRules('2026-12-19').length, 0);
+
+  store.restoreQueueItem({
+    id: 'rec_rule_1_2026-12',
+    op: 'create',
+    date: '2026-12-05',
+    type: '支出',
+    merchant: '房東',
+    category: '居住日用',
+    amount: 15000,
+    paymentMethod: '現金',
+    note: '房租',
+    ledger: '總帳本',
+  });
+  assert.equal(store.getCatalogs().skippedRecurringIds.includes('rec_rule_1_2026-12'), false);
+
+  // Deleting the remote-cached November generated tx also marks it skipped, and discardQueueItem unskips
+  store.queueDeleteTransaction('rec_rule_1_2026-11');
+  assert.ok(store.getCatalogs().skippedRecurringIds.includes('rec_rule_1_2026-11'));
+  store.discardQueueItem('rec_rule_1_2026-11');
+  assert.equal(store.getCatalogs().skippedRecurringIds.includes('rec_rule_1_2026-11'), false);
+
+  // 4. Updating / pausing / deleting a rule never alters past generated txs
+  store.updateRecurringRule('rule_1', { amount: 16000, merchant: '王房東' });
+  assert.equal(store.getMonthView('2026-12').transactions.find((t) => t.id === 'rec_rule_1_2026-12').amount, 15000);
+  store.toggleRecurringRule('rule_1', false);
+  assert.equal(store.getRecurringRules()[0].enabled, false);
+  store.toggleRecurringRule('rule_1', true);
+  assert.equal(store.getRecurringRules()[0].enabled, true);
+
+  // 5. Catalog rename & sub-ledger deletion cascade to recurringRules
+  store.addCatalogItem('ledgers', '租屋帳本');
+  const subRule = store.addRecurringRule({
+    type: '支出',
+    amount: 599,
+    category: '居住日用',
+    paymentMethod: '信用卡',
+    ledger: '租屋帳本',
+    merchant: '中華電信',
+    note: '網路',
+    frequency: 'monthly',
+    dayOfMonth: 25,
+    startDate: '2026-12-19',
+    enabled: true,
+  });
+  store.renameCatalogItem('expenseCategories', '居住日用', '居家');
+  store.renameCatalogItem('paymentMethods', '信用卡', '刷卡');
+  store.renameMerchantHistory('中華電信', 'CHT');
+  store.deleteCatalogItem('ledgers', '租屋帳本');
+  const updatedSub = store.getRecurringRules().find((r) => r.id === subRule.id);
+  assert.equal(updatedSub.category, '居家');
+  assert.equal(updatedSub.paymentMethod, '刷卡');
+  assert.equal(updatedSub.merchant, 'CHT');
+  assert.equal(updatedSub.ledger, '總帳本');
+
+  // Delete rule preserves past generated tx
+  store.deleteRecurringRule('rule_1');
+  assert.equal(store.getRecurringRules().some((r) => r.id === 'rule_1'), false);
+  assert.equal(store.getMonthView('2026-12').transactions.some((t) => t.id === 'rec_rule_1_2026-12'), true);
+
+  // 6. GAS saveSettings & applyRemoteCatalogs round-trip
+  store.saveConfig({
+    gasUrl: 'https://script.google.com/macros/s/AKfycbTestMock123/exec',
+    token: 'secret-token-123',
+  });
+  const posted = [];
+  const engine = createSyncEngine({
+    store,
+    isOnline: () => true,
+    fetchImpl: async (_url, opts) => {
+      const body = opts && opts.body ? JSON.parse(opts.body) : {};
+      posted.push(body);
+      if (body.action === 'bulkRename') {
+        return { ok: true, json: async () => ({ ok: true, action: 'bulkRename', updatedRows: 1 }) };
+      }
+      if (body.action === 'saveSettings') {
+        return { ok: true, json: async () => ({ ok: true, action: 'saveSettings', updatedAt: '2026-12-19T06:01:00Z' }) };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          ok: true,
+          insertedIds: Array.isArray(body.transactions) ? body.transactions.map((t) => t.id) : [],
+          syncTime: '2026-12-19T06:01:00Z',
+        }),
+      };
+    },
+  });
+  const syncRes = await engine.syncPending();
+  assert.equal(syncRes.ok, true);
+  const saveBody = posted.find((p) => p.action === 'saveSettings');
+  assert.ok(saveBody);
+  assert.equal(saveBody.catalogs.recurringRules.length, 1);
+  assert.equal(saveBody.catalogs.recurringRules[0].merchant, 'CHT');
+  assert.ok(Array.isArray(saveBody.catalogs.skippedRecurringIds));
+
+  // Older GAS omitting recurringRules preserves local rules
+  store.applyRemoteCatalogs(
+    {
+      ledgers: ['總帳本'],
+      expenseCategories: ['居家'],
+      incomeCategories: ['薪資'],
+      paymentMethods: ['現金', '刷卡'],
+      updatedAt: '2026-12-19T07:00:00Z',
+    },
+    { force: true },
+  );
+  assert.equal(store.getRecurringRules().length, 1);
 });
