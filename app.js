@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.11.4.0';
+export const APP_VERSION = '0.11.4.1';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -294,6 +294,14 @@ export function formatCurrency(amount) {
 const MAX_SKIPPED_RECURRING_IDS = 500;
 
 /**
+ * 取得每年固定規則在指定月份允許的最大日期（2 月允許至 29 日以支援閏年）。
+ */
+export function getMaxDayForRecurringMonth(month) {
+  const safeMonth = Math.max(1, Math.min(12, Math.trunc(Number(month) || 1)));
+  return new Date(2024, safeMonth, 0).getDate();
+}
+
+/**
  * 計算指定年月之固定扣款日（若為 29–31 日且遇到小月或平年 2 月，自動對齊該月最後一天）。
  */
 export function resolveMonthlyOccurrenceDate(year, month, dayOfMonth) {
@@ -394,7 +402,8 @@ function sanitizeRecurringRules(list) {
     seen.add(id);
     const frequency = raw.frequency === 'yearly' ? 'yearly' : 'monthly';
     const monthOfYear = Math.max(1, Math.min(12, Math.trunc(Number(raw.monthOfYear) || 1)));
-    const dayOfMonth = Math.max(1, Math.min(31, Math.trunc(Number(raw.dayOfMonth) || 1)));
+    const maxDay = frequency === 'yearly' ? getMaxDayForRecurringMonth(monthOfYear) : 31;
+    const dayOfMonth = Math.max(1, Math.min(maxDay, Math.trunc(Number(raw.dayOfMonth) || 1)));
     const amount = Math.max(1, Math.round(Number(raw.amount) || 0));
     const type = raw.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
     const startDate =
@@ -2089,7 +2098,8 @@ export function createLedgerStore({
     }
     const frequency = raw?.frequency === 'yearly' ? 'yearly' : 'monthly';
     const monthOfYear = Math.max(1, Math.min(12, Math.trunc(Number(raw?.monthOfYear) || 1)));
-    const dayOfMonth = Math.max(1, Math.min(31, Math.trunc(Number(raw?.dayOfMonth) || 1)));
+    const maxDay = frequency === 'yearly' ? getMaxDayForRecurringMonth(monthOfYear) : 31;
+    const dayOfMonth = Math.max(1, Math.min(maxDay, Math.trunc(Number(raw?.dayOfMonth) || 1)));
     const type = raw?.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
     const catalogs = getCatalogs();
     const defaultCat =
@@ -8080,8 +8090,33 @@ function initBrowserApp() {
 
     const today = formatLocalDate(new Date());
     const [todayY, todayM] = today.split('-').map(Number);
-    const monthVal = Math.max(1, Math.min(12, Math.trunc(Number(els.recurringMonthInput?.value) || todayM)));
-    const dayVal = Math.max(1, Math.min(31, Math.trunc(Number(els.recurringDayInput?.value) || 1)));
+    const rawMonthStr = els.recurringMonthInput ? els.recurringMonthInput.value.trim() : '';
+    const parsedMonth = rawMonthStr !== '' ? Math.trunc(Number(rawMonthStr)) : NaN;
+    const monthVal = Math.max(1, Math.min(12, Number.isFinite(parsedMonth) ? parsedMonth : todayM));
+    if (
+      isYearly &&
+      els.recurringMonthInput &&
+      rawMonthStr !== '' &&
+      Number.isFinite(parsedMonth) &&
+      parsedMonth > 12
+    ) {
+      els.recurringMonthInput.value = '12';
+    }
+    const maxDay = isYearly ? getMaxDayForRecurringMonth(monthVal) : 31;
+    if (els.recurringDayInput) {
+      els.recurringDayInput.max = String(maxDay);
+    }
+    const rawDayStr = els.recurringDayInput ? els.recurringDayInput.value.trim() : '';
+    const parsedDay = rawDayStr !== '' ? Math.trunc(Number(rawDayStr)) : NaN;
+    if (
+      els.recurringDayInput &&
+      rawDayStr !== '' &&
+      Number.isFinite(parsedDay) &&
+      parsedDay > maxDay
+    ) {
+      els.recurringDayInput.value = String(maxDay);
+    }
+    const dayVal = Math.max(1, Math.min(maxDay, Number.isFinite(parsedDay) ? parsedDay : 1));
 
     const currentPeriodDate = isYearly
       ? resolveMonthlyOccurrenceDate(todayY, monthVal, dayVal)
@@ -8112,7 +8147,13 @@ function initBrowserApp() {
       today,
     );
     if (els.recurringNextHint) {
-      const clampNote = dayVal >= 29 ? '（遇小月自動對齊月底）' : '';
+      const clampNote = isYearly
+        ? monthVal === 2 && dayVal === 29
+          ? '（平年自動對齊 2月28日）'
+          : ''
+        : dayVal >= 29
+        ? '（遇小月自動對齊月底）'
+        : '';
       els.recurringNextHint.textContent = `預計下次入帳：${formatDateDisplayLabel(nextDate)}${clampNote}`;
     }
   }
@@ -9299,9 +9340,10 @@ function initBrowserApp() {
         1,
         Math.min(12, Math.trunc(Number(els.recurringMonthInput?.value) || todayM)),
       );
+      const maxDay = isYearly ? getMaxDayForRecurringMonth(monthVal) : 31;
       const dayVal = Math.max(
         1,
-        Math.min(31, Math.trunc(Number(els.recurringDayInput?.value) || 1)),
+        Math.min(maxDay, Math.trunc(Number(els.recurringDayInput?.value) || 1)),
       );
       const rawAmount = Number(els.recurringAmountInput?.value);
       const payload = {

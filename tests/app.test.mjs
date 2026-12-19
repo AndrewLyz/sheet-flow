@@ -49,6 +49,7 @@ import {
   formatSavingsRateDisplay,
   matchesTransactionSearch,
   filterAndSummarizeSearchTransactions,
+  getMaxDayForRecurringMonth,
   resolveMonthlyOccurrenceDate,
   computeDueRecurringOccurrences,
   computeNextRecurringOccurrenceDate,
@@ -4106,6 +4107,14 @@ test('Slice AM: shouldPreventSheetPullTouchMove prevents iOS bounce only during 
 });
 
 test('Slice AN: recurring schedule math clamps short months, computes due occurrences, and resolves next date', () => {
+  assert.equal(getMaxDayForRecurringMonth(1), 31);
+  assert.equal(getMaxDayForRecurringMonth(2), 29);
+  assert.equal(getMaxDayForRecurringMonth(3), 31);
+  assert.equal(getMaxDayForRecurringMonth(4), 30);
+  assert.equal(getMaxDayForRecurringMonth(6), 30);
+  assert.equal(getMaxDayForRecurringMonth(9), 30);
+  assert.equal(getMaxDayForRecurringMonth(11), 30);
+  assert.equal(getMaxDayForRecurringMonth(12), 31);
   assert.equal(resolveMonthlyOccurrenceDate(2026, 2, 31), '2026-02-28');
   assert.equal(resolveMonthlyOccurrenceDate(2024, 2, 31), '2024-02-29');
   assert.equal(resolveMonthlyOccurrenceDate(2026, 4, 31), '2026-04-30');
@@ -4256,6 +4265,34 @@ test('Slice AO: recurring rules CRUD, idempotent auto-generation, delete-skip + 
   assert.equal(store.getRecurringRules()[0].enabled, false);
   store.toggleRecurringRule('rule_1', true);
   assert.equal(store.getRecurringRules()[0].enabled, true);
+
+  // Yearly rules clamp dayOfMonth to the month's maximum (April -> 30, Feb -> 29)
+  const aprilYearly = store.addRecurringRule({
+    type: '支出',
+    amount: 5000,
+    category: '固定與其他',
+    paymentMethod: '現金',
+    ledger: '總帳本',
+    merchant: '牌照稅',
+    frequency: 'yearly',
+    monthOfYear: 4,
+    dayOfMonth: 31,
+  });
+  assert.equal(aprilYearly.dayOfMonth, 30);
+  const febYearly = store.addRecurringRule({
+    type: '支出',
+    amount: 3000,
+    category: '固定與其他',
+    paymentMethod: '現金',
+    ledger: '總帳本',
+    merchant: '保險',
+    frequency: 'yearly',
+    monthOfYear: 2,
+    dayOfMonth: 31,
+  });
+  assert.equal(febYearly.dayOfMonth, 29);
+  store.deleteRecurringRule(aprilYearly.id);
+  store.deleteRecurringRule(febYearly.id);
 
   // 5. Catalog rename & sub-ledger deletion cascade to recurringRules
   store.addCatalogItem('ledgers', '租屋帳本');
