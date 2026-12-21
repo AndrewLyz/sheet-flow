@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.12.3.3';
+export const APP_VERSION = '0.12.4.0';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -529,15 +529,19 @@ export function computeCategoryBudgetRemaining({
   category = '',
   limit = 0,
   transactions = [],
+  pendingAmount = 0,
+  excludeTxId = null,
 } = {}) {
   const cleanLimit = Math.max(0, Math.round(Number(limit) || 0));
   if (!category || cleanLimit <= 0) return null;
   let spent = 0;
   for (const tx of Array.isArray(transactions) ? transactions : []) {
     if (!tx || tx.type === TX_TYPE.income) continue;
+    if (excludeTxId && tx.id === excludeTxId) continue;
     if (String(tx.category || '').trim() !== category) continue;
     spent += Math.max(0, Math.round(Number(tx.amount) || 0));
   }
+  spent += Math.max(0, Math.round(Number(pendingAmount) || 0));
   const remaining = cleanLimit - spent;
   const pct = Math.round((spent / cleanLimit) * 100);
   return {
@@ -629,12 +633,21 @@ export function computeBudgetModel({
   const severity = hasBudget ? getBudgetSeverity(totalSpent, totalLimit) : 'ok';
 
   const isCurrentMonth = cleanMonth === cleanToday.slice(0, 7);
+  let elapsedDays = 0;
   let remainingDays = 0;
+  let projectedTotal = 0;
+  let projectedDelta = 0;
+  let projectedSeverity = 'ok';
   if (isCurrentMonth) {
     const [y, m] = cleanMonth.split('-').map(Number);
     const daysInMonth = new Date(y, m, 0).getDate();
     const todayDay = Math.max(1, Math.min(daysInMonth, Number(cleanToday.slice(8, 10)) || 1));
+    elapsedDays = todayDay;
     remainingDays = Math.max(1, daysInMonth - todayDay + 1);
+    projectedTotal = totalSpent > 0 ? Math.round((totalSpent / elapsedDays) * daysInMonth) : 0;
+    projectedDelta = hasBudget && projectedTotal > 0 ? projectedTotal - totalLimit : 0;
+    projectedSeverity =
+      hasBudget && projectedTotal > 0 ? getBudgetSeverity(projectedTotal, totalLimit) : 'ok';
   }
   const dailyAllowance =
     isCurrentMonth && hasBudget && remaining > 0 ? Math.floor(remaining / remainingDays) : 0;
@@ -679,8 +692,12 @@ export function computeBudgetModel({
     pct,
     severity,
     isCurrentMonth,
+    elapsedDays,
     remainingDays,
     dailyAllowance,
+    projectedTotal,
+    projectedDelta,
+    projectedSeverity,
     categories,
     budgetedCategoryCount: Object.keys(catLimits).length,
   };
@@ -4197,7 +4214,19 @@ export function computeAnalyticsModel({
   const balance = totalIncome - totalExpense;
   const savingsRate = totalIncome > 0 ? Math.round((balance / totalIncome) * 100) : null;
 
-  // Multi-dimension breakdown
+  // Multi-dimension breakdown (with per-item period-over-period delta)
+  const prevDimGroups = new Map();
+  let prevScopedTotal = 0;
+  for (const tx of prevList) {
+    if (!tx) continue;
+    if ((tx.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense) !== safeType) continue;
+    const amt = Math.max(0, Math.round(Number(tx.amount) || 0));
+    const key = resolveAnalyticsDimKey(tx, safeDim);
+    prevDimGroups.set(key, (prevDimGroups.get(key) || 0) + amt);
+    prevScopedTotal += amt;
+  }
+  const hasScopedBaseline = prevScopedTotal > 0;
+
   const dimGroups = new Map();
   for (const tx of scopedList) {
     const key = resolveAnalyticsDimKey(tx, safeDim);
@@ -4209,13 +4238,36 @@ export function computeAnalyticsModel({
   const breakdown = Array.from(dimGroups.values())
     .filter((item) => item.amount > 0)
     .sort((a, b) => b.amount - a.amount || b.count - a.count)
-    .map((item) => ({
-      key: item.key,
-      category: item.key,
-      amount: item.amount,
-      count: item.count,
-      percentage: scopedTotal > 0 ? Math.round((item.amount / scopedTotal) * 1000) / 10 : 0,
-    }));
+    .map((item) => {
+      const prevAmount = prevDimGroups.get(item.key) || 0;
+      const deltaAmount = item.amount - prevAmount;
+      const deltaPct = prevAmount > 0 ? Math.round((deltaAmount / prevAmount) * 100) : null;
+      return {
+        key: item.key,
+        category: item.key,
+        amount: item.amount,
+        count: item.count,
+        percentage: scopedTotal > 0 ? Math.round((item.amount / scopedTotal) * 1000) / 10 : 0,
+        prevAmount,
+        deltaAmount,
+        deltaPct,
+      };
+    });
+
+  let topIncrease = null;
+  if (hasScopedBaseline) {
+    for (const item of breakdown) {
+      if (item.deltaAmount <= 0) continue;
+      if (!topIncrease || item.deltaAmount > topIncrease.deltaAmount) {
+        topIncrease = {
+          key: item.key,
+          deltaAmount: item.deltaAmount,
+          deltaPct: item.deltaPct,
+          amount: item.amount,
+        };
+      }
+    }
+  }
 
   // Time buckets (12 months in year mode; elapsed days in month mode; auto day/month in custom mode)
   const bucketTotals = new Map();
@@ -4384,6 +4436,8 @@ export function computeAnalyticsModel({
         deltaAmount,
         deltaPct,
       },
+      hasScopedBaseline,
+      topIncrease,
       savingsRate,
     },
     breakdown,
@@ -5849,6 +5903,7 @@ function initBrowserApp() {
     analyticsCustomDays: document.getElementById('analytics-custom-days'),
     analyticsPresetBtns: Array.from(document.querySelectorAll('[data-analytics-preset]')),
     analyticsKpiGrid: document.getElementById('analytics-kpi-grid'),
+    analyticsTopIncrease: document.getElementById('analytics-top-increase'),
     analyticsCard: document.getElementById('analytics-card'),
     analyticsDonutTitle: document.getElementById('analytics-donut-title'),
     analyticsTypeSeg: document.getElementById('analytics-type-seg'),
@@ -6927,6 +6982,27 @@ function initBrowserApp() {
       activeItem ? activeItem.amount : model.scopedTotal,
     );
 
+    if (els.analyticsTopIncrease) {
+      const ti = model.kpi.topIncrease;
+      if (!ti) {
+        els.analyticsTopIncrease.hidden = true;
+        els.analyticsTopIncrease.onclick = null;
+      } else {
+        const periodWord = isYear ? '較去年' : isCustom ? '較前期' : '較上月';
+        const isIncType = model.txType === TX_TYPE.income;
+        const isMasked = isIncType ? state.privacy.hideIncome : state.privacy.hideExpense;
+        const amtPart = isMasked ? MASKED_AMOUNT : `+${formatCompactCurrency(ti.deltaAmount)}`;
+        const pctPart = ti.deltaPct !== null ? `（+${ti.deltaPct}%）` : '（新增）';
+        const isSelected = state.analyticsSelectedDim === ti.key;
+        els.analyticsTopIncrease.hidden = false;
+        els.analyticsTopIncrease.className = `analytics-insight-pill tabular${
+          isIncType ? ' is-good' : ' is-warn'
+        }${isSelected ? ' is-selected' : ''}`;
+        els.analyticsTopIncrease.textContent = `${periodWord}增幅最大：${ti.key} ${amtPart}${pctPart}`;
+        els.analyticsTopIncrease.onclick = () => onToggleDim(ti.key);
+      }
+    }
+
     els.breakdownList.replaceChildren();
     if (model.breakdown.length === 0) {
       els.breakdownList.appendChild(
@@ -6937,6 +7013,7 @@ function initBrowserApp() {
         ),
       );
     } else {
+      const isIncType = model.txType === TX_TYPE.income;
       model.breakdown.forEach((item, idx) => {
         const vis = getAnalyticsDimVisual(item.key, model.dimension, idx);
         const row = createEl(
@@ -6948,7 +7025,22 @@ function initBrowserApp() {
 
         const info = createEl('div', 'breakdown-info');
         const top = createEl('div', 'breakdown-top');
-        top.appendChild(createEl('span', '', item.key));
+        const topMain = createEl('span', 'breakdown-top-main');
+        topMain.appendChild(createEl('span', '', item.key));
+        if (item.deltaPct !== null && item.deltaPct !== 0) {
+          const isGood = isIncType ? item.deltaPct > 0 : item.deltaPct < 0;
+          const sign = item.deltaPct > 0 ? '+' : '';
+          topMain.appendChild(
+            createEl(
+              'span',
+              `breakdown-delta tabular ${isGood ? 'is-good' : 'is-warn'}`,
+              `${sign}${item.deltaPct}%`,
+            ),
+          );
+        } else if (model.kpi.hasScopedBaseline && item.prevAmount === 0) {
+          topMain.appendChild(createEl('span', 'breakdown-delta is-new', '新'));
+        }
+        top.appendChild(topMain);
         top.appendChild(
           createEl(
             'span',
@@ -7544,6 +7636,22 @@ function initBrowserApp() {
             : `本月剩 ${model.remainingDays} 天 · 已超出本月預算`;
         els.budgetHeroBody.appendChild(createEl('span', 'budget-hero-allowance tabular', allowText));
       }
+
+      if (model.isCurrentMonth && model.projectedTotal > 0) {
+        const forecastText =
+          model.projectedDelta > 0
+            ? `月底預估 ${fmtAmt(model.projectedTotal)} · 恐超支 ${fmtAmt(model.projectedDelta)}`
+            : model.projectedSeverity === 'warn'
+            ? `月底預估 ${fmtAmt(model.projectedTotal)} · 接近上限`
+            : `月底預估 ${fmtAmt(model.projectedTotal)} · 進度安全`;
+        els.budgetHeroBody.appendChild(
+          createEl(
+            'span',
+            `budget-hero-forecast tabular is-${model.projectedSeverity}`,
+            forecastText,
+          ),
+        );
+      }
     }
 
     els.budgetCatList.replaceChildren();
@@ -7952,6 +8060,8 @@ function initBrowserApp() {
             category: state.sheetCategory,
             limit: catLimit,
             transactions: mView.transactions,
+            pendingAmount: calc.getValue(),
+            excludeTxId: state.editingTx ? state.editingTx.id : null,
           });
           if (!info) {
             els.editBudgetHint.hidden = true;

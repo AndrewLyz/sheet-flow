@@ -4866,3 +4866,141 @@ test('Slice AT: formatEditorBudgetHint formats Option A copy with conditional mo
     '',
   );
 });
+
+test('Slice AU: live editor budget deduction, budget month-end forecast, and analytics per-dim comparison', () => {
+  // #9: computeCategoryBudgetRemaining pendingAmount & excludeTxId
+  const baseTxs = [
+    { id: 'tx1', type: '支出', category: '飲食', amount: 1200 },
+    { id: 'tx2', type: '支出', category: '交通', amount: 800 },
+  ];
+  assert.deepEqual(
+    computeCategoryBudgetRemaining({
+      category: '飲食',
+      limit: 3000,
+      transactions: baseTxs,
+      pendingAmount: 300,
+    }),
+    { limit: 3000, spent: 1500, remaining: 1500, pct: 50, severity: 'ok' },
+  );
+  assert.deepEqual(
+    computeCategoryBudgetRemaining({
+      category: '飲食',
+      limit: 3000,
+      transactions: baseTxs,
+      pendingAmount: 1800,
+    }),
+    { limit: 3000, spent: 3000, remaining: 0, pct: 100, severity: 'over' },
+  );
+  assert.deepEqual(
+    computeCategoryBudgetRemaining({
+      category: '飲食',
+      limit: 3000,
+      transactions: baseTxs,
+      pendingAmount: 2048,
+    }),
+    { limit: 3000, spent: 3248, remaining: -248, pct: 108, severity: 'over' },
+  );
+  // 編輯既有交易時排除自身 ID，避免重複扣款
+  assert.deepEqual(
+    computeCategoryBudgetRemaining({
+      category: '飲食',
+      limit: 3000,
+      transactions: baseTxs,
+      pendingAmount: 500,
+      excludeTxId: 'tx1',
+    }),
+    { limit: 3000, spent: 500, remaining: 2500, pct: 17, severity: 'ok' },
+  );
+
+  // #4A: computeBudgetModel month-end forecast
+  const overForecast = computeBudgetModel({
+    month: '2026-12',
+    budgetConfig: { monthlyTotal: 25000, categories: {} },
+    transactions: [{ type: '支出', category: '飲食', amount: 10000 }],
+    todayIso: '2026-12-10',
+  });
+  assert.equal(overForecast.elapsedDays, 10);
+  assert.equal(overForecast.projectedTotal, 31000);
+  assert.equal(overForecast.projectedDelta, 6000);
+  assert.equal(overForecast.projectedSeverity, 'over');
+
+  const warnForecast = computeBudgetModel({
+    month: '2026-12',
+    budgetConfig: { monthlyTotal: 25000, categories: {} },
+    transactions: [{ type: '支出', category: '飲食', amount: 7000 }],
+    todayIso: '2026-12-10',
+  });
+  assert.equal(warnForecast.projectedTotal, 21700);
+  assert.equal(warnForecast.projectedDelta, -3300);
+  assert.equal(warnForecast.projectedSeverity, 'warn');
+
+  const okForecast = computeBudgetModel({
+    month: '2026-12',
+    budgetConfig: { monthlyTotal: 25000, categories: {} },
+    transactions: [{ type: '支出', category: '飲食', amount: 5000 }],
+    todayIso: '2026-12-10',
+  });
+  assert.equal(okForecast.projectedTotal, 15500);
+  assert.equal(okForecast.projectedDelta, -9500);
+  assert.equal(okForecast.projectedSeverity, 'ok');
+
+  const pastMonthForecast = computeBudgetModel({
+    month: '2026-11',
+    budgetConfig: { monthlyTotal: 25000, categories: {} },
+    transactions: [{ type: '支出', category: '飲食', amount: 5000 }],
+    todayIso: '2026-12-10',
+  });
+  assert.equal(pastMonthForecast.elapsedDays, 0);
+  assert.equal(pastMonthForecast.projectedTotal, 0);
+  assert.equal(pastMonthForecast.projectedDelta, 0);
+  assert.equal(pastMonthForecast.projectedSeverity, 'ok');
+
+  // #4B: computeAnalyticsModel per-dim delta and topIncrease
+  const model = computeAnalyticsModel({
+    scope: 'month',
+    periodKey: '2026-12',
+    txType: '支出',
+    dimension: 'category',
+    transactions: [
+      { date: '2026-12-02', type: '支出', category: '飲食', amount: 3000 },
+      { date: '2026-12-05', type: '支出', category: '交通', amount: 800 },
+      { date: '2026-12-07', type: '支出', category: '娛樂', amount: 500 },
+    ],
+    prevTransactions: [
+      { date: '2026-11-02', type: '支出', category: '飲食', amount: 2000 },
+      { date: '2026-11-05', type: '支出', category: '交通', amount: 1000 },
+    ],
+    todayIso: '2026-12-10',
+  });
+  const food = model.breakdown.find((b) => b.key === '飲食');
+  const transit = model.breakdown.find((b) => b.key === '交通');
+  const fun = model.breakdown.find((b) => b.key === '娛樂');
+  assert.equal(food.prevAmount, 2000);
+  assert.equal(food.deltaAmount, 1000);
+  assert.equal(food.deltaPct, 50);
+  assert.equal(transit.prevAmount, 1000);
+  assert.equal(transit.deltaAmount, -200);
+  assert.equal(transit.deltaPct, -20);
+  assert.equal(fun.prevAmount, 0);
+  assert.equal(fun.deltaAmount, 500);
+  assert.equal(fun.deltaPct, null);
+  assert.equal(model.kpi.hasScopedBaseline, true);
+  assert.deepEqual(model.kpi.topIncrease, {
+    key: '飲食',
+    deltaAmount: 1000,
+    deltaPct: 50,
+    amount: 3000,
+  });
+
+  const noBaseModel = computeAnalyticsModel({
+    scope: 'month',
+    periodKey: '2026-12',
+    txType: '支出',
+    dimension: 'category',
+    transactions: [{ date: '2026-12-02', type: '支出', category: '飲食', amount: 3000 }],
+    prevTransactions: [],
+    todayIso: '2026-12-10',
+  });
+  assert.equal(noBaseModel.kpi.hasScopedBaseline, false);
+  assert.equal(noBaseModel.kpi.topIncrease, null);
+});
