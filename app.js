@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.12.3.2';
+export const APP_VERSION = '0.12.3.3';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -547,6 +547,26 @@ export function computeCategoryBudgetRemaining({
     pct,
     severity: getBudgetSeverity(spent, cleanLimit),
   };
+}
+
+/**
+ * 格式化記帳編輯器左上角的分類預算提示文案（帶分類名、非本月才加月份、使用 $ 精簡幣別）。
+ */
+export function formatEditorBudgetHint({
+  category = '',
+  txMonth = '',
+  currentMonth = '',
+  remaining = 0,
+  hideExpense = false,
+} = {}) {
+  const cleanCat = String(category || '').trim();
+  if (!cleanCat) return '';
+  const mNum = Number(String(txMonth || '').slice(5, 7));
+  const showMonth = Boolean(txMonth && currentMonth && txMonth !== currentMonth && mNum >= 1 && mNum <= 12);
+  const prefix = showMonth ? `${mNum}月 ${cleanCat}` : cleanCat;
+  if (remaining === 0) return `${prefix} 預算已滿`;
+  const amtStr = hideExpense ? MASKED_AMOUNT : `$${formatCurrency(Math.abs(remaining))}`;
+  return remaining < 0 ? `${prefix} 超支 ${amtStr}` : `${prefix} 剩 ${amtStr}`;
 }
 
 function getBudgetSeverity(spent, limit) {
@@ -7920,9 +7940,8 @@ function initBrowserApp() {
         els.editBudgetHint.hidden = true;
       } else {
         const rawTxMonth = String(state.sheetDate || '').slice(0, 7);
-        const txMonth = /^\d{4}-\d{2}$/.test(rawTxMonth)
-          ? rawTxMonth
-          : formatLocalDate(new Date()).slice(0, 7);
+        const todayMonth = formatLocalDate(new Date()).slice(0, 7);
+        const txMonth = /^\d{4}-\d{2}$/.test(rawTxMonth) ? rawTxMonth : todayMonth;
         const cfg = store.getLedgerBudget(state.sheetLedger, txMonth);
         const catLimit = Number(cfg?.categories?.[state.sheetCategory]) || 0;
         if (catLimit <= 0) {
@@ -7937,16 +7956,17 @@ function initBrowserApp() {
           if (!info) {
             els.editBudgetHint.hidden = true;
           } else {
-            const mNum = Number(txMonth.slice(5, 7));
-            const amtStr = state.privacy.hideExpense
-              ? MASKED_AMOUNT
-              : `NT$ ${formatCurrency(Math.abs(info.remaining))}`;
             els.editBudgetHint.hidden = false;
             els.editBudgetHint.className = `edit-budget-hint tabular${
               info.severity === 'over' ? ' is-over' : info.severity === 'warn' ? ' is-warn' : ''
             }`;
-            els.editBudgetHint.textContent =
-              info.remaining < 0 ? `${mNum}月 超支 ${amtStr}` : `${mNum}月 剩 ${amtStr}`;
+            els.editBudgetHint.textContent = formatEditorBudgetHint({
+              category: state.sheetCategory,
+              txMonth,
+              currentMonth: todayMonth,
+              remaining: info.remaining,
+              hideExpense: state.privacy.hideExpense,
+            });
           }
         }
       }

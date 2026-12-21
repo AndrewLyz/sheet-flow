@@ -15,6 +15,7 @@ import {
   resolveCalendarSwipeStep,
   computeBudgetModel,
   computeCategoryBudgetRemaining,
+  formatEditorBudgetHint,
   formatLocalDate,
   formatCurrency,
   validateGasUrl,
@@ -4752,4 +4753,116 @@ test('Slice AS: per-month independent budgets, future-month sync freezes past/cu
   assert.equal(overRem.remaining, -400);
   assert.equal(overRem.severity, 'over');
   assert.equal(computeCategoryBudgetRemaining({ category: '飲食', limit: 0, transactions: [] }), null);
+});
+
+test('Slice AT: formatEditorBudgetHint formats Option A copy with conditional month and privacy mask', () => {
+  // 本月：不加月份前綴
+  assert.equal(
+    formatEditorBudgetHint({
+      category: '飲食',
+      txMonth: '2026-12',
+      currentMonth: '2026-12',
+      remaining: 1250,
+    }),
+    '飲食 剩 $1,250',
+  );
+  assert.equal(
+    formatEditorBudgetHint({
+      category: '飲食',
+      txMonth: '2026-12',
+      currentMonth: '2026-12',
+      remaining: 0,
+    }),
+    '飲食 預算已滿',
+  );
+  assert.equal(
+    formatEditorBudgetHint({
+      category: '飲食',
+      txMonth: '2026-12',
+      currentMonth: '2026-12',
+      remaining: -248,
+    }),
+    '飲食 超支 $248',
+  );
+
+  // 非本月：補上月份前綴（含跨月與跨年同月）
+  assert.equal(
+    formatEditorBudgetHint({
+      category: '飲食',
+      txMonth: '2026-11',
+      currentMonth: '2026-12',
+      remaining: 1250,
+    }),
+    '11月 飲食 剩 $1,250',
+  );
+  assert.equal(
+    formatEditorBudgetHint({
+      category: '飲食',
+      txMonth: '2026-11',
+      currentMonth: '2026-12',
+      remaining: 0,
+    }),
+    '11月 飲食 預算已滿',
+  );
+  assert.equal(
+    formatEditorBudgetHint({
+      category: '飲食',
+      txMonth: '2026-11',
+      currentMonth: '2026-12',
+      remaining: -248,
+    }),
+    '11月 飲食 超支 $248',
+  );
+  assert.equal(
+    formatEditorBudgetHint({
+      category: '飲食',
+      txMonth: '2025-12',
+      currentMonth: '2026-12',
+      remaining: -248,
+    }),
+    '12月 飲食 超支 $248',
+  );
+
+  // 隱私遮蔽
+  assert.equal(
+    formatEditorBudgetHint({
+      category: '飲食',
+      txMonth: '2026-12',
+      currentMonth: '2026-12',
+      remaining: 1250,
+      hideExpense: true,
+    }),
+    '飲食 剩 ****',
+  );
+  assert.equal(
+    formatEditorBudgetHint({
+      category: '飲食',
+      txMonth: '2026-12',
+      currentMonth: '2026-12',
+      remaining: -248,
+      hideExpense: true,
+    }),
+    '飲食 超支 ****',
+  );
+  assert.equal(
+    formatEditorBudgetHint({
+      category: '飲食',
+      txMonth: '2026-12',
+      currentMonth: '2026-12',
+      remaining: 0,
+      hideExpense: true,
+    }),
+    '飲食 預算已滿',
+  );
+
+  // 空分類名
+  assert.equal(
+    formatEditorBudgetHint({
+      category: '  ',
+      txMonth: '2026-12',
+      currentMonth: '2026-12',
+      remaining: 500,
+    }),
+    '',
+  );
 });
