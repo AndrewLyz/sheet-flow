@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.12.5.3';
+export const APP_VERSION = '0.12.5.4';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -1338,8 +1338,86 @@ function readJson(storage, key, fallback) {
   }
 }
 
+export const MAX_REMOTE_CACHE_MONTHS = 24;
+
+/**
+ * 裁剪雲端月份快取（LRU 保留最新月份與指定保護月份），避免 localStorage 無限膨脹。
+ */
+export function pruneRemoteCache(
+  cache,
+  { maxMonths = MAX_REMOTE_CACHE_MONTHS, keepMonths = [] } = {},
+) {
+  if (!isPlainObject(cache)) return {};
+  const limit = Math.max(0, Math.floor(Number(maxMonths) || 0));
+  const keepSet = new Set(
+    (Array.isArray(keepMonths) ? keepMonths : []).filter((m) => /^\d{4}-\d{2}$/.test(String(m || ''))),
+  );
+  const allMonths = Object.keys(cache)
+    .filter((k) => /^\d{4}-\d{2}$/.test(k))
+    .sort((a, b) => b.localeCompare(a));
+  if (allMonths.length <= limit) return { ...cache };
+
+  const result = {};
+  for (const mk of keepSet) {
+    if (Object.prototype.hasOwnProperty.call(cache, mk)) {
+      result[mk] = cache[mk];
+    }
+  }
+  for (const mk of allMonths) {
+    if (Object.keys(result).length >= limit && !keepSet.has(mk)) break;
+    if (!Object.prototype.hasOwnProperty.call(result, mk)) {
+      result[mk] = cache[mk];
+    }
+  }
+  return result;
+}
+
 function writeJson(storage, key, value) {
-  storage.setItem(key, JSON.stringify(value));
+  const trySet = (val) => {
+    storage.setItem(key, JSON.stringify(val));
+  };
+  try {
+    trySet(value);
+  } catch (err) {
+    const isQuota =
+      err && (err.name === 'QuotaExceededError' || err.name === 'NS_ERROR_DOM_QUOTA_REACHED' || err.code === 22);
+    if (!isQuota) throw err;
+
+    if (key === STORAGE_KEYS.remoteCache && isPlainObject(value)) {
+      for (const fallbackMax of [12, 6, 2, 0]) {
+        try {
+          trySet(pruneRemoteCache(value, { maxMonths: fallbackMax }));
+          return;
+        } catch {
+          // 繼續縮減快取月份重試
+        }
+      }
+      storage.removeItem(STORAGE_KEYS.remoteCache);
+      return;
+    }
+
+    // 寫入關鍵資料（佇列、設定、目錄）遇容量上限時，先淘汰最舊雲端快取再重試
+    const existingCache = readJson(storage, STORAGE_KEYS.remoteCache, null);
+    if (isPlainObject(existingCache)) {
+      for (const fallbackMax of [6, 2, 0]) {
+        try {
+          if (fallbackMax === 0) {
+            storage.removeItem(STORAGE_KEYS.remoteCache);
+          } else {
+            storage.setItem(
+              STORAGE_KEYS.remoteCache,
+              JSON.stringify(pruneRemoteCache(existingCache, { maxMonths: fallbackMax })),
+            );
+          }
+          trySet(value);
+          return;
+        } catch {
+          // 繼續縮減快取重試
+        }
+      }
+    }
+    throw err;
+  }
 }
 
 function isPlainObject(value) {
@@ -2274,8 +2352,12 @@ export function createLedgerStore({
     return isPlainObject(raw) ? raw : {};
   }
 
-  function writeRemoteCache(cache) {
-    writeJson(storage, STORAGE_KEYS.remoteCache, cache);
+  function writeRemoteCache(cache, keepMonths = []) {
+    const pruned = pruneRemoteCache(cache, {
+      maxMonths: MAX_REMOTE_CACHE_MONTHS,
+      keepMonths,
+    });
+    writeJson(storage, STORAGE_KEYS.remoteCache, pruned);
   }
 
   function findInRemoteCache(cache, targetId) {
@@ -2891,7 +2973,7 @@ export function createLedgerStore({
 
     const cache = readRemoteCache();
     cache[month] = normalized;
-    writeRemoteCache(cache);
+    writeRemoteCache(cache, [month]);
     reconcileSyncedCreates(remoteIds);
   }
 
@@ -2903,8 +2985,11 @@ export function createLedgerStore({
     const list = Array.isArray(remoteRows) ? remoteRows : [];
     const cache = readRemoteCache();
 
+    const yearMonths = [];
     for (let m = 1; m <= 12; m++) {
-      cache[`${cleanYear}-${String(m).padStart(2, '0')}`] = [];
+      const ymKey = `${cleanYear}-${String(m).padStart(2, '0')}`;
+      cache[ymKey] = [];
+      yearMonths.push(ymKey);
     }
 
     const remoteIds = new Set();
@@ -2917,7 +3002,7 @@ export function createLedgerStore({
       cache[ym].push(entry);
     }
 
-    writeRemoteCache(cache);
+    writeRemoteCache(cache, yearMonths);
     reconcileSyncedCreates(remoteIds);
   }
 

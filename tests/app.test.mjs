@@ -26,6 +26,8 @@ import {
   computeSwipeTargetPage,
   computeSwipeRevealState,
   buildDuplicateDraft,
+  MAX_REMOTE_CACHE_MONTHS,
+  pruneRemoteCache,
   computeSettingsTabPage,
   computeSegmentedDragTarget,
   computeMonthSlideDirection,
@@ -5054,4 +5056,66 @@ test('Slice AV: buildDuplicateDraft and iOS circular swipe reveal rubber-band ma
   });
   assert.equal(halfPull.progress, 0.5);
   assert.equal(halfPull.stretch, 0);
+});
+
+test('Slice AW: pruneRemoteCache LRU eviction and localStorage quota protection', () => {
+  assert.equal(MAX_REMOTE_CACHE_MONTHS, 24);
+  const bigCache = {};
+  for (let i = 0; i < 30; i += 1) {
+    const y = 2023 + Math.floor(i / 12);
+    const m = String((i % 12) + 1).padStart(2, '0');
+    const key = `${y}-${m}`;
+    bigCache[key] = [{ id: `tx_${key}`, date: `${key}-01`, amount: 100 }];
+  }
+  const pruned = pruneRemoteCache(bigCache, { maxMonths: 24, keepMonths: ['2023-01'] });
+  const prunedKeys = Object.keys(pruned);
+  assert.equal(prunedKeys.length, 24);
+  assert.ok(prunedKeys.includes('2023-01'), 'explicit keepMonths entry must survive eviction');
+  assert.ok(prunedKeys.includes('2025-06'), 'newest month must survive eviction');
+  assert.ok(!prunedKeys.includes('2023-02'), 'oldest non-protected month should be evicted');
+
+  // Quota-limited storage: simulate QuotaExceededError until remoteCache is pruned
+  const rawMap = new Map();
+  let quotaBytes = 4000;
+  const totalBytes = () => {
+    let sum = 0;
+    for (const [k, v] of rawMap.entries()) sum += k.length + v.length;
+    return sum;
+  };
+  const quotaStorage = {
+    getItem: (k) => (rawMap.has(k) ? rawMap.get(k) : null),
+    setItem: (k, v) => {
+      const nextSum = totalBytes() - (rawMap.has(k) ? k.length + rawMap.get(k).length : 0) + k.length + v.length;
+      if (nextSum > quotaBytes) {
+        const err = new Error('QuotaExceededError');
+        err.name = 'QuotaExceededError';
+        throw err;
+      }
+      rawMap.set(k, v);
+    },
+    removeItem: (k) => rawMap.delete(k),
+  };
+  const store = createLedgerStore({ storage: quotaStorage, clock: () => '2026-12-21T12:00:00Z' });
+  // Fill remoteCache close to quota limit
+  const cacheObj = {};
+  for (let m = 1; m <= 12; m += 1) {
+    const mk = `2025-${String(m).padStart(2, '0')}`;
+    cacheObj[mk] = [{ id: `old_${mk}`, date: `${mk}-01`, type: '支出', category: '飲食', amount: 100, paymentMethod: '現金', note: 'x'.repeat(200) }];
+  }
+  rawMap.set('sheetflow_remote_cache', JSON.stringify(cacheObj));
+  quotaBytes = totalBytes() + 20;
+
+  // Adding a transaction must evict old remoteCache entries instead of throwing QuotaExceededError
+  const created = store.addTransaction({
+    date: '2026-12-21',
+    type: '支出',
+    category: '飲食',
+    amount: 120,
+    paymentMethod: '現金',
+    merchant: '便當',
+    note: '',
+    ledger: '總帳本',
+  });
+  assert.ok(created && created.id);
+  assert.equal(store.getQueue().length, 1);
 });
