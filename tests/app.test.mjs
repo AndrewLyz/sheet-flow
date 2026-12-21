@@ -32,6 +32,9 @@ import {
   MAX_QUICK_TEMPLATES,
   sanitizeQuickTemplates,
   findMatchingQuickTemplate,
+  MAX_CREATE_BATCH_SIZE,
+  MAX_MUTATION_BATCH_SIZE,
+  sortSyncQueueForDisplay,
   computeSettingsTabPage,
   computeSegmentedDragTarget,
   computeMonthSlideDirection,
@@ -841,6 +844,14 @@ test('Slice E: createSyncEngine flushes create -> update -> delete in order with
           },
         };
       }
+      if (body.action === 'batchMutations') {
+        return {
+          ok: true,
+          async json() {
+            return { ok: true, insertedIds: [], duplicateIds: [] };
+          },
+        };
+      }
       throw new Error('Unexpected call');
     },
   });
@@ -890,7 +901,7 @@ test('Slice E: createSyncEngine flushes create -> update -> delete in order with
     const b = JSON.parse(c.options.body);
     return Array.isArray(b.transactions) ? 'create' : b.action;
   });
-  assert.deepEqual(sentKinds, ['create', 'update', 'update', 'delete']);
+  assert.deepEqual(sentKinds, ['create', 'batchMutations', 'update', 'update', 'delete']);
 
   // Only sync-edit-missing remains in queue as failed
   const queue = store.getQueue();
@@ -5285,4 +5296,93 @@ test('Slice BA: findMatchingQuickTemplate matches all 7 core fields ignoring dat
   assert.equal(findMatchingQuickTemplate(templates, { ...base, paymentMethod: '信用卡' }), null);
   assert.equal(findMatchingQuickTemplate(templates, { ...base, ledger: '旅遊' }), null);
   assert.equal(findMatchingQuickTemplate(templates, { ...base, type: '收入' }), null);
+});
+
+test('Slice BB: batchMutations single-request sync, legacy GAS fallback, and queue display sort', async () => {
+  assert.equal(MAX_CREATE_BATCH_SIZE, 50);
+  assert.equal(MAX_MUTATION_BATCH_SIZE, 50);
+
+  // Queue display sort: failed first, then date/createdAt descending
+  const sorted = sortSyncQueueForDisplay([
+    { id: 'p1', syncStatus: 'pending', date: '2026-12-20', createdAt: '2026-12-20T01:00:00Z' },
+    { id: 'f1', syncStatus: 'failed', date: '2026-12-10', createdAt: '2026-12-10T01:00:00Z' },
+    { id: 'p2', syncStatus: 'pending', date: '2026-12-21', createdAt: '2026-12-21T02:00:00Z' },
+    { id: 'f2', syncStatus: 'failed', date: '2026-12-15', createdAt: '2026-12-15T01:00:00Z' },
+  ]);
+  assert.deepEqual(sorted.map((x) => x.id), ['f2', 'f1', 'p2', 'p1']);
+
+  // Single batchMutations POST handles multiple updates + deletes
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage, clock: () => '2026-12-21T15:00:00Z' });
+  store.saveConfig({ gasUrl: 'https://script.google.com/macros/s/demo/exec', token: 'tok-xyz' });
+  store.applyRemoteMonth('2026-12', [
+    { id: 'u1', date: '2026-12-01', type: '支出', category: '飲食', amount: 100, paymentMethod: '現金', note: '' },
+    { id: 'u2', date: '2026-12-02', type: '支出', category: '交通', amount: 50, paymentMethod: '現金', note: '' },
+    { id: 'd1', date: '2026-12-03', type: '支出', category: '飲食', amount: 80, paymentMethod: '現金', note: '' },
+    { id: 'd2', date: '2026-12-04', type: '支出', category: '飲食', amount: 60, paymentMethod: '現金', note: '' },
+  ]);
+  store.queueEditTransaction('u1', { date: '2026-12-01', type: '支出', category: '飲食', amount: 120, paymentMethod: '現金', note: 'a' });
+  store.queueEditTransaction('u2', { date: '2026-12-02', type: '支出', category: '交通', amount: 70, paymentMethod: '現金', note: 'b' });
+  store.queueDeleteTransaction('d1');
+  store.queueDeleteTransaction('d2');
+
+  const calls = [];
+  const engine = createSyncEngine({
+    store,
+    isOnline: () => true,
+    fetchImpl: async (_url, opts) => {
+      const body = JSON.parse(opts.body);
+      calls.push(body);
+      return {
+        ok: true,
+        json: async () => ({
+          ok: true,
+          action: 'batchMutations',
+          updatedIds: ['u1'],
+          notFoundUpdateIds: ['u2'],
+          deletedIds: ['d1'],
+          notFoundDeleteIds: ['d2'],
+        }),
+      };
+    },
+  });
+  const res = await engine.syncPending();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].action, 'batchMutations');
+  assert.equal(calls[0].updates.length, 2);
+  assert.equal(calls[0].deleteIds.length, 2);
+  assert.equal(res.syncedCount, 3);
+  const remQueue = store.getQueue();
+  assert.equal(remQueue.length, 1);
+  assert.equal(remQueue[0].id, 'u2');
+  assert.equal(remQueue[0].syncStatus, 'failed');
+
+  // Legacy GAS fallback when action !== 'batchMutations'
+  const legStorage = createMemoryStorage();
+  const legStore = createLedgerStore({ storage: legStorage, clock: () => '2026-12-21T15:00:00Z' });
+  legStore.saveConfig({ gasUrl: 'https://script.google.com/macros/s/demo/exec', token: 'tok-xyz' });
+  legStore.applyRemoteMonth('2026-12', [
+    { id: 'lu1', date: '2026-12-01', type: '支出', category: '飲食', amount: 100, paymentMethod: '現金', note: '' },
+    { id: 'ld1', date: '2026-12-02', type: '支出', category: '飲食', amount: 80, paymentMethod: '現金', note: '' },
+  ]);
+  legStore.queueEditTransaction('lu1', { date: '2026-12-01', type: '支出', category: '飲食', amount: 150, paymentMethod: '現金', note: '' });
+  legStore.queueDeleteTransaction('ld1');
+
+  const legCalls = [];
+  const legEngine = createSyncEngine({
+    store: legStore,
+    isOnline: () => true,
+    fetchImpl: async (_url, opts) => {
+      const body = JSON.parse(opts.body);
+      legCalls.push(body.action);
+      if (body.action === 'batchMutations') {
+        return { ok: true, json: async () => ({ ok: true, insertedIds: [], duplicateIds: [] }) };
+      }
+      return { ok: true, json: async () => ({ ok: true, action: body.action, id: body.id || body.transaction?.id }) };
+    },
+  });
+  const legRes = await legEngine.syncPending();
+  assert.equal(legRes.ok, true);
+  assert.deepEqual(legCalls, ['batchMutations', 'update', 'delete']);
+  assert.equal(legStore.getQueue().length, 0);
 });

@@ -298,6 +298,28 @@
       </div>
     </div>
 
+    <!-- 同步佇列檢視抽屜 -->
+    <div id="queue-modal" class="sheet-backdrop queue-backdrop" role="dialog" aria-modal="true" aria-labelledby="queue-modal-title" hidden>
+      <section id="queue-sheet-panel" class="sheet-panel sheet-panel-queue">
+        <div id="queue-sheet-grab" class="sheet-grab-area">
+          <span class="sheet-grabber" aria-hidden="true"></span>
+          <div class="sheet-nav">
+            <span class="sheet-nav-spacer" aria-hidden="true"></span>
+            <h2 id="queue-modal-title" class="sheet-title">同步佇列</h2>
+            <button type="button" id="queue-done-btn" class="sheet-nav-btn is-bold">完成</button>
+          </div>
+        </div>
+        <div class="queue-controls-bar">
+          <span id="queue-summary-text" class="queue-summary-text tabular">目前沒有待同步項目</span>
+          <div class="queue-controls-btns">
+            <button type="button" id="queue-retry-failed-btn" class="queue-action-btn is-primary" hidden>重試全部失敗</button>
+            <button type="button" id="queue-sync-all-btn" class="queue-action-btn is-sync">立即同步</button>
+          </div>
+        </div>
+        <div id="queue-list" class="queue-list scroll-area"></div>
+      </section>
+    </div>
+
     <!-- 浮動 Toast（含 4 秒復原按鈕） -->
     <div id="toast-layer" class="toast-layer" aria-live="polite">
       <div id="toast" class="undo-toast" role="status" hidden>
@@ -591,7 +613,7 @@
               </section>
 
               <div class="version-footer">
-                <p id="app-version" class="app-version">SheetFlow v0.13.0.2</p>
+                <p id="app-version" class="app-version">SheetFlow v0.13.1.0</p>
                 <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
               </div>
             </div>

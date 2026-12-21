@@ -3195,6 +3195,177 @@ button:active:not(:disabled) {
   background: rgba(255, 69, 58, 0.14);
 }
 
+/* Sync Queue Inspector Sheet */
+.sheet-panel-queue {
+  max-height: min(76dvh, 620px);
+}
+
+.queue-controls-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 16px 10px;
+  flex-wrap: wrap;
+}
+
+.queue-summary-text {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.queue-controls-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.queue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 16px calc(20px + var(--safe-bottom));
+  overflow-y: auto;
+}
+
+.queue-item-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: var(--glass-island-bg);
+  border: 0.8px solid var(--glass-border);
+}
+
+.queue-item-card.is-failed {
+  border-color: rgba(255, 69, 58, 0.42);
+  background: rgba(255, 69, 58, 0.08);
+}
+
+.queue-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.queue-item-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.queue-op-badge,
+.queue-status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.queue-op-badge.is-create {
+  background: rgba(48, 209, 88, 0.16);
+  color: #5ee683;
+}
+
+.queue-op-badge.is-update {
+  background: rgba(10, 132, 255, 0.18);
+  color: #6cb8ff;
+}
+
+.queue-op-badge.is-delete {
+  background: rgba(255, 69, 58, 0.18);
+  color: #ff8079;
+}
+
+.queue-status-badge.is-pending {
+  background: rgba(255, 159, 10, 0.18);
+  color: #ffb84d;
+}
+
+.queue-status-badge.is-failed {
+  background: rgba(255, 69, 58, 0.22);
+  color: #ff8079;
+}
+
+.queue-item-date {
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.queue-item-main {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.queue-item-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.queue-item-amt {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+  flex-shrink: 0;
+}
+
+.queue-error-box {
+  padding: 5px 8px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: #ff9c96;
+  background: rgba(255, 69, 58, 0.14);
+}
+
+.queue-item-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.queue-action-btn {
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 0.7px solid var(--glass-border);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.queue-action-btn.is-primary,
+.queue-action-btn.is-sync {
+  border-color: rgba(10, 132, 255, 0.45);
+  background: rgba(10, 132, 255, 0.22);
+  color: #7cc0ff;
+}
+
+.queue-action-btn.is-danger {
+  border-color: rgba(255, 69, 58, 0.4);
+  background: rgba(255, 69, 58, 0.14);
+  color: #ff8079;
+}
+
+.queue-action-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .note-preview-btn {
   width: 100%;
   height: 34px;

@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.13.0.2';
+export const APP_VERSION = '0.13.1.0';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -3383,35 +3383,161 @@ export function createSyncEngine({
 
   async function flushCreateBatch(creates) {
     if (creates.length === 0) return { ok: true, syncedCount: 0 };
-    const sentIds = creates.map((item) => item.id);
-    try {
-      const data = await postGasWithToken({ transactions: creates });
-      if (!data.ok) {
-        const reason = data.message || '同步遭伺服器拒絕';
-        if (NON_RETRYABLE_ERRORS.has(data.error)) {
-          store.markFailed(sentIds, reason);
+    let totalSynced = 0;
+    for (let i = 0; i < creates.length; i += MAX_CREATE_BATCH_SIZE) {
+      const chunk = creates.slice(i, i + MAX_CREATE_BATCH_SIZE);
+      const sentIds = chunk.map((item) => item.id);
+      try {
+        const data = await postGasWithToken({ transactions: chunk });
+        if (!data.ok) {
+          const reason = data.message || '同步遭伺服器拒絕';
+          if (NON_RETRYABLE_ERRORS.has(data.error)) {
+            store.markFailed(sentIds, reason);
+          }
+          return {
+            ok: false,
+            error: data.error || 'SYNC_REJECTED',
+            message: reason,
+            syncedCount: totalSynced,
+          };
         }
-        return { ok: false, error: data.error || 'SYNC_REJECTED', message: reason, syncedCount: 0 };
-      }
 
-      const hasAckArrays =
-        Array.isArray(data.insertedIds) || Array.isArray(data.duplicateIds);
-      const syncedIds = hasAckArrays
-        ? [
-            ...(Array.isArray(data.insertedIds) ? data.insertedIds : []),
-            ...(Array.isArray(data.duplicateIds) ? data.duplicateIds : []),
-          ]
-        : sentIds;
-      store.markSynced(syncedIds);
-      return { ok: true, syncedCount: syncedIds.length };
-    } catch {
-      return {
-        ok: false,
-        offline: true,
-        message: '目前離線或網路逾時，將於連線恢復後自動補傳',
-        syncedCount: 0,
-      };
+        const hasAckArrays =
+          Array.isArray(data.insertedIds) || Array.isArray(data.duplicateIds);
+        const syncedIds = hasAckArrays
+          ? [
+              ...(Array.isArray(data.insertedIds) ? data.insertedIds : []),
+              ...(Array.isArray(data.duplicateIds) ? data.duplicateIds : []),
+            ]
+          : sentIds;
+        store.markSynced(syncedIds);
+        totalSynced += syncedIds.length;
+      } catch {
+        return {
+          ok: false,
+          offline: true,
+          message: '目前離線或網路逾時，將於連線恢復後自動補傳',
+          syncedCount: totalSynced,
+        };
+      }
     }
+    return { ok: true, syncedCount: totalSynced };
+  }
+
+  async function flushMutationBatch(updates, deletes) {
+    const total = updates.length + deletes.length;
+    if (total === 0) return { ok: true, syncedCount: 0 };
+    if (total === 1) {
+      return flushSingleMutation(updates[0] || deletes[0]);
+    }
+
+    const combined = [
+      ...updates.map((item) => ({ kind: 'update', item })),
+      ...deletes.map((item) => ({ kind: 'delete', item })),
+    ];
+    let totalSynced = 0;
+    let firstFailure = null;
+
+    for (let i = 0; i < combined.length; i += MAX_MUTATION_BATCH_SIZE) {
+      const chunk = combined.slice(i, i + MAX_MUTATION_BATCH_SIZE);
+      const chunkUpdates = chunk
+        .filter((entry) => entry.kind === 'update')
+        .map(({ item }) => ({
+          id: item.id,
+          date: item.date,
+          type: item.type,
+          merchant: item.merchant || '',
+          category: item.category,
+          amount: item.amount,
+          paymentMethod: item.paymentMethod,
+          note: item.note,
+          ledger: item.ledger || '',
+        }));
+      const chunkDeleteIds = chunk
+        .filter((entry) => entry.kind === 'delete')
+        .map(({ item }) => item.id);
+      const chunkIds = chunk.map(({ item }) => item.id);
+
+      try {
+        const data = await postGasWithToken({
+          action: 'batchMutations',
+          updates: chunkUpdates,
+          deleteIds: chunkDeleteIds,
+        });
+        if (!data.ok) {
+          const reason = data.message || '同步遭伺服器拒絕';
+          if (NON_RETRYABLE_ERRORS.has(data.error)) {
+            store.markFailed(chunkIds, reason);
+          }
+          return {
+            ok: false,
+            error: data.error || 'SYNC_REJECTED',
+            message: reason,
+            syncedCount: totalSynced,
+          };
+        }
+
+        // 舊版 GAS 尚未支援 batchMutations 時，自動降級為逐筆 update / delete 相容處理
+        if (data.action !== 'batchMutations') {
+          for (const entry of chunk) {
+            const stepRes = await flushSingleMutation(entry.item);
+            totalSynced += stepRes.syncedCount || 0;
+            if (!stepRes.ok) {
+              if (stepRes.offline) return { ...stepRes, syncedCount: totalSynced };
+              if (!firstFailure) firstFailure = stepRes;
+            }
+          }
+          continue;
+        }
+
+        const syncedIds = [
+          ...(Array.isArray(data.updatedIds) ? data.updatedIds : []),
+          ...(Array.isArray(data.deletedIds) ? data.deletedIds : []),
+          ...(Array.isArray(data.notFoundDeleteIds) ? data.notFoundDeleteIds : []),
+        ];
+        if (syncedIds.length > 0) {
+          store.markSynced(syncedIds);
+          totalSynced += syncedIds.length;
+        }
+
+        const missingUpdateIds = Array.isArray(data.notFoundUpdateIds)
+          ? data.notFoundUpdateIds
+          : [];
+        if (missingUpdateIds.length > 0) {
+          store.markFailed(missingUpdateIds, '試算表中找不到該筆紀錄');
+          if (!firstFailure) {
+            firstFailure = {
+              ok: false,
+              error: 'NOT_FOUND',
+              message: '部分修改紀錄在試算表中找不到',
+            };
+          }
+        }
+        const invalidIds = Array.isArray(data.invalidIds) ? data.invalidIds : [];
+        if (invalidIds.length > 0) {
+          store.markFailed(invalidIds, '更新資料格式無效');
+          if (!firstFailure) {
+            firstFailure = {
+              ok: false,
+              error: 'INVALID_TRANSACTION',
+              message: '部分修改紀錄格式無效',
+            };
+          }
+        }
+      } catch {
+        return {
+          ok: false,
+          offline: true,
+          message: '目前離線或網路逾時，將於連線恢復後自動補傳',
+          syncedCount: totalSynced,
+        };
+      }
+    }
+
+    if (firstFailure) {
+      return { ...firstFailure, syncedCount: totalSynced };
+    }
+    return { ok: true, syncedCount: totalSynced };
   }
 
   async function flushSingleMutation(item) {
@@ -3593,15 +3719,13 @@ export function createSyncEngine({
         if (!firstFailure) firstFailure = createRes;
       }
 
-      for (const item of [...updates, ...deletes]) {
-        const stepRes = await flushSingleMutation(item);
-        syncedCount += stepRes.syncedCount || 0;
-        if (!stepRes.ok) {
-          if (stepRes.offline) {
-            return { ...stepRes, syncedCount };
-          }
-          if (!firstFailure) firstFailure = stepRes;
+      const mutRes = await flushMutationBatch(updates, deletes);
+      syncedCount += mutRes.syncedCount || 0;
+      if (!mutRes.ok) {
+        if (mutRes.offline) {
+          return { ...mutRes, syncedCount };
         }
+        if (!firstFailure) firstFailure = mutRes;
       }
 
       // 交易上傳期間若有併發新增的更名請求，補送剩餘 pendingRenames
@@ -4931,6 +5055,24 @@ function attachSheetDrag(
 
   triggerEl.addEventListener('pointerup', finish);
   triggerEl.addEventListener('pointercancel', finish);
+}
+
+export const MAX_CREATE_BATCH_SIZE = 50;
+export const MAX_MUTATION_BATCH_SIZE = 50;
+
+/**
+ * 排序同步佇列供抽屜檢視：failed 項目優先，同狀態依交易日期與建立時間降冪。
+ */
+export function sortSyncQueueForDisplay(queue) {
+  if (!Array.isArray(queue)) return [];
+  return [...queue].sort((a, b) => {
+    const aFailed = a?.syncStatus === SYNC_STATUS.failed ? 0 : 1;
+    const bFailed = b?.syncStatus === SYNC_STATUS.failed ? 0 : 1;
+    if (aFailed !== bFailed) return aFailed - bFailed;
+    const dateCmp = String(b?.date || '').localeCompare(String(a?.date || ''));
+    if (dateCmp !== 0) return dateCmp;
+    return String(b?.createdAt || '').localeCompare(String(a?.createdAt || ''));
+  });
 }
 
 export const MAX_QUICK_TEMPLATES = 12;
@@ -6297,6 +6439,14 @@ function initBrowserApp() {
     quickTemplatesCount: document.getElementById('quick-templates-count'),
     quickTemplatesCloseBtn: document.getElementById('quick-templates-close-btn'),
     quickTemplatesList: document.getElementById('quick-templates-list'),
+    queueModal: document.getElementById('queue-modal'),
+    queueSheetPanel: document.getElementById('queue-sheet-panel'),
+    queueSheetGrab: document.getElementById('queue-sheet-grab'),
+    queueDoneBtn: document.getElementById('queue-done-btn'),
+    queueSummaryText: document.getElementById('queue-summary-text'),
+    queueSyncAllBtn: document.getElementById('queue-sync-all-btn'),
+    queueRetryFailedBtn: document.getElementById('queue-retry-failed-btn'),
+    queueList: document.getElementById('queue-list'),
     editModal: document.getElementById('edit-modal'),
     editSheetPanel: document.getElementById('edit-sheet-panel'),
     editSheetGrab: document.getElementById('edit-sheet-grab'),
@@ -8983,7 +9133,7 @@ function initBrowserApp() {
     state.editingTx = null;
     els.editModal.hidden = true;
     els.editError.hidden = true;
-    if (els.settingsModal.hidden && (!els.searchModal || els.searchModal.hidden)) {
+    if (els.settingsModal.hidden && (!els.searchModal || els.searchModal.hidden) && (!els.queueModal || els.queueModal.hidden)) {
       setStageDepth(false);
     }
     if (draftSnapshot) {
@@ -10925,6 +11075,143 @@ function initBrowserApp() {
     }
   }
 
+  function closeQueueSheet() {
+    if (!els.queueModal) return;
+    els.queueModal.hidden = true;
+    if (els.queueSheetPanel) els.queueSheetPanel.style.transform = '';
+    if (els.settingsModal.hidden && els.editModal.hidden && (!els.searchModal || els.searchModal.hidden)) {
+      setStageDepth(false);
+    }
+  }
+
+  function renderQueueSheet() {
+    if (!els.queueList || !els.queueSummaryText) return;
+    const queue = sortSyncQueueForDisplay(store.getQueue());
+    const pendingRenames = store.getPendingRenames();
+    const failedCount = queue.filter((i) => i.syncStatus === SYNC_STATUS.failed).length;
+    const pendingCount = queue.filter((i) => i.syncStatus === SYNC_STATUS.pending).length;
+
+    const parts = [];
+    if (failedCount > 0) parts.push(`失敗 ${failedCount} 筆`);
+    if (pendingCount > 0) parts.push(`待同步 ${pendingCount} 筆`);
+    if (pendingRenames.length > 0) parts.push(`更名 ${pendingRenames.length} 筆`);
+    els.queueSummaryText.textContent = parts.length > 0 ? parts.join(' · ') : '目前沒有待同步項目';
+
+    if (els.queueRetryFailedBtn) {
+      els.queueRetryFailedBtn.hidden = failedCount === 0;
+    }
+    if (els.queueSyncAllBtn) {
+      els.queueSyncAllBtn.disabled = state.isSyncing || (queue.length === 0 && pendingRenames.length === 0);
+      els.queueSyncAllBtn.textContent = state.isSyncing ? '同步中…' : '立即同步';
+    }
+
+    els.queueList.replaceChildren();
+    if (queue.length === 0 && pendingRenames.length === 0) {
+      els.queueList.appendChild(createEl('div', 'empty-state', '所有資料皆已與雲端同步'));
+      return;
+    }
+
+    const opLabelMap = {
+      [QUEUE_OP.create]: '新增',
+      [QUEUE_OP.update]: '修改',
+      [QUEUE_OP.delete]: '刪除',
+    };
+
+    for (const item of queue) {
+      const isFailed = item.syncStatus === SYNC_STATUS.failed;
+      const card = createEl('div', `queue-item-card${isFailed ? ' is-failed' : ''}`);
+      const top = createEl('div', 'queue-item-top');
+      const badges = createEl('div', 'queue-item-badges');
+      badges.appendChild(createEl('span', `queue-op-badge is-${item.op}`, opLabelMap[item.op] || '變更'));
+      badges.appendChild(
+        createEl(
+          'span',
+          `queue-status-badge ${isFailed ? 'is-failed' : 'is-pending'}`,
+          isFailed ? '失敗' : '待同步',
+        ),
+      );
+      top.append(badges, createEl('span', 'queue-item-date tabular', item.date || ''));
+      card.appendChild(top);
+
+      const main = createEl('div', 'queue-item-main');
+      const titleText = item.merchant ? `${item.merchant} · ${item.category}` : item.category;
+      main.append(
+        createEl('span', 'queue-item-title', titleText || '記帳紀錄'),
+        createEl('span', 'queue-item-amt tabular', formatTxRawAmount(item.type, item.amount)),
+      );
+      card.appendChild(main);
+
+      if (isFailed && item.lastError) {
+        card.appendChild(createEl('div', 'queue-error-box', item.lastError));
+      }
+
+      const actions = createEl('div', 'queue-item-actions');
+      if (isFailed) {
+        const retryBtn = createEl('button', 'queue-action-btn is-primary', '重試');
+        retryBtn.type = 'button';
+        retryBtn.addEventListener('click', () => {
+          store.retryQueueItem(item.id);
+          renderAll();
+          renderQueueSheet();
+          void runBackgroundSync().then(() => {
+            if (els.queueModal && !els.queueModal.hidden) renderQueueSheet();
+          });
+        });
+        actions.appendChild(retryBtn);
+      }
+      if (item.op !== QUEUE_OP.delete) {
+        const editBtn = createEl('button', 'queue-action-btn', '編輯');
+        editBtn.type = 'button';
+        editBtn.addEventListener('click', () => {
+          closeQueueSheet();
+          openEditSheet(item);
+        });
+        actions.appendChild(editBtn);
+      }
+      const discardBtn = createEl('button', 'queue-action-btn is-danger', '丟棄');
+      discardBtn.type = 'button';
+      discardBtn.addEventListener('click', async () => {
+        const label = item.merchant || item.category || '此筆紀錄';
+        const ok = await openConfirmDialog({
+          title: `丟棄「${label}」的同步變更？`,
+          message:
+            item.op === QUEUE_OP.create
+              ? '丟棄後這筆尚未上傳的新紀錄將會被刪除。'
+              : '丟棄後將還原為雲端原本的紀錄狀態。',
+          confirmLabel: '丟棄',
+          danger: true,
+        });
+        if (!ok) return;
+        store.discardQueueItem(item.id);
+        renderAll();
+        renderQueueSheet();
+      });
+      actions.appendChild(discardBtn);
+      card.appendChild(actions);
+      els.queueList.appendChild(card);
+    }
+
+    for (const rn of pendingRenames) {
+      const card = createEl('div', 'queue-item-card');
+      const top = createEl('div', 'queue-item-top');
+      top.appendChild(createEl('span', 'queue-op-badge is-update', '更名'));
+      top.appendChild(createEl('span', 'queue-status-badge is-pending', '待同步'));
+      card.appendChild(top);
+      card.appendChild(createEl('div', 'queue-item-title', `${rn.oldName} → ${rn.newName}`));
+      els.queueList.appendChild(card);
+    }
+  }
+
+  function openQueueSheet() {
+    if (!els.queueModal) return;
+    closeAllOpenSwipeRows();
+    closeLedgerPopover();
+    closeQuickTemplatesPopover();
+    renderQueueSheet();
+    els.queueModal.hidden = false;
+    setStageDepth(true);
+  }
+
   function closeQuickTemplatesPopover() {
     if (els.quickTemplatesBackdrop) els.quickTemplatesBackdrop.hidden = true;
     els.openCreateBtn?.classList.remove('is-long-press');
@@ -11202,7 +11489,37 @@ function initBrowserApp() {
   if (els.monthPill) {
     els.monthPill.addEventListener('click', openPeriodModal);
   }
-  els.syncNowBtn.addEventListener('click', () => void triggerFullSync());
+  els.syncNowBtn.addEventListener('click', () => {
+    const unsyncedCount = store.getQueue().length + store.getPendingRenames().length;
+    if (unsyncedCount > 0) {
+      openQueueSheet();
+      return;
+    }
+    void triggerFullSync();
+  });
+  if (els.queueDoneBtn) {
+    els.queueDoneBtn.addEventListener('click', closeQueueSheet);
+  }
+  if (els.queueModal) {
+    els.queueModal.addEventListener('click', (e) => {
+      if (e.target === els.queueModal) closeQueueSheet();
+    });
+  }
+  if (els.queueSyncAllBtn) {
+    els.queueSyncAllBtn.addEventListener('click', async () => {
+      await triggerFullSync();
+      if (els.queueModal && !els.queueModal.hidden) renderQueueSheet();
+    });
+  }
+  if (els.queueRetryFailedBtn) {
+    els.queueRetryFailedBtn.addEventListener('click', async () => {
+      store.retryAllFailed();
+      renderAll();
+      renderQueueSheet();
+      await triggerFullSync();
+      if (els.queueModal && !els.queueModal.hidden) renderQueueSheet();
+    });
+  }
 
   for (const eyeBtn of [els.toggleHideExpense, els.toggleHideIncome, els.toggleHideAll]) {
     if (!eyeBtn) continue;
@@ -11487,6 +11804,7 @@ function initBrowserApp() {
     else if (state.sheetLedgerMenuOpen) closeSheetLedgerMenu();
     else if (state.ledgerPopoverOpen) closeLedgerPopover();
     else if (!els.editModal.hidden) closeEditSheet();
+    else if (els.queueModal && !els.queueModal.hidden) closeQueueSheet();
     else if (!els.settingsModal.hidden) closeSettingsSheet();
     else if (els.budgetModal && !els.budgetModal.hidden) closeBudgetModal();
     else if (els.searchModal && !els.searchModal.hidden) closeSearchSheet();
@@ -11767,6 +12085,15 @@ function initBrowserApp() {
     interpolateStageDepth,
     { fullPanel: true, ignoreSelector: '.catalog-drag-handle' },
   );
+  if (els.queueSheetGrab && els.queueSheetPanel) {
+    attachSheetDrag(
+      els.queueSheetGrab,
+      els.queueSheetPanel,
+      closeQueueSheet,
+      interpolateStageDepth,
+      { fullPanel: true },
+    );
+  }
   if (els.searchSheetGrab && els.searchSheetPanel) {
     attachSheetDrag(
       els.searchSheetGrab,

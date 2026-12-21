@@ -202,6 +202,10 @@ function doPost(e) {
       return jsonResponse_(handleDelete_(sheet, payload));
     }
 
+    if (action === 'batchMutations') {
+      return jsonResponse_(handleBatchMutations_(sheet, payload, syncTime));
+    }
+
     if (action === 'saveSettings') {
       return jsonResponse_(handleSaveSettings_(payload, syncTime));
     }
@@ -471,6 +475,84 @@ function handleDelete_(sheet, payload) {
     ok: true,
     action: 'delete',
     id: id,
+  };
+}
+
+function handleBatchMutations_(sheet, payload, syncTime) {
+  const updates = Array.isArray(payload && payload.updates) ? payload.updates : [];
+  const deleteIds = Array.isArray(payload && payload.deleteIds) ? payload.deleteIds : [];
+  const updatedIds = [];
+  const deletedIds = [];
+  const notFoundUpdateIds = [];
+  const notFoundDeleteIds = [];
+  const invalidIds = [];
+
+  const lastRow = sheet.getLastRow();
+  const rowById = {};
+  if (lastRow > 1) {
+    const idValues = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+    for (var i = 0; i < idValues.length; i++) {
+      const cellVal = String(idValues[i][0] || '').trim();
+      if (!cellVal) continue;
+      const unescaped = cellVal.replace(/^'(?=[=+\-@])/, '');
+      if (!(cellVal in rowById)) rowById[cellVal] = i + 2;
+      if (!(unescaped in rowById)) rowById[unescaped] = i + 2;
+    }
+  }
+
+  for (var u = 0; u < updates.length; u++) {
+    const tx = updates[u] || {};
+    const id = String(tx.id || '').trim();
+    const amount = parseNonNegativeAmount_(tx.amount);
+    if (!id || amount < 0) {
+      if (id) invalidIds.push(id);
+      continue;
+    }
+    const targetRow = rowById[id] || rowById[sanitizeCell_(id)] || -1;
+    if (targetRow === -1) {
+      notFoundUpdateIds.push(id);
+      continue;
+    }
+    sheet.getRange(targetRow, 2, 1, HEADERS.length - 1).setValues([
+      buildTransactionRowCells_(tx, amount, syncTime),
+    ]);
+    updatedIds.push(id);
+  }
+
+  const rowsToDelete = [];
+  const seenDeleteRows = {};
+  for (var d = 0; d < deleteIds.length; d++) {
+    const delId = String(deleteIds[d] || '').trim();
+    if (!delId) continue;
+    const delRow = rowById[delId] || rowById[sanitizeCell_(delId)] || -1;
+    if (delRow === -1) {
+      notFoundDeleteIds.push(delId);
+      continue;
+    }
+    deletedIds.push(delId);
+    if (!seenDeleteRows[delRow]) {
+      seenDeleteRows[delRow] = true;
+      rowsToDelete.push(delRow);
+    }
+  }
+
+  // 由大到小刪列，避免刪列後上方列號位移
+  rowsToDelete.sort(function (a, b) {
+    return b - a;
+  });
+  for (var r = 0; r < rowsToDelete.length; r++) {
+    sheet.deleteRow(rowsToDelete[r]);
+  }
+
+  return {
+    ok: true,
+    action: 'batchMutations',
+    updatedIds: updatedIds,
+    deletedIds: deletedIds,
+    notFoundUpdateIds: notFoundUpdateIds,
+    notFoundDeleteIds: notFoundDeleteIds,
+    invalidIds: invalidIds,
+    syncTime: syncTime,
   };
 }
 
