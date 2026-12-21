@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.13.1.0';
+export const APP_VERSION = '0.13.2.0';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -3157,6 +3157,16 @@ export function createLedgerStore({
     return true;
   }
 
+  function getAllNoteTagsSummary() {
+    const all = [];
+    forEachEffectiveTransaction((tx) => {
+      if (tx && typeof tx.note === 'string' && tx.note.includes('#')) {
+        all.push(tx);
+      }
+    });
+    return collectNoteTagsSummary(all);
+  }
+
   function ensureRemoteTransactionCached(tx) {
     if (!isPlainObject(tx) || !tx.id) return null;
     const id = String(tx.id).trim();
@@ -3282,6 +3292,7 @@ export function createLedgerStore({
     getYearView,
     getDateRangeView,
     getLatestMerchantDefaults,
+    getAllNoteTagsSummary,
     saveQuickTemplate,
     deleteQuickTemplate,
   };
@@ -4700,6 +4711,23 @@ export function computeAnalyticsModel({
       };
     });
 
+  const tagGroups = new Map();
+  for (const tx of scopedList) {
+    const tags = extractNoteTags(tx.note);
+    for (const tag of tags) {
+      const cur = tagGroups.get(tag) || { tag, count: 0, total: 0 };
+      cur.count += 1;
+      cur.total += tx.amount;
+      tagGroups.set(tag, cur);
+    }
+  }
+  const tagSummary = Array.from(tagGroups.values())
+    .sort((a, b) => b.total - a.total || b.count - a.count)
+    .map((t) => ({
+      ...t,
+      percentage: scopedTotal > 0 ? Math.round((t.total / scopedTotal) * 1000) / 10 : 0,
+    }));
+
   return {
     scope: safeScope,
     periodKey,
@@ -4735,6 +4763,7 @@ export function computeAnalyticsModel({
       peakKey: peakBucket ? peakBucket.key : null,
     },
     topMerchants,
+    tagSummary,
   };
 }
 
@@ -4750,10 +4779,11 @@ export function filterAnalyticsTransactions(
     selectedDimKey = null,
     selectedBucket = null,
     selectedMerchant = null,
+    selectedTag = null,
   } = {},
 ) {
   const list = Array.isArray(transactions) ? transactions : [];
-  const hasFilter = Boolean(selectedDimKey || selectedBucket || selectedMerchant);
+  const hasFilter = Boolean(selectedDimKey || selectedBucket || selectedMerchant || selectedTag);
   if (!hasFilter) return list.slice();
 
   const safeType = txType === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
@@ -4773,6 +4803,9 @@ export function filterAnalyticsTransactions(
       if (!matchesBucket) return false;
     }
     if (selectedMerchant && resolveAnalyticsMerchant(tx) !== selectedMerchant) {
+      return false;
+    }
+    if (selectedTag && !extractNoteTags(tx.note).includes(selectedTag)) {
       return false;
     }
     return true;
@@ -5055,6 +5088,85 @@ function attachSheetDrag(
 
   triggerEl.addEventListener('pointerup', finish);
   triggerEl.addEventListener('pointercancel', finish);
+}
+
+const NOTE_TAG_REGEX = /#([^\s#.,;:!?，。；：！？、()（）[\]{}]+)/g;
+const DEFAULT_QUICK_TAGS = ['#報帳', '#旅遊', '#聚餐'];
+
+/**
+ * 從備註文字解析出所有 `#標籤`（去重保序，支援中英數、底線與連字號）。
+ */
+export function extractNoteTags(note) {
+  if (typeof note !== 'string' || !note.includes('#')) return [];
+  const seen = new Set();
+  const tags = [];
+  NOTE_TAG_REGEX.lastIndex = 0;
+  let match;
+  while ((match = NOTE_TAG_REGEX.exec(note)) !== null) {
+    const raw = String(match[1] || '').trim();
+    if (!raw) continue;
+    const tag = `#${raw}`;
+    if (seen.has(tag)) continue;
+    seen.add(tag);
+    tags.push(tag);
+  }
+  return tags;
+}
+
+/**
+ * 在備註文字中切換指定 `#標籤`（不存在則尾端追加，已存在則移除）。
+ */
+export function toggleNoteTag(note, rawTag) {
+  const cleanTag = String(rawTag || '').trim().replace(/^#*/, '');
+  if (!cleanTag) return String(note || '');
+  const tag = `#${cleanTag}`;
+  const current = String(note || '');
+  const existing = extractNoteTags(current);
+  if (existing.includes(tag)) {
+    const escaped = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return current
+      .replace(new RegExp(`(^|\\s)${escaped}(?=\\s|$)`, 'g'), '$1')
+      .replace(/[ \t]{2,}/g, ' ')
+      .replace(/\n[ \t]+/g, '\n')
+      .trim();
+  }
+  const trimmed = current.trimEnd();
+  return trimmed ? `${trimmed} ${tag}` : tag;
+}
+
+/**
+ * 彙整交易清單內所有備註 `#標籤` 的筆數與收支金額。
+ */
+export function collectNoteTagsSummary(transactions = []) {
+  const map = new Map();
+  for (const tx of Array.isArray(transactions) ? transactions : []) {
+    if (!tx) continue;
+    const tags = extractNoteTags(tx.note);
+    if (tags.length === 0) continue;
+    const amt = Math.max(0, Math.round(Number(tx.amount) || 0));
+    const isIncome = tx.type === TX_TYPE.income;
+    const txDate = String(tx.date || '');
+    for (const tag of tags) {
+      const cur = map.get(tag) || {
+        tag,
+        count: 0,
+        totalExpense: 0,
+        totalIncome: 0,
+        lastDate: '',
+      };
+      cur.count += 1;
+      if (isIncome) cur.totalIncome += amt;
+      else cur.totalExpense += amt;
+      if (txDate > cur.lastDate) cur.lastDate = txDate;
+      map.set(tag, cur);
+    }
+  }
+  return Array.from(map.values()).sort(
+    (a, b) =>
+      b.count - a.count ||
+      b.totalExpense + b.totalIncome - (a.totalExpense + a.totalIncome) ||
+      b.lastDate.localeCompare(a.lastDate),
+  );
 }
 
 export const MAX_CREATE_BATCH_SIZE = 50;
@@ -6265,6 +6377,7 @@ function initBrowserApp() {
     analyticsSelectedDim: null,
     analyticsSelectedBucket: null,
     analyticsSelectedMerchant: null,
+    analyticsSelectedTag: null,
     analyticsShowAll: false,
     analyticsLimit: 25,
     syncedYears: new Set(),
@@ -6341,6 +6454,12 @@ function initBrowserApp() {
     searchCloudStatus: document.getElementById('search-cloud-status'),
     searchQuickSection: document.getElementById('search-quick-section'),
     searchQuickChips: document.getElementById('search-quick-chips'),
+    searchTagSection: document.getElementById('search-tag-section'),
+    searchTagChips: document.getElementById('search-tag-chips'),
+    noteTagSection: document.getElementById('note-tag-section'),
+    noteTagChips: document.getElementById('note-tag-chips'),
+    analyticsTagsCard: document.getElementById('analytics-tags-card'),
+    analyticsTagsList: document.getElementById('analytics-tags-list'),
     searchResultsList: document.getElementById('search-results-list'),
     largeTitleRow: document.getElementById('large-title-row'),
     ledgerSwitcherBtn: document.getElementById('ledger-switcher-btn'),
@@ -6881,6 +7000,14 @@ function initBrowserApp() {
         main.appendChild(titleLine);
         if (tx.note) {
           main.appendChild(createEl('span', 'tx-note', tx.note));
+          const tags = extractNoteTags(tx.note);
+          if (tags.length > 0) {
+            const tagRow = createEl('div', 'tx-tag-row');
+            for (const tag of tags.slice(0, 4)) {
+              tagRow.appendChild(createEl('span', 'tx-tag-chip', tag));
+            }
+            main.appendChild(tagRow);
+          }
         }
         fg.appendChild(main);
 
@@ -6951,6 +7078,7 @@ function initBrowserApp() {
     state.analyticsSelectedDim = null;
     state.analyticsSelectedBucket = null;
     state.analyticsSelectedMerchant = null;
+    state.analyticsSelectedTag = null;
     if (!keepShowAll) state.analyticsShowAll = false;
     state.analyticsLimit = 25;
   }
@@ -7041,18 +7169,26 @@ function initBrowserApp() {
     return { isYear, isCustom: false, customRange: null, selectedYear, currentView, prevView };
   }
 
-  function toggleAnalyticsFilter({ dim = null, bucket = null, merchant = null }) {
+  function toggleAnalyticsFilter({ dim = null, bucket = null, merchant = null, tag = null }) {
     if (dim !== null) {
       state.analyticsSelectedDim = state.analyticsSelectedDim === dim ? null : dim;
       state.analyticsSelectedBucket = null;
       state.analyticsSelectedMerchant = null;
+      state.analyticsSelectedTag = null;
     } else if (merchant !== null) {
       state.analyticsSelectedMerchant = state.analyticsSelectedMerchant === merchant ? null : merchant;
       state.analyticsSelectedBucket = null;
+      state.analyticsSelectedTag = null;
+    } else if (tag !== null) {
+      state.analyticsSelectedTag = state.analyticsSelectedTag === tag ? null : tag;
+      state.analyticsSelectedDim = null;
+      state.analyticsSelectedBucket = null;
+      state.analyticsSelectedMerchant = null;
     } else if (bucket !== null) {
       state.analyticsSelectedBucket = state.analyticsSelectedBucket === bucket ? null : bucket;
       state.analyticsSelectedDim = null;
       state.analyticsSelectedMerchant = null;
+      state.analyticsSelectedTag = null;
     } else {
       resetAnalyticsSelections();
     }
@@ -7382,7 +7518,10 @@ function initBrowserApp() {
     }
 
     const hasFilter = Boolean(
-      state.analyticsSelectedDim || state.analyticsSelectedBucket || state.analyticsSelectedMerchant,
+      state.analyticsSelectedDim ||
+        state.analyticsSelectedBucket ||
+        state.analyticsSelectedMerchant ||
+        state.analyticsSelectedTag,
     );
     const open = hasFilter || state.analyticsShowAll;
     els.analyticsDrilldownCollapsed.hidden = open;
@@ -7401,10 +7540,13 @@ function initBrowserApp() {
       selectedDimKey: state.analyticsSelectedDim,
       selectedBucket: state.analyticsSelectedBucket,
       selectedMerchant: state.analyticsSelectedMerchant,
+      selectedTag: state.analyticsSelectedTag,
     });
 
     let bannerLabel = `${isYear ? `${model.periodKey} 全年明細` : '全月明細'}（${filteredTxs.length} 筆）`;
-    if (state.analyticsSelectedDim && state.analyticsSelectedMerchant) {
+    if (state.analyticsSelectedTag) {
+      bannerLabel = `篩選標籤：${state.analyticsSelectedTag}（${filteredTxs.length} 筆）`;
+    } else if (state.analyticsSelectedDim && state.analyticsSelectedMerchant) {
       bannerLabel = `篩選：${state.analyticsSelectedDim} · ${state.analyticsSelectedMerchant}（${filteredTxs.length} 筆）`;
     } else if (state.analyticsSelectedDim) {
       bannerLabel = `篩選：${state.analyticsSelectedDim}（${filteredTxs.length} 筆）`;
@@ -7573,7 +7715,44 @@ function initBrowserApp() {
     renderAnalyticsKpiGrid(model);
     renderAnalyticsTimeChart(model);
     renderAnalyticsTopMerchants(model);
+    renderAnalyticsTagsCard(model);
     renderAnalyticsDrilldown(model, currentView.transactions);
+  }
+
+  function renderAnalyticsTagsCard(model) {
+    if (!els.analyticsTagsCard || !els.analyticsTagsList) return;
+    const tags = Array.isArray(model.tagSummary) ? model.tagSummary : [];
+    if (tags.length === 0) {
+      els.analyticsTagsCard.hidden = true;
+      els.analyticsTagsList.replaceChildren();
+      return;
+    }
+    els.analyticsTagsCard.hidden = false;
+    els.analyticsTagsList.replaceChildren();
+    const maxTagTotal = Math.max(1, ...tags.map((t) => t.total));
+    for (const item of tags.slice(0, 8)) {
+      const isSelected = state.analyticsSelectedTag === item.tag;
+      const row = createEl('button', `breakdown-row${isSelected ? ' is-selected' : ''}`);
+      row.type = 'button';
+      const badge = createEl('span', 'tag-analytics-badge', '#');
+      badge.setAttribute('aria-hidden', 'true');
+      row.appendChild(badge);
+      const info = createEl('div', 'breakdown-info');
+      const top = createEl('div', 'breakdown-top');
+      top.append(
+        createEl('span', 'breakdown-top-main', `${item.tag} · ${item.count} 筆`),
+        createEl('span', 'tabular', `${formatTxRawAmount(model.txType, item.total)}（${item.percentage}%）`),
+      );
+      const track = createEl('div', 'breakdown-track');
+      const fill = createEl('div', 'breakdown-fill');
+      fill.style.width = `${Math.max(4, Math.round((item.total / maxTagTotal) * 100))}%`;
+      fill.style.backgroundColor = '#32ADE6';
+      track.appendChild(fill);
+      info.append(top, track);
+      row.appendChild(info);
+      row.addEventListener('click', () => toggleAnalyticsFilter({ tag: item.tag }));
+      els.analyticsTagsList.appendChild(row);
+    }
   }
 
   function animateCurrencyRoll(el, key, targetValue, signed = false) {
@@ -8702,7 +8881,29 @@ function initBrowserApp() {
     els.noteCharCount.textContent = `${els.editNote.value.length} / ${maxLen}`;
   }
 
+  function renderNoteTagChips() {
+    if (!els.noteTagChips || !els.noteTagSection) return;
+    els.noteTagChips.replaceChildren();
+    const historyTags = store.getAllNoteTagsSummary().slice(0, 8).map((t) => t.tag);
+    const mergedTags = Array.from(new Set([...historyTags, ...DEFAULT_QUICK_TAGS])).slice(0, 8);
+    const currentTags = new Set(extractNoteTags(els.editNote?.value || ''));
+    for (const tag of mergedTags) {
+      const btn = createEl('button', `tag-quick-chip${currentTags.has(tag) ? ' is-active' : ''}`, tag);
+      btn.type = 'button';
+      btn.addEventListener('click', () => {
+        if (!els.editNote) return;
+        const nextVal = toggleNoteTag(els.editNote.value, tag);
+        els.editNote.value = nextVal;
+        state.sheetNote = nextVal;
+        updateNoteCharCount();
+        renderNoteTagChips();
+      });
+      els.noteTagChips.appendChild(btn);
+    }
+  }
+
   function renderNoteHistoryChips() {
+    renderNoteTagChips();
     if (!els.noteHistoryChips || !els.noteHistoryLabel) return;
     els.noteHistoryChips.replaceChildren();
     const merchant = String(els.editMerchant?.value || '').trim();
@@ -10336,6 +10537,23 @@ function initBrowserApp() {
   }
 
   function renderSearchQuickChips() {
+    if (els.searchTagSection && els.searchTagChips) {
+      els.searchTagChips.replaceChildren();
+      const tagSummary = store.getAllNoteTagsSummary().slice(0, 10);
+      if (tagSummary.length === 0) {
+        els.searchTagSection.hidden = true;
+      } else {
+        els.searchTagSection.hidden = false;
+        for (const item of tagSummary) {
+          const btn = createEl('button', 'tag-quick-chip', `${item.tag} (${item.count})`);
+          btn.type = 'button';
+          btn.addEventListener('click', () => {
+            setSearchQuery(item.tag, { focus: true });
+          });
+          els.searchTagChips.appendChild(btn);
+        }
+      }
+    }
     if (!els.searchQuickChips) return;
     els.searchQuickChips.replaceChildren();
     const suggestions = store.getMerchantSuggestions(12);

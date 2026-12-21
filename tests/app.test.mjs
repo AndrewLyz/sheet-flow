@@ -35,6 +35,9 @@ import {
   MAX_CREATE_BATCH_SIZE,
   MAX_MUTATION_BATCH_SIZE,
   sortSyncQueueForDisplay,
+  extractNoteTags,
+  toggleNoteTag,
+  collectNoteTagsSummary,
   computeSettingsTabPage,
   computeSegmentedDragTarget,
   computeMonthSlideDirection,
@@ -5385,4 +5388,46 @@ test('Slice BB: batchMutations single-request sync, legacy GAS fallback, and que
   assert.equal(legRes.ok, true);
   assert.deepEqual(legCalls, ['batchMutations', 'update', 'delete']);
   assert.equal(legStore.getQueue().length, 0);
+});
+
+test('Slice BC: #tag extraction, toggle, cross-category summary, and analytics tag filter', () => {
+  assert.deepEqual(extractNoteTags('出差高鐵 #公司報帳 #日本旅遊 #公司報帳'), ['#公司報帳', '#日本旅遊']);
+  assert.deepEqual(extractNoteTags('無標籤備註'), []);
+  assert.equal(toggleNoteTag('高鐵票', '#報帳'), '高鐵票 #報帳');
+  assert.equal(toggleNoteTag('高鐵票 #報帳', '#報帳'), '高鐵票');
+  assert.equal(toggleNoteTag('', '旅遊'), '#旅遊');
+
+  const txs = [
+    { date: '2026-12-01', type: '支出', category: '交通', amount: 1200, note: '成田快線 #日本旅遊' },
+    { date: '2026-12-02', type: '支出', category: '飲食', amount: 800, note: '拉麵 #日本旅遊 #聚餐' },
+    { date: '2026-12-03', type: '支出', category: '固定與其他', amount: 500, note: '文具 #公司報帳' },
+    { date: '2026-12-04', type: '收入', category: '獎金', amount: 500, note: '核銷 #公司報帳' },
+  ];
+  const summary = collectNoteTagsSummary(txs);
+  assert.equal(summary.length, 3);
+  assert.equal(summary[0].tag, '#日本旅遊');
+  assert.equal(summary[0].count, 2);
+  assert.equal(summary[0].totalExpense, 2000);
+  assert.equal(summary[1].tag, '#公司報帳');
+  assert.equal(summary[1].totalExpense, 500);
+  assert.equal(summary[1].totalIncome, 500);
+
+  const filtered = filterAnalyticsTransactions(txs, {
+    txType: '支出',
+    selectedTag: '#日本旅遊',
+  });
+  assert.equal(filtered.length, 2);
+
+  const model = computeAnalyticsModel({
+    scope: 'month',
+    periodKey: '2026-12',
+    txType: '支出',
+    dimension: 'category',
+    transactions: txs,
+    todayIso: '2026-12-21',
+  });
+  assert.ok(Array.isArray(model.tagSummary));
+  assert.equal(model.tagSummary[0].tag, '#日本旅遊');
+  assert.equal(model.tagSummary[0].total, 2000);
+  assert.equal(model.tagSummary[0].percentage, 80);
 });

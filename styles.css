@@ -3366,6 +3366,74 @@ button:active:not(:disabled) {
   cursor: default;
 }
 
+/* Note #tag chips & cross-category analytics summary */
+.tx-tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.tx-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #69d2ff;
+  background: rgba(50, 173, 230, 0.16);
+}
+
+.note-tag-section,
+.search-tag-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.search-tag-section[hidden] {
+  display: none;
+}
+
+.note-tag-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tag-quick-chip {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 0.7px solid rgba(50, 173, 230, 0.34);
+  background: rgba(50, 173, 230, 0.12);
+  color: #7bd6ff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tag-quick-chip.is-active {
+  background: rgba(50, 173, 230, 0.30);
+  border-color: rgba(123, 214, 255, 0.65);
+  color: #FFFFFF;
+}
+
+.tag-analytics-badge {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  font-weight: 800;
+  color: #7bd6ff;
+  background: rgba(50, 173, 230, 0.18);
+}
+
 .note-preview-btn {
   width: 100%;
   height: 34px;

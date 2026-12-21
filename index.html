@@ -207,6 +207,14 @@
               <div id="analytics-merchants-list" class="breakdown-list"></div>
             </section>
 
+            <section id="analytics-tags-card" class="analytics-card lg-glass" aria-label="備註標籤彙總" hidden>
+              <div class="analytics-head">
+                <h2>#標籤跨分類彙總</h2>
+                <span class="analytics-hint">點擊篩選明細</span>
+              </div>
+              <div id="analytics-tags-list" class="breakdown-list"></div>
+            </section>
+
             <section id="analytics-drilldown" aria-label="分析明細列表">
               <div id="analytics-drilldown-collapsed" class="analytics-drilldown-bar">
                 <span id="analytics-drilldown-hint" class="analytics-drilldown-hint">未套用圖表篩選（預設收合清單）</span>
@@ -373,6 +381,10 @@
 
         <div id="search-results-scroll" class="search-results-scroll scroll-area">
           <div id="search-quick-section" class="search-quick-section">
+            <div id="search-tag-section" class="search-tag-section" hidden>
+              <div class="search-quick-title">#標籤快搜</div>
+              <div id="search-tag-chips" class="note-tag-chips" role="group" aria-label="常用備註標籤"></div>
+            </div>
             <div class="search-quick-title">常用店家快搜</div>
             <div id="search-quick-chips" class="search-quick-chips" role="group" aria-label="常用店家關鍵字"></div>
           </div>
@@ -613,7 +625,7 @@
               </section>
 
               <div class="version-footer">
-                <p id="app-version" class="app-version">SheetFlow v0.13.1.0</p>
+                <p id="app-version" class="app-version">SheetFlow v0.13.2.0</p>
                 <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
               </div>
             </div>
@@ -756,6 +768,10 @@
           <div class="note-modal-footer">
             <span id="note-char-count" class="note-char-count tabular">0 / 200</span>
             <button type="button" id="note-clear-btn" class="ios-inline-action">清除</button>
+          </div>
+          <div id="note-tag-section" class="note-tag-section">
+            <div class="note-history-label">快捷 #標籤</div>
+            <div id="note-tag-chips" class="note-tag-chips" role="group" aria-label="快捷插入標籤"></div>
           </div>
           <div id="note-history-section" class="note-history-section">
             <div id="note-history-label" class="note-history-label">歷史備註</div>
