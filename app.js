@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.12.5.0';
+export const APP_VERSION = '0.12.5.1';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -4839,9 +4839,10 @@ export function computeSwipeRevealState({
   };
 }
 
-function applySwipeVisualVars(wrapEl, progress, stretch = 0) {
+function applySwipeVisualVars(wrapEl, progress, stretch = 0, offset = 0) {
   const p = Math.max(0, Math.min(1, Number(progress) || 0));
   const s = Math.max(0, Number(stretch) || 0);
+  const reveal = Math.max(0, Math.abs(Number(offset) || 0) - 4);
   const labelO = p <= 0.35 ? 0 : Math.min(1, (p - 0.35) / 0.45);
   const delScale = 0.28 + 0.72 * Math.min(1, p * 1.18);
   const copyProgress = Math.max(0, (p - 0.14) / 0.86);
@@ -4849,6 +4850,7 @@ function applySwipeVisualVars(wrapEl, progress, stretch = 0) {
   const copyScale = s > 0 ? Math.max(0.72, copyBase - s / 160) : copyBase;
   wrapEl.style.setProperty('--swipe-p', p.toFixed(3));
   wrapEl.style.setProperty('--swipe-stretch', `${s.toFixed(1)}px`);
+  wrapEl.style.setProperty('--swipe-reveal', `${reveal.toFixed(1)}px`);
   wrapEl.style.setProperty('--swipe-label-o', labelO.toFixed(3));
   wrapEl.style.setProperty('--swipe-del-s', delScale.toFixed(3));
   wrapEl.style.setProperty('--swipe-copy-s', copyScale.toFixed(3));
@@ -4859,14 +4861,14 @@ function closeAllOpenSwipeRows(exceptWrap = null) {
   for (const wrap of document.querySelectorAll('.tx-swipe-wrap.is-open, .tx-swipe-wrap.is-swiping')) {
     if (exceptWrap && wrap === exceptWrap) continue;
     wrap.classList.remove('is-open', 'is-swiping');
-    applySwipeVisualVars(wrap, 0, 0);
+    applySwipeVisualVars(wrap, 0, 0, 0);
     const fg = wrap.querySelector('.tx-row-fg');
     if (fg) fg.style.transform = 'translate3d(0, 0, 0)';
   }
 }
 
 function bindSwipeRow(wrapEl, fgEl) {
-  const ACTION_WIDTH = 124;
+  const ACTION_WIDTH = 102;
   const OVER_PULL_MAX = 44;
   let startX = 0;
   let startY = 0;
@@ -4960,7 +4962,7 @@ function bindSwipeRow(wrapEl, fgEl) {
     });
     currentX = reveal.offset;
     fgEl.style.transform = `translate3d(${currentX.toFixed(1)}px, 0, 0)`;
-    applySwipeVisualVars(wrapEl, reveal.progress, reveal.stretch);
+    applySwipeVisualVars(wrapEl, reveal.progress, reveal.stretch, currentX);
     return true;
   };
 
@@ -4989,7 +4991,7 @@ function bindSwipeRow(wrapEl, fgEl) {
       overPullMax: OVER_PULL_MAX,
     });
     wrapEl.classList.toggle('is-open', isOpen);
-    applySwipeVisualVars(wrapEl, isOpen ? 1 : 0, 0);
+    applySwipeVisualVars(wrapEl, isOpen ? 1 : 0, 0, isOpen ? snappedOffset : 0);
     fgEl.style.transform = isOpen ? `translate3d(${snappedOffset}px, 0, 0)` : 'translate3d(0, 0, 0)';
   };
 
@@ -6396,7 +6398,7 @@ function initBrowserApp() {
       header.appendChild(createEl('span', 'tabular', rightParts.join(' · ')));
       section.appendChild(header);
 
-      const card = createEl('div', 'inset-card');
+      const card = createEl('div', 'tx-card-stack');
       for (const tx of group.items) {
         const wrap = createEl('div', 'tx-swipe-wrap');
         const actions = createEl('div', 'tx-swipe-actions');
