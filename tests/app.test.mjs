@@ -25,6 +25,7 @@ import {
   groupTransactionsByDate,
   computeSwipeTargetPage,
   computeSwipeRevealState,
+  buildDuplicateDraft,
   computeSettingsTabPage,
   computeSegmentedDragTarget,
   computeMonthSlideDirection,
@@ -5003,4 +5004,54 @@ test('Slice AU: live editor budget deduction, budget month-end forecast, and ana
   });
   assert.equal(noBaseModel.kpi.hasScopedBaseline, false);
   assert.equal(noBaseModel.kpi.topIncrease, null);
+});
+
+test('Slice AV: buildDuplicateDraft and iOS circular swipe reveal rubber-band math', () => {
+  // #2: buildDuplicateDraft
+  assert.equal(buildDuplicateDraft(null, '2026-12-21'), null);
+  const srcTx = {
+    id: 'tx_orig',
+    date: '2026-11-05',
+    type: '支出',
+    ledger: '旅遊帳本',
+    category: '飲食',
+    paymentMethod: '信用卡',
+    merchant: '星巴克',
+    note: '大杯那堤',
+    amount: 155,
+  };
+  const draft = buildDuplicateDraft(srcTx, '2026-12-21');
+  assert.deepEqual(draft, {
+    date: '2026-12-21',
+    type: '支出',
+    ledger: '旅遊帳本',
+    category: '飲食',
+    paymentMethod: '信用卡',
+    merchant: '星巴克',
+    note: '大杯那堤',
+    amount: 155,
+  });
+
+  // Circular swipe rubber-band over-pull math
+  const overPull = computeSwipeRevealState({
+    deltaX: -260,
+    wasOpen: false,
+    actionWidth: 124,
+    overPullMax: 44,
+  });
+  assert.ok(overPull.offset < -124, 'offset should stretch past actionWidth');
+  assert.ok(overPull.offset >= -(124 + 44), 'offset should be bounded by overPullMax');
+  assert.equal(overPull.progress, 1);
+  assert.ok(overPull.stretch > 0 && overPull.stretch <= 44);
+  assert.equal(overPull.snappedOffset, -124);
+  assert.equal(overPull.isOpen, true);
+
+  const halfPull = computeSwipeRevealState({
+    deltaX: -62,
+    wasOpen: false,
+    actionWidth: 124,
+    overPullMax: 44,
+  });
+  assert.equal(halfPull.progress, 0.5);
+  assert.equal(halfPull.stretch, 0);
 });

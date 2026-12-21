@@ -976,32 +976,88 @@ button:active:not(:disabled) {
   pointer-events: none;
 }
 
-.tx-delete-underlay {
+.tx-swipe-actions {
   position: absolute;
   top: 0;
   right: 0;
   bottom: 0;
-  width: 92px;
+  width: 124px;
+  padding-right: 10px;
   z-index: 1;
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 4px;
-  color: #FFFFFF;
-  font-size: 13px;
-  font-weight: 600;
-  background: var(--red);
+  justify-content: flex-end;
+  gap: 10px;
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition: opacity 120ms ease;
+  transition: opacity 140ms ease;
 }
 
-.tx-swipe-wrap.is-swiping .tx-delete-underlay,
-.tx-swipe-wrap.is-open .tx-delete-underlay {
+.tx-swipe-wrap.is-swiping .tx-swipe-actions,
+.tx-swipe-wrap.is-open .tx-swipe-actions {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
+}
+
+.tx-swipe-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.tx-swipe-circle {
+  width: 38px;
+  height: 38px;
+  border-radius: 9999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #FFFFFF;
+  transform-origin: center;
+  will-change: transform, width;
+  transition: transform 240ms var(--spring-glass), width 240ms var(--spring-glass);
+}
+
+.tx-swipe-wrap.is-swiping .tx-swipe-circle,
+.tx-swipe-wrap.is-swiping .tx-swipe-label {
+  transition: none;
+}
+
+.tx-swipe-btn.is-duplicate .tx-swipe-circle {
+  background: #5e5ce6;
+  box-shadow: 0 3px 10px rgba(94, 92, 230, 0.34);
+  transform: scale(var(--swipe-copy-s, 1));
+}
+
+.tx-swipe-btn.is-delete .tx-swipe-circle {
+  background: var(--red);
+  box-shadow: 0 3px 10px rgba(255, 69, 58, 0.34);
+  width: calc(38px + var(--swipe-stretch, 0px));
+  transform: scale(var(--swipe-del-s, 1));
+}
+
+.tx-swipe-btn:active .tx-swipe-circle {
+  filter: brightness(0.9);
+}
+
+.tx-swipe-label {
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.1;
+  color: var(--text-secondary);
+  opacity: var(--swipe-label-o, 1);
+  transition: opacity 150ms ease;
+  pointer-events: none;
 }
 
 .tx-row-fg {
@@ -1015,7 +1071,8 @@ button:active:not(:disabled) {
   touch-action: pan-y;
   user-select: none;
   cursor: pointer;
-  transition: transform 240ms var(--spring-glass), background-color 140ms ease;
+  border-radius: 0;
+  transition: transform 260ms var(--spring-glass), background-color 140ms ease, border-radius 180ms ease;
 }
 
 .tx-row-fg.is-dragging {
@@ -1025,6 +1082,7 @@ button:active:not(:disabled) {
 .tx-swipe-wrap.is-swiping .tx-row-fg,
 .tx-swipe-wrap.is-open .tx-row-fg {
   background: var(--bg-swipe-cover);
+  border-radius: 14px;
   will-change: transform;
 }
 

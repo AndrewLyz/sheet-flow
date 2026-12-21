@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.12.4.0';
+export const APP_VERSION = '0.12.5.0';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -4772,17 +4772,55 @@ function attachSheetDrag(
 }
 
 /**
- * 計算交易列左滑展開「刪除」按鈕之位移（嚴格限制於 [-actionWidth, 0]，不直接滑到底刪除）。
+ * 依既有交易建立今日的新增草稿（保留收支、帳本、分類、付款方式、店家、備註與金額）。
+ */
+export function buildDuplicateDraft(tx, todayIso = formatLocalDate(new Date())) {
+  if (!tx) return null;
+  const cleanToday = /^\d{4}-\d{2}-\d{2}$/.test(String(todayIso || ''))
+    ? String(todayIso)
+    : formatLocalDate(new Date());
+  return {
+    date: cleanToday,
+    type: tx.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense,
+    ledger: tx.ledger ? normalizeLedgerName(tx.ledger) : MASTER_LEDGER_NAME,
+    category: String(tx.category || '').trim() || EXPENSE_CATEGORIES[0],
+    paymentMethod: String(tx.paymentMethod || '').trim() || PAYMENT_METHODS[0],
+    merchant: String(tx.merchant || ''),
+    note: String(tx.note || ''),
+    amount: Math.max(0, Math.round(Number(tx.amount) || 0)),
+  };
+}
+
+/**
+ * 計算交易列左滑展開動作按鈕之位移（支援阻尼過拉膠囊變形，放手仍彈回展開態不靜默刪除）。
  */
 export function computeSwipeRevealState({
   deltaX = 0,
   wasOpen = false,
   actionWidth = 92,
   velocityX = 0,
+  overPullMax = 0,
 }) {
   const width = Math.max(1, Number(actionWidth) || 92);
+  const maxOver = Math.max(0, Number(overPullMax) || 0);
   const base = wasOpen ? -width : 0;
-  const offset = Math.max(-width, Math.min(0, base + (Number(deltaX) || 0)));
+  const raw = base + (Number(deltaX) || 0);
+  let offset;
+  let stretch = 0;
+  if (raw > 0) {
+    offset = 0;
+  } else if (raw < -width) {
+    if (maxOver > 0) {
+      const over = -raw - width;
+      stretch = maxOver * (1 - Math.exp(-over / (maxOver * 1.6)));
+      offset = -(width + stretch);
+    } else {
+      offset = -width;
+    }
+  } else {
+    offset = raw;
+  }
+  const progress = Math.max(0, Math.min(1, -offset / width));
   const vx = Number(velocityX) || 0;
   let snappedOffset;
   if (vx <= -0.22 && offset <= -12) {
@@ -4796,7 +4834,24 @@ export function computeSwipeRevealState({
     offset,
     snappedOffset,
     isOpen: snappedOffset < 0,
+    progress,
+    stretch,
   };
+}
+
+function applySwipeVisualVars(wrapEl, progress, stretch = 0) {
+  const p = Math.max(0, Math.min(1, Number(progress) || 0));
+  const s = Math.max(0, Number(stretch) || 0);
+  const labelO = p <= 0.35 ? 0 : Math.min(1, (p - 0.35) / 0.45);
+  const delScale = 0.28 + 0.72 * Math.min(1, p * 1.18);
+  const copyProgress = Math.max(0, (p - 0.14) / 0.86);
+  const copyBase = 0.28 + 0.72 * Math.min(1, copyProgress * 1.15);
+  const copyScale = s > 0 ? Math.max(0.72, copyBase - s / 160) : copyBase;
+  wrapEl.style.setProperty('--swipe-p', p.toFixed(3));
+  wrapEl.style.setProperty('--swipe-stretch', `${s.toFixed(1)}px`);
+  wrapEl.style.setProperty('--swipe-label-o', labelO.toFixed(3));
+  wrapEl.style.setProperty('--swipe-del-s', delScale.toFixed(3));
+  wrapEl.style.setProperty('--swipe-copy-s', copyScale.toFixed(3));
 }
 
 function closeAllOpenSwipeRows(exceptWrap = null) {
@@ -4804,13 +4859,15 @@ function closeAllOpenSwipeRows(exceptWrap = null) {
   for (const wrap of document.querySelectorAll('.tx-swipe-wrap.is-open, .tx-swipe-wrap.is-swiping')) {
     if (exceptWrap && wrap === exceptWrap) continue;
     wrap.classList.remove('is-open', 'is-swiping');
+    applySwipeVisualVars(wrap, 0, 0);
     const fg = wrap.querySelector('.tx-row-fg');
     if (fg) fg.style.transform = 'translate3d(0, 0, 0)';
   }
 }
 
 function bindSwipeRow(wrapEl, fgEl) {
-  const ACTION_WIDTH = 92;
+  const ACTION_WIDTH = 124;
+  const OVER_PULL_MAX = 44;
   let startX = 0;
   let startY = 0;
   let lockX = 0;
@@ -4895,12 +4952,15 @@ function bindSwipeRow(wrapEl, fgEl) {
 
     // 從鎖定瞬間起算位移，避免跨越門檻時突然跳動
     const dragDx = x - lockX;
-    currentX = computeSwipeRevealState({
+    const reveal = computeSwipeRevealState({
       deltaX: dragDx,
       wasOpen,
       actionWidth: ACTION_WIDTH,
-    }).offset;
+      overPullMax: OVER_PULL_MAX,
+    });
+    currentX = reveal.offset;
     fgEl.style.transform = `translate3d(${currentX.toFixed(1)}px, 0, 0)`;
+    applySwipeVisualVars(wrapEl, reveal.progress, reveal.stretch);
     return true;
   };
 
@@ -4926,8 +4986,10 @@ function bindSwipeRow(wrapEl, fgEl) {
       wasOpen,
       actionWidth: ACTION_WIDTH,
       velocityX,
+      overPullMax: OVER_PULL_MAX,
     });
     wrapEl.classList.toggle('is-open', isOpen);
+    applySwipeVisualVars(wrapEl, isOpen ? 1 : 0, 0);
     fgEl.style.transform = isOpen ? `translate3d(${snappedOffset}px, 0, 0)` : 'translate3d(0, 0, 0)';
   };
 
@@ -5961,6 +6023,7 @@ function initBrowserApp() {
     editTypeSeg: document.getElementById('edit-type-seg'),
     editSegmentBtns: Array.from(document.querySelectorAll('.edit-segment-btn')),
     editSaveMoreBtn: document.getElementById('edit-save-more-btn'),
+    editDuplicateBtn: document.getElementById('edit-duplicate-btn'),
     editRevertBtn: document.getElementById('edit-revert-btn'),
     editDeleteBtn: document.getElementById('edit-delete-btn'),
     editForm: document.getElementById('edit-form'),
@@ -6336,17 +6399,33 @@ function initBrowserApp() {
       const card = createEl('div', 'inset-card');
       for (const tx of group.items) {
         const wrap = createEl('div', 'tx-swipe-wrap');
-        const delUnderlay = createEl('button', 'tx-delete-underlay');
-        delUnderlay.type = 'button';
-        delUnderlay.setAttribute(
+        const actions = createEl('div', 'tx-swipe-actions');
+
+        const dupBtn = createEl('button', 'tx-swipe-btn is-duplicate');
+        dupBtn.type = 'button';
+        dupBtn.setAttribute(
+          'aria-label',
+          `複製 ${tx.merchant || tx.category} ${formatTxRawAmount(tx.type, tx.amount)}`,
+        );
+        dupBtn.innerHTML =
+          '<span class="tx-swipe-circle" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2.5"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></span><span class="tx-swipe-label">複製</span>';
+        dupBtn.addEventListener('click', () => {
+          closeAllOpenSwipeRows();
+          openDuplicateSheet(tx);
+        });
+
+        const delBtn = createEl('button', 'tx-swipe-btn is-delete');
+        delBtn.type = 'button';
+        delBtn.setAttribute(
           'aria-label',
           `刪除 ${tx.merchant || tx.category} ${formatTxRawAmount(tx.type, tx.amount)}`,
         );
-        delUnderlay.innerHTML =
-          '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg><span>刪除</span>';
-        delUnderlay.addEventListener('click', () =>
+        delBtn.innerHTML =
+          '<span class="tx-swipe-circle" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg></span><span class="tx-swipe-label">刪除</span>';
+        delBtn.addEventListener('click', () =>
           void confirmAndDeleteTransaction(tx, { fromSwipeRow: true }),
         );
+        actions.append(dupBtn, delBtn);
 
         const fg = createEl('div', 'tx-row-fg');
         fg.appendChild(createCategoryBadgeEl(tx.category, 36, 10));
@@ -6393,15 +6472,14 @@ function initBrowserApp() {
         fg.addEventListener('click', () => {
           if (fg.dataset.justSwiped) return;
           if (wrap.classList.contains('is-open')) {
-            wrap.classList.remove('is-open');
-            fg.style.transform = 'translateX(0)';
+            closeAllOpenSwipeRows();
             return;
           }
           openEditSheet(tx);
         });
         bindSwipeRow(wrap, fg);
 
-        wrap.append(delUnderlay, fg);
+        wrap.append(actions, fg);
         card.appendChild(wrap);
       }
       section.appendChild(card);
@@ -7925,6 +8003,7 @@ function initBrowserApp() {
     const isEdit = Boolean(state.editingTx);
     els.editModalTitle.textContent = isEdit ? '編輯記帳紀錄' : '記一筆';
     if (els.editSaveMoreBtn) els.editSaveMoreBtn.hidden = isEdit;
+    if (els.editDuplicateBtn) els.editDuplicateBtn.hidden = !isEdit;
     els.editDeleteBtn.hidden = !isEdit;
     els.editRevertBtn.hidden = !(isEdit && state.editingTx?.op === QUEUE_OP.update);
 
@@ -8450,6 +8529,23 @@ function initBrowserApp() {
     state.sheetDate = formatLocalDate(new Date());
     calc.clear();
     presentEditorSheet('', '');
+  }
+
+  function openDuplicateSheet(tx) {
+    const draft = buildDuplicateDraft(tx);
+    if (!draft) return;
+    closeAllOpenSwipeRows();
+    closeLedgerPopover();
+    closeSheetLedgerMenu();
+    state.editingTx = null;
+    state.sheetLedger = draft.ledger;
+    state.sheetType = draft.type;
+    state.sheetCategory = draft.category;
+    state.sheetPayment = draft.paymentMethod;
+    state.sheetDate = draft.date;
+    calc.setValue(draft.amount, { replaceOnDigit: true });
+    presentEditorSheet(draft.merchant, draft.note);
+    showToast('已複製為今日新紀錄');
   }
 
   function openEditSheet(tx) {
@@ -10723,6 +10819,12 @@ function initBrowserApp() {
   }
 
   els.editCancelBtn.addEventListener('click', closeEditSheet);
+  if (els.editDuplicateBtn) {
+    els.editDuplicateBtn.addEventListener('click', () => {
+      if (!state.editingTx) return;
+      openDuplicateSheet(state.editingTx);
+    });
+  }
   els.editDeleteBtn.addEventListener('click', () => {
     if (!state.editingTx) return;
     void confirmAndDeleteTransaction(state.editingTx, { closeEditorAfter: true });

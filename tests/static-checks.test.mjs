@@ -84,7 +84,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.12.4.0'));
+  assert.ok(html.includes('SheetFlow v0.12.5.0'));
   assert.ok(html.includes('id="edit-save-more-btn"'));
   assert.ok(html.includes('id="budget-sync-future-btn"'));
   assert.ok(html.includes('id="edit-budget-hint"'));
@@ -206,7 +206,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.match(css, /\.note-bar\s*\{[^}]*flex:\s*0\s+0\s+auto/s);
   assert.match(css, /\.catalog-seg\s*\{[^}]*repeat\(5,\s*minmax\(0,\s*1fr\)\)/s);
   assert.doesNotMatch(css, /\.tx-swipe-wrap\s*\{[^}]*var\(--red\)/s);
-  assert.match(css, /\.tx-delete-underlay\s*\{[^}]*opacity:\s*0/s);
+  assert.match(css, /\.tx-swipe-actions\s*\{[^}]*opacity:\s*0/s);
   assert.match(css, /html,\s*body\s*\{[^}]*position:\s*fixed/s);
   assert.ok(css.includes('prefers-reduced-motion'));
   assert.match(css, /\.pager-viewport\s*\{[^}]*overflow:\s*clip/s);
