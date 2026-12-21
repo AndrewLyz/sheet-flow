@@ -5119,3 +5119,51 @@ test('Slice AW: pruneRemoteCache LRU eviction and localStorage quota protection'
   assert.ok(created && created.id);
   assert.equal(store.getQueue().length, 1);
 });
+
+test('Slice AX: store.getLatestMerchantDefaults resolves latest category and paymentMethod by recency and type', () => {
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage, clock: () => '2026-12-21T12:00:00Z' });
+  store.addTransaction({
+    date: '2026-12-01',
+    type: '支出',
+    category: '飲食',
+    amount: 100,
+    paymentMethod: '現金',
+    merchant: '全聯',
+    note: '',
+    ledger: '總帳本',
+  });
+  store.addTransaction({
+    date: '2026-12-10',
+    type: '支出',
+    category: '居住日用',
+    amount: 350,
+    paymentMethod: '信用卡',
+    merchant: '全聯',
+    note: '',
+    ledger: '總帳本',
+  });
+  store.addTransaction({
+    date: '2026-12-15',
+    type: '收入',
+    category: '獎金',
+    amount: 500,
+    paymentMethod: '數位扣款',
+    merchant: '全聯',
+    note: '退款',
+    ledger: '總帳本',
+  });
+
+  assert.deepEqual(store.getLatestMerchantDefaults('全聯', { type: '支出' }), {
+    category: '居住日用',
+    paymentMethod: '信用卡',
+    type: '支出',
+  });
+  assert.deepEqual(store.getLatestMerchantDefaults('全聯', { type: '收入' }), {
+    category: '獎金',
+    paymentMethod: '數位扣款',
+    type: '收入',
+  });
+  assert.equal(store.getLatestMerchantDefaults('不存在的店', { type: '支出' }), null);
+  assert.equal(store.getLatestMerchantDefaults('  '), null);
+});

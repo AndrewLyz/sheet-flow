@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.12.5.4';
+export const APP_VERSION = '0.12.5.6';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -3084,6 +3084,31 @@ export function createLedgerStore({
     return best;
   }
 
+  function getLatestMerchantDefaults(merchantName, { type = '' } = {}) {
+    const cleanMerchant = typeof merchantName === 'string' ? merchantName.trim().slice(0, 60) : '';
+    if (!cleanMerchant) return null;
+    const catalogs = getCatalogs();
+    const wantType = type === TX_TYPE.income ? TX_TYPE.income : type === TX_TYPE.expense ? TX_TYPE.expense : '';
+    let best = null;
+    let bestKey = '';
+    forEachEffectiveTransaction((tx) => {
+      if (String(tx?.merchant || '').trim() !== cleanMerchant) return;
+      const txType = tx.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
+      if (wantType && txType !== wantType) return;
+      const recencyKey = `${String(tx.date || '')}|${tx.createdAt || ''}`;
+      if (best === null || recencyKey > bestKey) {
+        const validCats = txType === TX_TYPE.income ? catalogs.incomeCategories : catalogs.expenseCategories;
+        const cat = validCats.includes(tx.category) ? tx.category : null;
+        const pay = catalogs.paymentMethods.includes(tx.paymentMethod) ? tx.paymentMethod : null;
+        if (cat || pay) {
+          best = { category: cat, paymentMethod: pay, type: txType };
+          bestKey = recencyKey;
+        }
+      }
+    });
+    return best;
+  }
+
   function ensureRemoteTransactionCached(tx) {
     if (!isPlainObject(tx) || !tx.id) return null;
     const id = String(tx.id).trim();
@@ -3208,6 +3233,7 @@ export function createLedgerStore({
     getMonthView,
     getYearView,
     getDateRangeView,
+    getLatestMerchantDefaults,
   };
 }
 
@@ -5972,6 +5998,9 @@ function initBrowserApp() {
     sheetLedgerMenuOpen: false,
     sheetCategory: EXPENSE_CATEGORIES[0],
     sheetPayment: store.getLastPaymentMethod(),
+    sheetCategoryTouched: false,
+    sheetPaymentTouched: false,
+    editorBudgetBase: null,
     sheetDate: formatLocalDate(new Date()),
     sheetNote: '',
     noteDraftOriginal: '',
@@ -8031,12 +8060,18 @@ function initBrowserApp() {
     els.merchantChips.replaceChildren();
     const currentVal = String(els.editMerchant?.value || '').trim();
     const queryLower = currentVal.toLowerCase();
-    const scopedSuggestions = store.getMerchantSuggestions({
-      limit: 16,
-      type: state.sheetType,
-      category: state.sheetCategory,
-      onlyUsedInCategory: true,
-    });
+    const showCrossCategory = !state.editingTx && !state.sheetCategoryTouched;
+    const scopedSuggestions = showCrossCategory
+      ? store.getMerchantSuggestions({
+          limit: 16,
+          type: state.sheetType,
+        })
+      : store.getMerchantSuggestions({
+          limit: 16,
+          type: state.sheetType,
+          category: state.sheetCategory,
+          onlyUsedInCategory: true,
+        });
     const allSuggestions = store.getMerchantSuggestions(Infinity);
     const displayList = queryLower
       ? allSuggestions.filter((name) => name.toLowerCase().includes(queryLower)).slice(0, 8)
@@ -8062,9 +8097,31 @@ function initBrowserApp() {
       );
       btn.type = 'button';
       btn.addEventListener('click', () => {
-        if (els.editMerchant) {
-          els.editMerchant.value = toggleMerchantChipValue(els.editMerchant.value, name);
-          els.editError.hidden = true;
+        if (!els.editMerchant) return;
+        const nextName = toggleMerchantChipValue(els.editMerchant.value, name);
+        els.editMerchant.value = nextName;
+        els.editError.hidden = true;
+        if (!state.editingTx && nextName) {
+          const defaults = store.getLatestMerchantDefaults(nextName, { type: state.sheetType });
+          if (defaults) {
+            const appliedParts = [];
+            if (!state.sheetCategoryTouched && defaults.category && defaults.category !== state.sheetCategory) {
+              state.sheetCategory = defaults.category;
+              appliedParts.push(defaults.category);
+            }
+            if (!state.sheetPaymentTouched && defaults.paymentMethod && defaults.paymentMethod !== state.sheetPayment) {
+              state.sheetPayment = defaults.paymentMethod;
+              appliedParts.push(defaults.paymentMethod);
+            }
+            if (appliedParts.length > 0) {
+              showToast(`已自動帶入「${appliedParts.join(' · ')}」`);
+              renderEditorSheet();
+              els.sheetCatGrid
+                ?.querySelector('.sheet-cat-btn.is-active')
+                ?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+              return;
+            }
+          }
         }
         renderMerchantChips();
       });
@@ -8137,6 +8194,7 @@ function initBrowserApp() {
       btn.appendChild(createEl('span', '', isLegacy ? `${cat} (舊)` : cat));
       btn.addEventListener('click', () => {
         state.sheetCategory = cat;
+        state.sheetCategoryTouched = true;
         renderEditorSheet();
       });
       els.sheetCatGrid.appendChild(btn);
@@ -8164,6 +8222,7 @@ function initBrowserApp() {
       btn.setAttribute('aria-checked', String(selected));
       btn.addEventListener('click', () => {
         state.sheetPayment = method;
+        state.sheetPaymentTouched = true;
         renderEditorSheet();
       });
       els.sheetPaymentPills.appendChild(btn);
@@ -8213,6 +8272,10 @@ function initBrowserApp() {
       els.editNoteTrigger.classList.toggle('is-placeholder', !preview);
     }
 
+    renderCalcAndBudgetHint();
+  }
+
+  function renderCalcAndBudgetHint() {
     const prevCalcText = els.calcValue.textContent;
     const nextCalcText = calc.formatDisplay();
     els.calcExpr.textContent = calc.getExpression();
@@ -8228,34 +8291,47 @@ function initBrowserApp() {
         const rawTxMonth = String(state.sheetDate || '').slice(0, 7);
         const todayMonth = formatLocalDate(new Date()).slice(0, 7);
         const txMonth = /^\d{4}-\d{2}$/.test(rawTxMonth) ? rawTxMonth : todayMonth;
-        const cfg = store.getLedgerBudget(state.sheetLedger, txMonth);
-        const catLimit = Number(cfg?.categories?.[state.sheetCategory]) || 0;
+        const excludeTxId = state.editingTx ? state.editingTx.id : '';
+        const cacheKey = `${state.sheetLedger}|${txMonth}|${state.sheetCategory}|${excludeTxId}`;
+
+        if (!state.editorBudgetBase || state.editorBudgetBase.key !== cacheKey) {
+          const cfg = store.getLedgerBudget(state.sheetLedger, txMonth);
+          const catLimit = Number(cfg?.categories?.[state.sheetCategory]) || 0;
+          let baseSpent = 0;
+          if (catLimit > 0) {
+            const mView = store.getMonthView(txMonth, state.sheetLedger);
+            const baseInfo = computeCategoryBudgetRemaining({
+              category: state.sheetCategory,
+              limit: catLimit,
+              transactions: mView.transactions,
+              pendingAmount: 0,
+              excludeTxId: excludeTxId || null,
+            });
+            baseSpent = baseInfo ? baseInfo.spent : 0;
+          }
+          state.editorBudgetBase = { key: cacheKey, limit: catLimit, baseSpent };
+        }
+
+        const { limit: catLimit, baseSpent } = state.editorBudgetBase;
         if (catLimit <= 0) {
           els.editBudgetHint.hidden = true;
         } else {
-          const mView = store.getMonthView(txMonth, state.sheetLedger);
-          const info = computeCategoryBudgetRemaining({
+          const pendingAmt = Math.max(0, Math.round(Number(calc.getValue()) || 0));
+          const totalSpent = baseSpent + pendingAmt;
+          const remaining = catLimit - totalSpent;
+          const severity =
+            totalSpent >= catLimit ? 'over' : totalSpent / catLimit >= 0.8 ? 'warn' : 'ok';
+          els.editBudgetHint.hidden = false;
+          els.editBudgetHint.className = `edit-budget-hint tabular${
+            severity === 'over' ? ' is-over' : severity === 'warn' ? ' is-warn' : ''
+          }`;
+          els.editBudgetHint.textContent = formatEditorBudgetHint({
             category: state.sheetCategory,
-            limit: catLimit,
-            transactions: mView.transactions,
-            pendingAmount: calc.getValue(),
-            excludeTxId: state.editingTx ? state.editingTx.id : null,
+            txMonth,
+            currentMonth: todayMonth,
+            remaining,
+            hideExpense: state.privacy.hideExpense,
           });
-          if (!info) {
-            els.editBudgetHint.hidden = true;
-          } else {
-            els.editBudgetHint.hidden = false;
-            els.editBudgetHint.className = `edit-budget-hint tabular${
-              info.severity === 'over' ? ' is-over' : info.severity === 'warn' ? ' is-warn' : ''
-            }`;
-            els.editBudgetHint.textContent = formatEditorBudgetHint({
-              category: state.sheetCategory,
-              txMonth,
-              currentMonth: todayMonth,
-              remaining: info.remaining,
-              hideExpense: state.privacy.hideExpense,
-            });
-          }
         }
       }
     }
@@ -8625,6 +8701,9 @@ function initBrowserApp() {
     state.sheetPayment = catalogs.paymentMethods.includes(lastPay)
       ? lastPay
       : catalogs.paymentMethods[0] || PAYMENT_METHODS[0];
+    state.sheetCategoryTouched = false;
+    state.sheetPaymentTouched = false;
+    state.editorBudgetBase = null;
     state.sheetDate = formatLocalDate(new Date());
     calc.clear();
     presentEditorSheet('', '');
@@ -8658,6 +8737,9 @@ function initBrowserApp() {
     state.sheetType = tx.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
     state.sheetCategory = tx.category;
     state.sheetPayment = tx.paymentMethod;
+    state.sheetCategoryTouched = true;
+    state.sheetPaymentTouched = true;
+    state.editorBudgetBase = null;
     state.sheetDate = tx.date || formatLocalDate(new Date());
     calc.setValue(tx.amount);
     presentEditorSheet(tx.merchant || '', tx.note || '');
@@ -10792,7 +10874,7 @@ function initBrowserApp() {
       calc.clear();
     }
     els.editError.hidden = true;
-    renderEditorSheet();
+    renderCalcAndBudgetHint();
   });
 
   function submitEditorTransaction({ keepOpen = false } = {}) {
