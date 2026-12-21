@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.12.5.6';
+export const APP_VERSION = '0.12.6.0';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -4883,6 +4883,23 @@ function attachSheetDrag(
 }
 
 /**
+ * 判斷新增模式關閉前是否帶有尚未儲存的草稿內容（供誤關復原防呆使用）。
+ */
+export function hasUnsavedCreateDraft({
+  amount = 0,
+  merchant = '',
+  note = '',
+  expression = '',
+} = {}) {
+  const numAmt = Math.max(0, Number(amount) || 0);
+  if (numAmt > 0) return true;
+  if (String(expression || '').trim().length > 0) return true;
+  if (String(merchant || '').trim().length > 0) return true;
+  if (String(note || '').trim().length > 0) return true;
+  return false;
+}
+
+/**
  * 依既有交易建立今日的新增草稿（保留收支、帳本、分類、付款方式、店家、備註與金額）。
  */
 export function buildDuplicateDraft(tx, todayIso = formatLocalDate(new Date())) {
@@ -8011,7 +8028,7 @@ function initBrowserApp() {
       if (fromSwipeRow) closeAllOpenSwipeRows();
       return;
     }
-    if (closeEditorAfter) closeEditSheet();
+    if (closeEditorAfter) closeEditSheet({ preserveDraft: false });
     handleDeleteWithUndo(tx);
   }
 
@@ -8745,7 +8762,55 @@ function initBrowserApp() {
     presentEditorSheet(tx.merchant || '', tx.note || '');
   }
 
-  function closeEditSheet() {
+  function openRestoredDraftSheet(draft) {
+    if (!draft) return;
+    closeAllOpenSwipeRows();
+    closeLedgerPopover();
+    closeSheetLedgerMenu();
+    state.editingTx = null;
+    state.sheetLedger = draft.ledger;
+    state.sheetType = draft.type;
+    state.sheetCategory = draft.category;
+    state.sheetPayment = draft.paymentMethod;
+    state.sheetCategoryTouched = Boolean(draft.categoryTouched);
+    state.sheetPaymentTouched = Boolean(draft.paymentTouched);
+    state.editorBudgetBase = null;
+    state.sheetDate = draft.date;
+    calc.restoreSnapshot(draft.calcSnapshot);
+    presentEditorSheet(draft.merchant, draft.note);
+  }
+
+  function closeEditSheet(opts = {}) {
+    const preserveDraft = opts?.preserveDraft !== false;
+    const wasCreate = !state.editingTx && !els.editModal.hidden;
+    const currentMerchant = String(els.editMerchant?.value || '');
+    const currentNote = String(state.sheetNote || '');
+    const currentExpr = calc.getExpression();
+    const currentAmt = calc.getValue();
+    const shouldOfferUndo =
+      preserveDraft &&
+      wasCreate &&
+      hasUnsavedCreateDraft({
+        amount: currentAmt,
+        merchant: currentMerchant,
+        note: currentNote,
+        expression: currentExpr,
+      });
+    const draftSnapshot = shouldOfferUndo
+      ? {
+          ledger: state.sheetLedger,
+          type: state.sheetType,
+          category: state.sheetCategory,
+          paymentMethod: state.sheetPayment,
+          categoryTouched: state.sheetCategoryTouched,
+          paymentTouched: state.sheetPaymentTouched,
+          date: state.sheetDate,
+          merchant: currentMerchant,
+          note: currentNote,
+          calcSnapshot: calc.getSnapshot(),
+        }
+      : null;
+
     closeNoteModal(false);
     closeDateModal();
     closeSheetLedgerMenu();
@@ -8754,6 +8819,9 @@ function initBrowserApp() {
     els.editError.hidden = true;
     if (els.settingsModal.hidden && (!els.searchModal || els.searchModal.hidden)) {
       setStageDepth(false);
+    }
+    if (draftSnapshot) {
+      showToast('已關閉未儲存的草稿', () => openRestoredDraftSheet(draftSnapshot));
     }
   }
 
@@ -10929,7 +10997,7 @@ function initBrowserApp() {
       return;
     }
 
-    closeEditSheet();
+    closeEditSheet({ preserveDraft: false });
     renderAll();
     void runBackgroundSync();
   }
@@ -10999,7 +11067,7 @@ function initBrowserApp() {
     });
   }
 
-  els.editCancelBtn.addEventListener('click', closeEditSheet);
+  els.editCancelBtn.addEventListener('click', () => closeEditSheet());
   if (els.editDuplicateBtn) {
     els.editDuplicateBtn.addEventListener('click', () => {
       if (!state.editingTx) return;
@@ -11013,7 +11081,7 @@ function initBrowserApp() {
   els.editRevertBtn.addEventListener('click', () => {
     if (!state.editingTx) return;
     store.discardQueueItem(state.editingTx.id);
-    closeEditSheet();
+    closeEditSheet({ preserveDraft: false });
     renderAll();
     showToast('已還原為雲端紀錄');
   });

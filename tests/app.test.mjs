@@ -28,6 +28,7 @@ import {
   buildDuplicateDraft,
   MAX_REMOTE_CACHE_MONTHS,
   pruneRemoteCache,
+  hasUnsavedCreateDraft,
   computeSettingsTabPage,
   computeSegmentedDragTarget,
   computeMonthSlideDirection,
@@ -5166,4 +5167,13 @@ test('Slice AX: store.getLatestMerchantDefaults resolves latest category and pay
   });
   assert.equal(store.getLatestMerchantDefaults('不存在的店', { type: '支出' }), null);
   assert.equal(store.getLatestMerchantDefaults('  '), null);
+});
+
+test('Slice AY: hasUnsavedCreateDraft detects non-empty create drafts for undo-restore guard', () => {
+  assert.equal(hasUnsavedCreateDraft({ amount: 0, merchant: '', note: '', expression: '' }), false);
+  assert.equal(hasUnsavedCreateDraft({ amount: 0, merchant: '   ', note: '  ', expression: '' }), false);
+  assert.equal(hasUnsavedCreateDraft({ amount: 50, merchant: '', note: '', expression: '' }), true);
+  assert.equal(hasUnsavedCreateDraft({ amount: 0, merchant: '', note: '', expression: '120+' }), true);
+  assert.equal(hasUnsavedCreateDraft({ amount: 0, merchant: '全聯', note: '', expression: '' }), true);
+  assert.equal(hasUnsavedCreateDraft({ amount: 0, merchant: '', note: '拿鐵', expression: '' }), true);
 });
