@@ -29,6 +29,8 @@ import {
   MAX_REMOTE_CACHE_MONTHS,
   pruneRemoteCache,
   hasUnsavedCreateDraft,
+  MAX_QUICK_TEMPLATES,
+  sanitizeQuickTemplates,
   computeSettingsTabPage,
   computeSegmentedDragTarget,
   computeMonthSlideDirection,
@@ -5176,4 +5178,63 @@ test('Slice AY: hasUnsavedCreateDraft detects non-empty create drafts for undo-r
   assert.equal(hasUnsavedCreateDraft({ amount: 0, merchant: '', note: '', expression: '120+' }), true);
   assert.equal(hasUnsavedCreateDraft({ amount: 0, merchant: '全聯', note: '', expression: '' }), true);
   assert.equal(hasUnsavedCreateDraft({ amount: 0, merchant: '', note: '拿鐵', expression: '' }), true);
+});
+
+test('Slice AZ: quickTemplates CRUD, sanitization, and remote catalog merge', () => {
+  assert.equal(MAX_QUICK_TEMPLATES, 12);
+
+  // Sanitization strips invalid entries, defaults name, clamps amount and caps at 12
+  const rawList = [null, { category: '飲食', amount: -5 }, { id: 'tpl_1', merchant: '50嵐', note: '四季春', category: '飲食', paymentMethod: '現金', amount: 65.4, type: '支出', ledger: '總帳本' }];
+  for (let i = 0; i < 15; i += 1) {
+    rawList.push({ id: `tpl_extra_${i}`, category: '交通', amount: i * 10 });
+  }
+  const sanitized = sanitizeQuickTemplates(rawList);
+  assert.equal(sanitized.length, 12);
+  assert.equal(sanitized[0].name, '飲食');
+  assert.equal(sanitized[0].amount, 0);
+  assert.equal(sanitized[1].name, '50嵐');
+  assert.equal(sanitized[1].amount, 65);
+
+  // Store CRUD
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage, clock: () => '2026-12-21T14:00:00Z' });
+  const added = store.saveQuickTemplate({
+    type: '支出',
+    ledger: '總帳本',
+    category: '飲食',
+    paymentMethod: '現金',
+    merchant: '50嵐',
+    note: '四季春',
+    amount: 65,
+  });
+  assert.ok(added && added.id.startsWith('tpl_'));
+  assert.equal(added.name, '50嵐');
+  assert.equal(store.getCatalogs().dirty, true);
+  assert.equal(store.getCatalogs().quickTemplates.length, 1);
+
+  // Update in place by id
+  const updated = store.saveQuickTemplate({ ...added, amount: 70 });
+  assert.equal(updated.id, added.id);
+  assert.equal(store.getCatalogs().quickTemplates.length, 1);
+  assert.equal(store.getCatalogs().quickTemplates[0].amount, 70);
+
+  // Delete
+  store.deleteQuickTemplate(added.id);
+  assert.equal(store.getCatalogs().quickTemplates.length, 0);
+
+  // Remote catalog merge restores quickTemplates
+  store.applyRemoteCatalogs({
+    ledgers: ['總帳本'],
+    expenseCategories: ['飲食', '交通'],
+    incomeCategories: ['薪資'],
+    paymentMethods: ['現金'],
+    merchants: [],
+    hiddenMerchants: [],
+    quickTemplates: [
+      { id: 'tpl_cloud_1', name: '通勤捷運', type: '支出', ledger: '總帳本', category: '交通', paymentMethod: '現金', merchant: '台北捷運', note: '', amount: 30 },
+    ],
+    updatedAt: '2026-12-22T00:00:00Z',
+  });
+  assert.equal(store.getCatalogs().quickTemplates.length, 1);
+  assert.equal(store.getCatalogs().quickTemplates[0].name, '通勤捷運');
 });

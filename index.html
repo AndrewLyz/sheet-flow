@@ -284,6 +284,20 @@
       </nav>
     </div>
 
+    <!-- 長按「＋」常用範本浮層 -->
+    <div id="quick-templates-backdrop" class="quick-templates-backdrop" hidden>
+      <div id="quick-templates-popover" class="quick-templates-popover lg-glass" role="dialog" aria-modal="true" aria-labelledby="quick-templates-title">
+        <div class="quick-tpl-head">
+          <div class="quick-tpl-title-wrap">
+            <span id="quick-templates-title" class="quick-tpl-title">常用範本</span>
+            <span id="quick-templates-count" class="quick-tpl-count tabular">0 / 12</span>
+          </div>
+          <button type="button" id="quick-templates-close-btn" class="quick-tpl-close-btn" aria-label="關閉常用範本">✕</button>
+        </div>
+        <div id="quick-templates-list" class="quick-tpl-list"></div>
+      </div>
+    </div>
+
     <!-- 浮動 Toast（含 4 秒復原按鈕） -->
     <div id="toast-layer" class="toast-layer" aria-live="polite">
       <div id="toast" class="undo-toast" role="status" hidden>
@@ -415,6 +429,9 @@
               <span class="note-preview-icon" aria-hidden="true">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
               </span>
+            </button>
+            <button type="button" id="edit-save-template-btn" class="note-template-btn" aria-label="存為常用範本" title="存為常用範本">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
             </button>
           </div>
 
@@ -574,7 +591,7 @@
               </section>
 
               <div class="version-footer">
-                <p id="app-version" class="app-version">SheetFlow v0.12.6.0</p>
+                <p id="app-version" class="app-version">SheetFlow v0.13.0.1</p>
                 <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
               </div>
             </div>

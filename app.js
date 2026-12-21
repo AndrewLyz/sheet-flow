@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.12.6.0';
+export const APP_VERSION = '0.13.0.1';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -1483,6 +1483,7 @@ export function createLedgerStore({
         recurringRules: [],
         skippedRecurringIds: [],
         budgets: {},
+        quickTemplates: [],
         updatedAt: '',
         dirty: false,
       };
@@ -1501,6 +1502,7 @@ export function createLedgerStore({
       recurringRules: sanitizeRecurringRules(raw.recurringRules),
       skippedRecurringIds: sanitizeSkippedRecurringIds(raw.skippedRecurringIds),
       budgets: sanitizeBudgetsMap(raw.budgets),
+      quickTemplates: sanitizeQuickTemplates(raw.quickTemplates),
       updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
       dirty: Boolean(raw.dirty),
     };
@@ -1521,6 +1523,7 @@ export function createLedgerStore({
       recurringRules: sanitizeRecurringRules(next.recurringRules),
       skippedRecurringIds: sanitizeSkippedRecurringIds(next.skippedRecurringIds),
       budgets: sanitizeBudgetsMap(next.budgets),
+      quickTemplates: sanitizeQuickTemplates(next.quickTemplates),
       updatedAt: typeof next.updatedAt === 'string' ? next.updatedAt : '',
       dirty: Boolean(next.dirty),
     };
@@ -1538,6 +1541,7 @@ export function createLedgerStore({
       recurringRules: normalized.recurringRules.map((r) => ({ ...r })),
       skippedRecurringIds: [...normalized.skippedRecurringIds],
       budgets: cloneBudgetsMap(normalized.budgets),
+      quickTemplates: normalized.quickTemplates.map((t) => ({ ...t })),
     };
   }
 
@@ -1921,6 +1925,9 @@ export function createLedgerStore({
       budgets: isPlainObject(remote.budgets)
         ? sanitizeBudgetsMap(remote.budgets)
         : local.budgets,
+      quickTemplates: Array.isArray(remote.quickTemplates)
+        ? sanitizeQuickTemplates(remote.quickTemplates)
+        : local.quickTemplates,
       updatedAt: remoteUpdatedAt || local.updatedAt,
       dirty: false,
     };
@@ -3109,6 +3116,47 @@ export function createLedgerStore({
     return best;
   }
 
+  function saveQuickTemplate(rawTemplate) {
+    if (!isPlainObject(rawTemplate)) return null;
+    const catalogs = getCatalogs();
+    const list = catalogs.quickTemplates.map((t) => ({ ...t }));
+    const idRaw = typeof rawTemplate.id === 'string' ? rawTemplate.id.trim() : '';
+    const existingIdx = idRaw ? list.findIndex((t) => t.id === idRaw) : -1;
+    const id = existingIdx >= 0 ? list[existingIdx].id : idRaw || `tpl_${idGenerator()}`;
+    const [normalized] = sanitizeQuickTemplates([{ ...rawTemplate, id }]);
+    if (!normalized) return null;
+    if (existingIdx >= 0) {
+      list[existingIdx] = normalized;
+    } else {
+      if (list.length >= MAX_QUICK_TEMPLATES) {
+        list.pop();
+      }
+      list.unshift(normalized);
+    }
+    saveCatalogsState({
+      ...catalogs,
+      quickTemplates: list,
+      updatedAt: clock(),
+      dirty: true,
+    });
+    return { ...normalized };
+  }
+
+  function deleteQuickTemplate(id) {
+    const cleanId = typeof id === 'string' ? id.trim() : '';
+    if (!cleanId) return false;
+    const catalogs = getCatalogs();
+    const next = catalogs.quickTemplates.filter((t) => t.id !== cleanId);
+    if (next.length === catalogs.quickTemplates.length) return false;
+    saveCatalogsState({
+      ...catalogs,
+      quickTemplates: next,
+      updatedAt: clock(),
+      dirty: true,
+    });
+    return true;
+  }
+
   function ensureRemoteTransactionCached(tx) {
     if (!isPlainObject(tx) || !tx.id) return null;
     const id = String(tx.id).trim();
@@ -3234,6 +3282,8 @@ export function createLedgerStore({
     getYearView,
     getDateRangeView,
     getLatestMerchantDefaults,
+    saveQuickTemplate,
+    deleteQuickTemplate,
   };
 }
 
@@ -3441,6 +3491,7 @@ export function createSyncEngine({
           recurringRules: catalogs.recurringRules,
           skippedRecurringIds: catalogs.skippedRecurringIds,
           budgets: catalogs.budgets,
+          quickTemplates: catalogs.quickTemplates,
           updatedAt: sentUpdatedAt || new Date().toISOString(),
         },
       });
@@ -4882,6 +4933,50 @@ function attachSheetDrag(
   triggerEl.addEventListener('pointercancel', finish);
 }
 
+export const MAX_QUICK_TEMPLATES = 12;
+
+/**
+ * 清理並正規化常用消費一鍵範本（上限 12 筆，金額為非負整數）。
+ */
+export function sanitizeQuickTemplates(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const result = [];
+  for (const raw of list) {
+    if (!isPlainObject(raw)) continue;
+    const category = typeof raw.category === 'string' ? raw.category.trim().slice(0, 40) : '';
+    const merchant = typeof raw.merchant === 'string' ? raw.merchant.trim().slice(0, 60) : '';
+    const note = typeof raw.note === 'string' ? raw.note.trim().slice(0, 200) : '';
+    const fallbackName = merchant || note.split('\n')[0] || category;
+    const name = (typeof raw.name === 'string' ? raw.name.trim() : '') || fallbackName;
+    if (!name || !category) continue;
+    const idRaw = typeof raw.id === 'string' ? raw.id.trim().slice(0, 80) : '';
+    const id = idRaw || `tpl_${result.length}_${Date.now().toString(36)}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const type = raw.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
+    const ledger = raw.ledger ? normalizeLedgerName(raw.ledger) : MASTER_LEDGER_NAME;
+    const paymentMethod =
+      typeof raw.paymentMethod === 'string' && raw.paymentMethod.trim()
+        ? raw.paymentMethod.trim().slice(0, 40)
+        : PAYMENT_METHODS[0];
+    const amount = Math.max(0, Math.round(Number(raw.amount) || 0));
+    result.push({
+      id,
+      name: name.slice(0, 40),
+      type,
+      ledger,
+      category,
+      paymentMethod,
+      merchant,
+      note,
+      amount,
+    });
+    if (result.length >= MAX_QUICK_TEMPLATES) break;
+  }
+  return result;
+}
+
 /**
  * 判斷新增模式關閉前是否帶有尚未儲存的草稿內容（供誤關復原防呆使用）。
  */
@@ -6160,6 +6255,12 @@ function initBrowserApp() {
     tabInners: Array.from(document.querySelectorAll('.glass-tab-btn .tab-inner')),
     navQueueBadge: document.getElementById('nav-queue-badge'),
     openCreateBtn: document.getElementById('open-create-btn'),
+    editSaveTemplateBtn: document.getElementById('edit-save-template-btn'),
+    quickTemplatesBackdrop: document.getElementById('quick-templates-backdrop'),
+    quickTemplatesPopover: document.getElementById('quick-templates-popover'),
+    quickTemplatesCount: document.getElementById('quick-templates-count'),
+    quickTemplatesCloseBtn: document.getElementById('quick-templates-close-btn'),
+    quickTemplatesList: document.getElementById('quick-templates-list'),
     editModal: document.getElementById('edit-modal'),
     editSheetPanel: document.getElementById('edit-sheet-panel'),
     editSheetGrab: document.getElementById('edit-sheet-grab'),
@@ -10759,6 +10860,140 @@ function initBrowserApp() {
     }
   }
 
+  function closeQuickTemplatesPopover() {
+    if (els.quickTemplatesBackdrop) els.quickTemplatesBackdrop.hidden = true;
+    els.openCreateBtn?.classList.remove('is-long-press');
+  }
+
+  function openTemplateInEditor(tpl) {
+    if (!tpl) return;
+    closeQuickTemplatesPopover();
+    closeAllOpenSwipeRows();
+    closeLedgerPopover();
+    closeSheetLedgerMenu();
+    state.editingTx = null;
+    state.sheetLedger = tpl.ledger ? normalizeLedgerName(tpl.ledger) : state.activeLedger;
+    state.sheetType = tpl.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
+    state.sheetCategory = tpl.category;
+    state.sheetPayment = tpl.paymentMethod;
+    state.sheetCategoryTouched = true;
+    state.sheetPaymentTouched = true;
+    state.editorBudgetBase = null;
+    state.sheetDate = formatLocalDate(new Date());
+    calc.setValue(tpl.amount, { replaceOnDigit: true });
+    presentEditorSheet(tpl.merchant || '', tpl.note || '');
+  }
+
+  function renderQuickTemplatesPopover() {
+    if (!els.quickTemplatesList) return;
+    const list = store.getCatalogs().quickTemplates;
+    if (els.quickTemplatesCount) {
+      els.quickTemplatesCount.textContent = `${list.length} / ${MAX_QUICK_TEMPLATES}`;
+    }
+    els.quickTemplatesList.replaceChildren();
+    if (list.length === 0) {
+      const empty = createEl('div', 'quick-tpl-empty');
+      empty.appendChild(createEl('strong', '', '尚未建立常用範本'));
+      empty.appendChild(createEl('span', '', '打開「記一筆」填好內容後，點備註旁的「☆」即可儲存'));
+      els.quickTemplatesList.appendChild(empty);
+      return;
+    }
+
+    for (const tpl of list) {
+      const row = createEl('div', 'quick-tpl-row');
+      const mainBtn = createEl('button', 'quick-tpl-main');
+      mainBtn.type = 'button';
+      mainBtn.appendChild(createCategoryBadgeEl(tpl.category, 32, 9));
+      const meta = createEl('div', 'quick-tpl-meta');
+      meta.appendChild(createEl('span', 'quick-tpl-name', tpl.name));
+      const subParts = [tpl.category, tpl.paymentMethod];
+      if (tpl.ledger && tpl.ledger !== MASTER_LEDGER_NAME) subParts.push(tpl.ledger);
+      meta.appendChild(createEl('span', 'quick-tpl-sub', subParts.join(' · ')));
+      mainBtn.appendChild(meta);
+      const amtText =
+        tpl.amount > 0
+          ? tpl.type === TX_TYPE.income
+            ? `+${formatIncomeAmount(tpl.amount)}`
+            : `-${formatExpenseAmount(tpl.amount)}`
+          : '填金額';
+      mainBtn.appendChild(
+        createEl(
+          'span',
+          `quick-tpl-amt tabular${tpl.type === TX_TYPE.income ? ' is-income' : ''}`,
+          amtText,
+        ),
+      );
+      mainBtn.addEventListener('click', () => {
+        if (tpl.amount <= 0) {
+          openTemplateInEditor(tpl);
+          return;
+        }
+        closeQuickTemplatesPopover();
+        const created = store.addTransaction({
+          date: formatLocalDate(new Date()),
+          type: tpl.type,
+          ledger: tpl.ledger,
+          category: tpl.category,
+          paymentMethod: tpl.paymentMethod,
+          merchant: tpl.merchant,
+          note: tpl.note,
+          amount: tpl.amount,
+        });
+        store.setLastPaymentMethod(tpl.paymentMethod);
+        renderAll();
+        void runBackgroundSync();
+        showToast(
+          `已快速記帳「${tpl.name} · ${formatTxRawAmount(tpl.type, tpl.amount)}」`,
+          () => {
+            store.discardQueueItem(created.id);
+            renderAll();
+          },
+        );
+      });
+
+      const actions = createEl('div', 'quick-tpl-actions');
+      const editBtn = createEl('button', 'quick-tpl-icon-btn');
+      editBtn.type = 'button';
+      editBtn.setAttribute('aria-label', `帶入編輯 ${tpl.name}`);
+      editBtn.innerHTML =
+        '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>';
+      editBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openTemplateInEditor(tpl);
+      });
+
+      const delBtn = createEl('button', 'quick-tpl-icon-btn is-danger');
+      delBtn.type = 'button';
+      delBtn.setAttribute('aria-label', `刪除範本 ${tpl.name}`);
+      delBtn.innerHTML =
+        '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+      delBtn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const ok = await openConfirmDialog({
+          title: `刪除範本「${tpl.name}」？`,
+          message: '刪除後將不會影響已記下的交易紀錄。',
+          confirmLabel: '刪除',
+          danger: true,
+        });
+        if (!ok) return;
+        store.deleteQuickTemplate(tpl.id);
+        renderQuickTemplatesPopover();
+        void syncEngine.syncSettings();
+      });
+      actions.append(editBtn, delBtn);
+
+      row.append(mainBtn, actions);
+      els.quickTemplatesList.appendChild(row);
+    }
+  }
+
+  function openQuickTemplatesPopover() {
+    closeAllOpenSwipeRows();
+    closeLedgerPopover();
+    renderQuickTemplatesPopover();
+    if (els.quickTemplatesBackdrop) els.quickTemplatesBackdrop.hidden = false;
+  }
+
   /* ===== Event Wiring ===== */
   for (const btn of els.tabBtns) {
     btn.addEventListener('click', () => {
@@ -10766,7 +11001,81 @@ function initBrowserApp() {
       switchTab(btn.dataset.tab);
     });
   }
-  els.openCreateBtn.addEventListener('click', openCreateSheet);
+  {
+    let fabLongPressTimer = null;
+    let fabStartX = 0;
+    let fabStartY = 0;
+    let suppressNextCreateClick = false;
+    const clearFabPress = () => {
+      if (fabLongPressTimer) {
+        window.clearTimeout(fabLongPressTimer);
+        fabLongPressTimer = null;
+      }
+      els.openCreateBtn.classList.remove('is-long-press');
+    };
+    els.openCreateBtn.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      suppressNextCreateClick = false;
+      fabStartX = e.clientX;
+      fabStartY = e.clientY;
+      clearFabPress();
+      fabLongPressTimer = window.setTimeout(() => {
+        fabLongPressTimer = null;
+        suppressNextCreateClick = true;
+        els.openCreateBtn.classList.add('is-long-press');
+        openQuickTemplatesPopover();
+      }, 380);
+    });
+    els.openCreateBtn.addEventListener('pointermove', (e) => {
+      if (!fabLongPressTimer) return;
+      if (Math.hypot(e.clientX - fabStartX, e.clientY - fabStartY) > 10) {
+        clearFabPress();
+      }
+    });
+    els.openCreateBtn.addEventListener('pointerup', clearFabPress);
+    els.openCreateBtn.addEventListener('pointercancel', clearFabPress);
+    els.openCreateBtn.addEventListener('pointerleave', clearFabPress);
+    els.openCreateBtn.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      clearFabPress();
+      suppressNextCreateClick = true;
+      openQuickTemplatesPopover();
+    });
+    els.openCreateBtn.addEventListener('click', () => {
+      if (suppressNextCreateClick) {
+        suppressNextCreateClick = false;
+        return;
+      }
+      openCreateSheet();
+    });
+  }
+  if (els.quickTemplatesCloseBtn) {
+    els.quickTemplatesCloseBtn.addEventListener('click', closeQuickTemplatesPopover);
+  }
+  if (els.quickTemplatesBackdrop) {
+    els.quickTemplatesBackdrop.addEventListener('click', (e) => {
+      if (e.target === els.quickTemplatesBackdrop) closeQuickTemplatesPopover();
+    });
+  }
+  if (els.editSaveTemplateBtn) {
+    els.editSaveTemplateBtn.addEventListener('click', () => {
+      const merchant = String(els.editMerchant?.value || '').trim();
+      const note = String(state.sheetNote || '').trim();
+      const tpl = store.saveQuickTemplate({
+        type: state.sheetType,
+        ledger: state.sheetLedger,
+        category: state.sheetCategory,
+        paymentMethod: state.sheetPayment,
+        merchant,
+        note,
+        amount: calc.getValue(),
+      });
+      if (tpl) {
+        showToast(`已存為常用範本「${tpl.name}」（長按 ＋ 快速呼叫）`);
+        void syncEngine.syncSettings();
+      }
+    });
+  }
   if (els.openSearchBtn) {
     els.openSearchBtn.addEventListener('click', openSearchSheet);
   }

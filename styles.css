@@ -2958,8 +2958,230 @@ button:active:not(:disabled) {
 
 .note-bar {
   flex: 0 0 auto;
-  padding: 5px 8px;
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  padding: 5px 6px 5px 8px;
   border-radius: 14px;
+}
+
+.note-bar .note-preview-btn {
+  flex: 1;
+  min-width: 0;
+}
+
+.note-template-btn {
+  position: relative;
+  width: 34px;
+  flex: 0 0 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  border: 0.8px solid var(--glass-border);
+  background: rgba(255, 214, 10, 0.12);
+  color: #ffd60a;
+  cursor: pointer;
+  transition: transform 140ms var(--spring-glass), background 140ms ease;
+}
+
+.note-template-btn::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+}
+
+.note-template-btn:active {
+  transform: scale(0.92);
+  background: rgba(255, 214, 10, 0.22);
+}
+
+/* Long-press FAB Quick Templates Popover */
+.fab-circle.is-long-press {
+  transform: scale(0.94);
+}
+
+.quick-templates-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 68;
+  background: rgba(0, 0, 0, 0.34);
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding: 0 14px calc(86px + var(--safe-bottom));
+}
+
+.quick-templates-backdrop[hidden] {
+  display: none;
+}
+
+.quick-templates-popover {
+  width: min(100%, 348px);
+  max-height: min(56vh, 380px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 22px;
+  background: var(--glass-popup-bg);
+  border: 0.8px solid var(--glass-border);
+  box-shadow: var(--glass-popup-shadow);
+  backdrop-filter: blur(26px) saturate(180%);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+}
+
+.quick-tpl-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px;
+}
+
+.quick-tpl-title-wrap {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.quick-tpl-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.quick-tpl-count {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+}
+
+.quick-tpl-close-btn {
+  position: relative;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.10);
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.quick-tpl-close-btn::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
+}
+
+.quick-tpl-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.quick-tpl-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 18px 12px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.quick-tpl-empty strong {
+  font-size: 13.5px;
+  color: var(--text-primary);
+}
+
+.quick-tpl-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 0.7px solid rgba(255, 255, 255, 0.10);
+}
+
+.quick-tpl-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.quick-tpl-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.quick-tpl-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.quick-tpl-sub {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.quick-tpl-amt {
+  flex-shrink: 0;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.quick-tpl-amt.is-income {
+  color: var(--green);
+}
+
+.quick-tpl-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.quick-tpl-icon-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.quick-tpl-icon-btn.is-danger {
+  color: #ff8079;
+  background: rgba(255, 69, 58, 0.14);
 }
 
 .note-preview-btn {

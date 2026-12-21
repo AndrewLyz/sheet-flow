@@ -700,6 +700,44 @@ function sanitizeBudgetsMap_(raw) {
   return result;
 }
 
+const MAX_QUICK_TEMPLATES = 12;
+
+function sanitizeQuickTemplates_(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = {};
+  const result = [];
+  for (var i = 0; i < list.length; i++) {
+    const raw = list[i];
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const category = String(raw.category || '').trim().slice(0, 40);
+    const merchant = String(raw.merchant || '').trim().slice(0, 60);
+    const note = String(raw.note || '').trim().slice(0, 200);
+    const fallbackName = merchant || note.split('\n')[0] || category;
+    const name = String(raw.name || '').trim() || fallbackName;
+    if (!name || !category) continue;
+    const id = String(raw.id || '').trim().slice(0, 80) || 'tpl_' + i + '_' + new Date().getTime();
+    if (seen[id]) continue;
+    seen[id] = true;
+    const type = raw.type === '收入' ? '收入' : '支出';
+    const ledger = normalizeLedgerValue_(raw.ledger);
+    const paymentMethod = String(raw.paymentMethod || '').trim().slice(0, 40) || '現金';
+    const amount = Math.max(0, Math.round(Number(raw.amount) || 0));
+    result.push({
+      id: id,
+      name: name.slice(0, 40),
+      type: type,
+      ledger: ledger,
+      category: category,
+      paymentMethod: paymentMethod,
+      merchant: merchant,
+      note: note,
+      amount: amount,
+    });
+    if (result.length >= MAX_QUICK_TEMPLATES) break;
+  }
+  return result;
+}
+
 const SETTINGS_KEYS = {
   catalogs: 'catalogs',
   merchantNotes: 'merchantNotes',
@@ -754,6 +792,7 @@ function readSettingsCatalogs_() {
     recurringRules: sanitizeRecurringRules_(recurringSource.recurringRules),
     skippedRecurringIds: sanitizeSkippedRecurringIds_(recurringSource.skippedRecurringIds),
     budgets: sanitizeBudgetsMap_(budgetsSource),
+    quickTemplates: sanitizeQuickTemplates_(parsedCatalog.quickTemplates),
     updatedAt: String(parsedCatalog.updatedAt || catalogRow.updatedAt || ''),
   };
 }
@@ -822,6 +861,9 @@ function handleSaveSettings_(payload, syncTime) {
     incoming.budgets && typeof incoming.budgets === 'object' && !Array.isArray(incoming.budgets)
       ? sanitizeBudgetsMap_(incoming.budgets)
       : sanitizeBudgetsMap_(existing.budgets);
+  const quickTemplates = Array.isArray(incoming.quickTemplates)
+    ? sanitizeQuickTemplates_(incoming.quickTemplates)
+    : sanitizeQuickTemplates_(existing.quickTemplates);
   if (!expenseCategories || !incomeCategories || !paymentMethods) {
     return {
       ok: false,
@@ -847,6 +889,7 @@ function handleSaveSettings_(payload, syncTime) {
           paymentMethods: paymentMethods,
           merchants: merchants,
           hiddenMerchants: hiddenMerchants,
+          quickTemplates: quickTemplates,
           updatedAt: updatedAt,
         },
       },
