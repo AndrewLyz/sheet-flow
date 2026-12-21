@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.13.0.1';
+export const APP_VERSION = '0.13.0.2';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -4978,6 +4978,42 @@ export function sanitizeQuickTemplates(list) {
 }
 
 /**
+ * 依 7 個核心欄位（不含日期）比對目前編輯器內容是否已存在於常用範本清單。
+ */
+export function findMatchingQuickTemplate(templates, draft) {
+  if (!Array.isArray(templates) || !isPlainObject(draft)) return null;
+  const dType = draft.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
+  const dLedger = draft.ledger ? normalizeLedgerName(draft.ledger) : MASTER_LEDGER_NAME;
+  const dCategory = String(draft.category || '').trim();
+  const dPayment = String(draft.paymentMethod || '').trim();
+  const dMerchant = String(draft.merchant || '').trim();
+  const dNote = String(draft.note || '').trim();
+  const dAmount = Math.max(0, Math.round(Number(draft.amount) || 0));
+  for (const tpl of templates) {
+    if (!tpl) continue;
+    const tType = tpl.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
+    const tLedger = tpl.ledger ? normalizeLedgerName(tpl.ledger) : MASTER_LEDGER_NAME;
+    const tCategory = String(tpl.category || '').trim();
+    const tPayment = String(tpl.paymentMethod || '').trim();
+    const tMerchant = String(tpl.merchant || '').trim();
+    const tNote = String(tpl.note || '').trim();
+    const tAmount = Math.max(0, Math.round(Number(tpl.amount) || 0));
+    if (
+      tType === dType &&
+      tLedger === dLedger &&
+      tCategory === dCategory &&
+      tPayment === dPayment &&
+      tMerchant === dMerchant &&
+      tNote === dNote &&
+      tAmount === dAmount
+    ) {
+      return tpl;
+    }
+  }
+  return null;
+}
+
+/**
  * 判斷新增模式關閉前是否帶有尚未儲存的草稿內容（供誤關復原防呆使用）。
  */
 export function hasUnsavedCreateDraft({
@@ -8242,6 +8278,7 @@ function initBrowserApp() {
           }
         }
         renderMerchantChips();
+        syncTemplateStarUi();
       });
       els.merchantChips.appendChild(btn);
     }
@@ -8456,6 +8493,34 @@ function initBrowserApp() {
 
     els.calcSubmitBtn.textContent = '✓';
     els.calcSubmitBtn.disabled = !calc.hasOperator() && calc.getValue() < 0;
+    syncTemplateStarUi();
+  }
+
+  function getCurrentEditorTemplateDraft() {
+    return {
+      type: state.sheetType,
+      ledger: state.sheetLedger,
+      category: state.sheetCategory,
+      paymentMethod: state.sheetPayment,
+      merchant: String(els.editMerchant?.value || '').trim(),
+      note: String(state.sheetNote || '').trim(),
+      amount: calc.getValue(),
+    };
+  }
+
+  function syncTemplateStarUi() {
+    if (!els.editSaveTemplateBtn) return;
+    const list = store.getCatalogs().quickTemplates;
+    const matched = findMatchingQuickTemplate(list, getCurrentEditorTemplateDraft());
+    const starred = Boolean(matched);
+    els.editSaveTemplateBtn.classList.toggle('is-starred', starred);
+    els.editSaveTemplateBtn.setAttribute('aria-pressed', String(starred));
+    els.editSaveTemplateBtn.setAttribute('aria-label', starred ? '取消常用範本' : '存為常用範本');
+    els.editSaveTemplateBtn.title = starred ? '取消常用範本' : '存為常用範本';
+    const poly = els.editSaveTemplateBtn.querySelector('polygon');
+    if (poly) {
+      poly.setAttribute('fill', starred ? 'currentColor' : 'none');
+    }
   }
 
   function setStageDepth(open) {
@@ -11059,18 +11124,24 @@ function initBrowserApp() {
   }
   if (els.editSaveTemplateBtn) {
     els.editSaveTemplateBtn.addEventListener('click', () => {
-      const merchant = String(els.editMerchant?.value || '').trim();
-      const note = String(state.sheetNote || '').trim();
-      const tpl = store.saveQuickTemplate({
-        type: state.sheetType,
-        ledger: state.sheetLedger,
-        category: state.sheetCategory,
-        paymentMethod: state.sheetPayment,
-        merchant,
-        note,
-        amount: calc.getValue(),
-      });
+      const draft = getCurrentEditorTemplateDraft();
+      const existing = findMatchingQuickTemplate(store.getCatalogs().quickTemplates, draft);
+      if (existing) {
+        const removed = { ...existing };
+        store.deleteQuickTemplate(existing.id);
+        syncTemplateStarUi();
+        void syncEngine.syncSettings();
+        showToast(`已移除常用範本「${removed.name}」`, () => {
+          store.saveQuickTemplate(removed);
+          syncTemplateStarUi();
+          void syncEngine.syncSettings();
+        });
+        return;
+      }
+      const tpl = store.saveQuickTemplate(draft);
       if (tpl) {
+        syncTemplateStarUi();
+        triggerTransientClass(els.editSaveTemplateBtn, 'is-pop', 220);
         showToast(`已存為常用範本「${tpl.name}」（長按 ＋ 快速呼叫）`);
         void syncEngine.syncSettings();
       }
@@ -11152,6 +11223,7 @@ function initBrowserApp() {
     els.editMerchant.addEventListener('input', () => {
       els.editError.hidden = true;
       renderMerchantChips();
+      syncTemplateStarUi();
     });
   }
 

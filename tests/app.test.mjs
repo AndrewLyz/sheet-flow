@@ -31,6 +31,7 @@ import {
   hasUnsavedCreateDraft,
   MAX_QUICK_TEMPLATES,
   sanitizeQuickTemplates,
+  findMatchingQuickTemplate,
   computeSettingsTabPage,
   computeSegmentedDragTarget,
   computeMonthSlideDirection,
@@ -5237,4 +5238,51 @@ test('Slice AZ: quickTemplates CRUD, sanitization, and remote catalog merge', ()
   });
   assert.equal(store.getCatalogs().quickTemplates.length, 1);
   assert.equal(store.getCatalogs().quickTemplates[0].name, '通勤捷運');
+});
+
+test('Slice BA: findMatchingQuickTemplate matches all 7 core fields ignoring date', () => {
+  const templates = [
+    {
+      id: 'tpl_match',
+      name: '50嵐',
+      type: '支出',
+      ledger: '總帳本',
+      category: '飲食',
+      paymentMethod: '現金',
+      merchant: '50嵐',
+      note: '四季春',
+      amount: 65,
+    },
+  ];
+
+  // Exact match (with whitespace normalization)
+  const hit = findMatchingQuickTemplate(templates, {
+    type: '支出',
+    ledger: '總帳本',
+    category: '飲食',
+    paymentMethod: '現金',
+    merchant: ' 50嵐 ',
+    note: ' 四季春 ',
+    amount: 65,
+  });
+  assert.ok(hit);
+  assert.equal(hit.id, 'tpl_match');
+
+  // Any differing core field returns null
+  const base = {
+    type: '支出',
+    ledger: '總帳本',
+    category: '飲食',
+    paymentMethod: '現金',
+    merchant: '50嵐',
+    note: '四季春',
+    amount: 65,
+  };
+  assert.equal(findMatchingQuickTemplate(templates, { ...base, amount: 70 }), null);
+  assert.equal(findMatchingQuickTemplate(templates, { ...base, merchant: '清心' }), null);
+  assert.equal(findMatchingQuickTemplate(templates, { ...base, note: '珍奶' }), null);
+  assert.equal(findMatchingQuickTemplate(templates, { ...base, category: '交通' }), null);
+  assert.equal(findMatchingQuickTemplate(templates, { ...base, paymentMethod: '信用卡' }), null);
+  assert.equal(findMatchingQuickTemplate(templates, { ...base, ledger: '旅遊' }), null);
+  assert.equal(findMatchingQuickTemplate(templates, { ...base, type: '收入' }), null);
 });

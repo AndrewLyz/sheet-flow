@@ -2996,6 +2996,17 @@ button:active:not(:disabled) {
   background: rgba(255, 214, 10, 0.22);
 }
 
+.note-template-btn.is-starred {
+  border-color: rgba(255, 214, 10, 0.48);
+  background: rgba(255, 214, 10, 0.20);
+  color: #ffd60a;
+  box-shadow: 0 0 0 1px rgba(255, 214, 10, 0.14) inset;
+}
+
+.note-template-btn.is-pop {
+  transform: scale(1.16);
+}
+
 /* Long-press FAB Quick Templates Popover */
 .fab-circle.is-long-press {
   transform: scale(0.94);
