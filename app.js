@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.12.5.2';
+export const APP_VERSION = '0.12.5.3';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -4840,20 +4840,32 @@ export function computeSwipeRevealState({
 }
 
 function applySwipeVisualVars(wrapEl, progress, stretch = 0, offset = 0) {
-  const p = Math.max(0, Math.min(1, Number(progress) || 0));
   const s = Math.max(0, Number(stretch) || 0);
-  const reveal = Math.max(0, Math.abs(Number(offset) || 0) - 4);
-  const labelO = p <= 0.35 ? 0 : Math.min(1, (p - 0.35) / 0.45);
-  const delScale = 0.28 + 0.72 * Math.min(1, p * 1.18);
-  const copyProgress = Math.max(0, (p - 0.14) / 0.86);
-  const copyBase = 0.28 + 0.72 * Math.min(1, copyProgress * 1.15);
-  const copyScale = s > 0 ? Math.max(0.72, copyBase - s / 160) : copyBase;
-  wrapEl.style.setProperty('--swipe-p', p.toFixed(3));
+  const openW = Math.max(0, Math.abs(Number(offset) || 0));
+  const clamp01 = (v) => Math.max(0, Math.min(1, v));
+
+  // 右側刪除圓：0..44px 內率先彈出，全程不與左側卡片重疊
+  const delT = clamp01(openW / 44);
+  const delScale = 0.25 + 0.75 * delT;
+  const delOpacity = clamp01((openW - 6) / 18);
+  const delLabelO = clamp01((openW - 32) / 18);
+
+  // 左側複製圓：展開超過 48px 後才從右側滑出並縮放成形，避免半滑時被硬邊裁切
+  const copyT = clamp01((openW - 48) / 54);
+  const copyBaseScale = 0.25 + 0.75 * copyT;
+  const copyScale = s > 0 ? Math.max(0.72, copyBaseScale - s / 160) : copyBaseScale;
+  const copyTx = (1 - copyT) * 28;
+  const copyOpacity = clamp01((openW - 48) / 20);
+  const copyLabelO = clamp01((openW - 76) / 20);
+
   wrapEl.style.setProperty('--swipe-stretch', `${s.toFixed(1)}px`);
-  wrapEl.style.setProperty('--swipe-reveal', `${reveal.toFixed(1)}px`);
-  wrapEl.style.setProperty('--swipe-label-o', labelO.toFixed(3));
   wrapEl.style.setProperty('--swipe-del-s', delScale.toFixed(3));
+  wrapEl.style.setProperty('--swipe-del-o', delOpacity.toFixed(3));
+  wrapEl.style.setProperty('--swipe-del-lo', delLabelO.toFixed(3));
   wrapEl.style.setProperty('--swipe-copy-s', copyScale.toFixed(3));
+  wrapEl.style.setProperty('--swipe-copy-tx', `${copyTx.toFixed(1)}px`);
+  wrapEl.style.setProperty('--swipe-copy-o', copyOpacity.toFixed(3));
+  wrapEl.style.setProperty('--swipe-copy-lo', copyLabelO.toFixed(3));
 }
 
 function closeAllOpenSwipeRows(exceptWrap = null) {

@@ -1007,8 +1007,7 @@ button:active:not(:disabled) {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  clip-path: inset(-8px -8px -8px calc(100% - var(--swipe-reveal, 0px)));
-  transition: clip-path 260ms var(--spring-glass), opacity 140ms ease;
+  transition: opacity 140ms ease;
 }
 
 .tx-swipe-wrap.is-swiping .tx-swipe-actions {
@@ -1034,6 +1033,16 @@ button:active:not(:disabled) {
   color: var(--text-secondary);
   cursor: pointer;
   flex-shrink: 0;
+  transition: transform 260ms var(--spring-glass), opacity 180ms ease;
+}
+
+.tx-swipe-btn.is-duplicate {
+  opacity: var(--swipe-copy-o, 1);
+  transform: translate3d(var(--swipe-copy-tx, 0px), 0, 0);
+}
+
+.tx-swipe-btn.is-delete {
+  opacity: var(--swipe-del-o, 1);
 }
 
 .tx-swipe-circle {
@@ -1046,9 +1055,10 @@ button:active:not(:disabled) {
   color: #FFFFFF;
   transform-origin: center;
   will-change: transform, width;
-  transition: transform 240ms var(--spring-glass), width 240ms var(--spring-glass);
+  transition: transform 260ms var(--spring-glass), width 260ms var(--spring-glass);
 }
 
+.tx-swipe-wrap.is-swiping .tx-swipe-btn,
 .tx-swipe-wrap.is-swiping .tx-swipe-circle,
 .tx-swipe-wrap.is-swiping .tx-swipe-label {
   transition: none;
@@ -1076,9 +1086,16 @@ button:active:not(:disabled) {
   font-weight: 600;
   line-height: 1.1;
   color: var(--text-secondary);
-  opacity: var(--swipe-label-o, 1);
-  transition: opacity 150ms ease;
+  transition: opacity 160ms ease;
   pointer-events: none;
+}
+
+.tx-swipe-btn.is-duplicate .tx-swipe-label {
+  opacity: var(--swipe-copy-lo, 1);
+}
+
+.tx-swipe-btn.is-delete .tx-swipe-label {
+  opacity: var(--swipe-del-lo, 1);
 }
 
 .tx-row-fg {
