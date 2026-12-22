@@ -1771,7 +1771,19 @@ button:active:not(:disabled) {
 .breakdown-fill {
   height: 100%;
   border-radius: 999px;
+  transform-origin: left center;
   transition: width 420ms var(--spring-glass);
+  animation: barGrowX 480ms var(--spring-glass) calc(var(--bar-idx, 0) * 28ms) both;
+}
+
+@keyframes barGrowX {
+  from { transform: scaleX(0); opacity: 0.45; }
+  to { transform: scaleX(1); opacity: 1; }
+}
+
+@keyframes barGrowY {
+  from { transform: scaleY(0); opacity: 0.35; }
+  to { transform: scaleY(1); opacity: 1; }
 }
 
 .analytics-time-callout {
@@ -1852,7 +1864,9 @@ button:active:not(:disabled) {
   min-height: 3px;
   border-radius: 4px 4px 2px 2px;
   background: var(--bg-tertiary);
+  transform-origin: center bottom;
   transition: height 240ms var(--spring-glass), background-color 160ms ease, transform 160ms ease;
+  animation: barGrowY 460ms var(--spring-glass) calc(var(--bar-idx, 0) * 14ms) both;
 }
 
 .analytics-bar-col.has-value .analytics-bar-rect {
@@ -4436,7 +4450,20 @@ button:active:not(:disabled) {
   display: block;
   height: 100%;
   border-radius: 999px;
-  transition: width 280ms var(--ease);
+  transform-origin: left center;
+  transition: width 380ms var(--spring-glass);
+}
+
+.budget-progress-fill.is-animated {
+  animation: barGrowX 500ms var(--spring-glass) calc(var(--bar-idx, 0) * 32ms) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .breakdown-fill,
+  .analytics-bar-rect,
+  .budget-progress-fill.is-animated {
+    animation: none !important;
+  }
 }
 
 .budget-progress-fill.is-ok {

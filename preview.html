@@ -99,6 +99,12 @@
       width: 417px;
       height: 876px;
       flex-shrink: 0;
+      opacity: 0;
+      transition: opacity 120ms ease;
+    }
+
+    .phone-stage.is-ready {
+      opacity: 1;
     }
 
     .phone-bezel {
@@ -207,7 +213,7 @@
       <div class="phone-screen">
         <iframe
           id="preview-frame"
-          src="./index.html?safeArea=iphone15pro"
+          src="about:blank"
           title="SheetFlow iPhone 15 Pro 預覽"
         ></iframe>
 
@@ -250,11 +256,45 @@
       const clockEl = document.getElementById('status-time');
       const previewFrame = document.getElementById('preview-frame');
       const versionParam = new URLSearchParams(window.location.search).get('v');
-      if (versionParam && previewFrame) {
-        previewFrame.src = `./index.html?safeArea=iphone15pro&v=${encodeURIComponent(versionParam)}`;
+      let autoFit = true;
+      let scaledOnce = false;
+
+      function revealScaled() {
+        if (scaledOnce) return;
+        scaledOnce = true;
+        applyScale();
+        stage.classList.add('is-ready');
       }
 
-      let autoFit = true;
+      async function mountPreviewFrame() {
+        if (!previewFrame) {
+          revealScaled();
+          return;
+        }
+        const isLocalPreview =
+          window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+        if (isLocalPreview) {
+          if ('serviceWorker' in navigator) {
+            try {
+              const regs = await navigator.serviceWorker.getRegistrations();
+              await Promise.all(regs.map((r) => r.unregister()));
+            } catch {}
+          }
+          if (typeof caches !== 'undefined') {
+            try {
+              const keys = await caches.keys();
+              await Promise.all(
+                keys.filter((k) => k.startsWith('sheetflow-')).map((k) => caches.delete(k)),
+              );
+            } catch {}
+          }
+        }
+        previewFrame.addEventListener('load', revealScaled, { once: true });
+        previewFrame.src = versionParam
+          ? `./index.html?safeArea=iphone15pro&v=${encodeURIComponent(versionParam)}`
+          : './index.html?safeArea=iphone15pro';
+        window.setTimeout(revealScaled, 400);
+      }
 
       function updateClock() {
         const now = new Date();
@@ -288,7 +328,7 @@
       window.addEventListener('resize', applyScale);
       updateClock();
       window.setInterval(updateClock, 15000);
-      applyScale();
+      void mountPreviewFrame();
     })();
   </script>
 </body>

@@ -89,7 +89,7 @@ export {
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.14.2.1';
+export const APP_VERSION = '0.14.3.0';
 import {
   MASKED_AMOUNT,
   EXPENSE_CATEGORIES,
@@ -741,17 +741,26 @@ function renderDonutSvg(
   }
 
   let offset = 0;
+  const shouldSweep =
+    typeof window !== 'undefined' &&
+    typeof window.requestAnimationFrame === 'function' &&
+    !(
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    );
+  const sweepTargets = [];
   breakdown.forEach((item, idx) => {
     const itemKey = item.key ?? item.category;
     const color =
       typeof resolveColor === 'function' ? resolveColor(item, idx) : getCategoryVisual(itemKey).color;
     const segLen = (item.amount / totalAmount) * circumference;
+    const finalDash = `${Math.max(2, segLen - 2)} ${circumference}`;
     const circle = document.createElementNS(SVG_NS, 'circle');
     circle.setAttribute('cx', '94');
     circle.setAttribute('cy', '94');
     circle.setAttribute('r', String(radius));
     circle.setAttribute('stroke', color);
-    circle.setAttribute('stroke-dasharray', `${Math.max(2, segLen - 2)} ${circumference}`);
+    circle.setAttribute('stroke-dasharray', shouldSweep ? `0 ${circumference}` : finalDash);
     circle.setAttribute('stroke-dashoffset', String(-offset));
     const selected = selectedKey === itemKey;
     const dimmed = Boolean(selectedKey && !selected);
@@ -761,8 +770,18 @@ function renderDonutSvg(
     );
     circle.addEventListener('click', () => onToggleKey(itemKey));
     svgEl.appendChild(circle);
+    if (shouldSweep) sweepTargets.push([circle, finalDash]);
     offset += segLen;
   });
+  if (shouldSweep && sweepTargets.length > 0) {
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        for (const [circle, finalDash] of sweepTargets) {
+          circle.setAttribute('stroke-dasharray', finalDash);
+        }
+      });
+    });
+  }
 }
 
 /**
@@ -794,6 +813,25 @@ export function detectAppVersionUpgrade(storage, currentVersion) {
 function initServiceWorker() {
   if (!('serviceWorker' in navigator)) {
     return { checkForUpdate: async () => ({ updated: false, unsupported: true }) };
+  }
+
+  const isLocalPreview =
+    typeof window !== 'undefined' &&
+    (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+  if (isLocalPreview) {
+    navigator.serviceWorker
+      .getRegistrations()
+      .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+      .catch(() => {});
+    if (typeof caches !== 'undefined') {
+      caches
+        .keys()
+        .then((keys) =>
+          Promise.all(keys.filter((k) => k.startsWith('sheetflow-')).map((k) => caches.delete(k))),
+        )
+        .catch(() => {});
+    }
+    return { checkForUpdate: async () => ({ updated: false }) };
   }
 
   const hadController = Boolean(navigator.serviceWorker.controller);
@@ -2442,7 +2480,7 @@ function initBrowserApp() {
     refreshAnalyticsOnly({ revealDonut: true });
   }
 
-  function renderAnalyticsKpiGrid(model) {
+  function renderAnalyticsKpiGrid(model, { forceFromZero = false } = {}) {
     if (!els.analyticsKpiGrid) return;
     const isYear = model.scope === 'year';
     const isCustom = model.scope === 'custom';
@@ -2499,19 +2537,57 @@ function initBrowserApp() {
     ];
 
     els.analyticsKpiGrid.replaceChildren();
-    for (const c of cards) {
+    cards.forEach((c, idx) => {
       const card = createEl('div', 'analytics-kpi-card lg-glass');
       card.appendChild(createEl('span', 'analytics-kpi-label', c.label));
-      card.appendChild(
-        createEl(
-          'strong',
-          `analytics-kpi-val tabular${c.valueCls ? ` ${c.valueCls}` : ''}`,
-          c.value,
-        ),
+      const valEl = createEl(
+        'strong',
+        `analytics-kpi-val tabular${c.valueCls ? ` ${c.valueCls}` : ''}`,
+        c.value,
       );
+      card.appendChild(valEl);
       card.appendChild(createEl('span', 'analytics-kpi-sub tabular', c.sub));
       els.analyticsKpiGrid.appendChild(card);
-    }
+
+      if (idx === 0 && !state.privacy.hideExpense) {
+        animateRollNumber(valEl, {
+          key: 'kpiAvgExpense',
+          target: model.kpi.avgExpense,
+          format: (v) => formatExpenseAmount(v),
+          duration: 360,
+          startFromZero: true,
+          forceFromZero,
+        });
+      } else if (idx === 1 && hasBaseline && deltaPct !== null) {
+        animateRollNumber(valEl, {
+          key: 'kpiDeltaPct',
+          target: Math.round(deltaPct),
+          format: (v) => `${v > 0 ? '+' : ''}${v}%`,
+          duration: 360,
+          startFromZero: true,
+          forceFromZero,
+        });
+      } else if (
+        idx === 2 &&
+        !netMasked &&
+        Number.isFinite(model.kpi.savingsRate) &&
+        Math.round(model.kpi.savingsRate) >= -999
+      ) {
+        animateRollNumber(valEl, {
+          key: 'kpiSavingsRate',
+          target: Math.round(model.kpi.savingsRate),
+          format: (v) =>
+            formatSavingsRateDisplay({
+              savingsRate: v,
+              hideExpense: false,
+              hideIncome: false,
+            }).text,
+          duration: 360,
+          startFromZero: true,
+          forceFromZero,
+        });
+      }
+    });
   }
 
   function renderAnalyticsTimeChart(model) {
@@ -2600,6 +2676,7 @@ function initBrowserApp() {
       col.setAttribute('aria-pressed', String(isSel));
       const rect = createEl('span', 'analytics-bar-rect');
       rect.style.height = `${h}px`;
+      rect.style.setProperty('--bar-idx', String(els.analyticsTimeBars.children.length));
       const tickText = isSel ? b.tick || String(b.num) : b.tick;
       const tick = createEl('span', 'analytics-bar-tick tabular', tickText);
       col.append(rect, tick);
@@ -2734,7 +2811,7 @@ function initBrowserApp() {
     }
   }
 
-  function renderAnalyticsView() {
+  function renderAnalyticsView({ forceFromZero = false } = {}) {
     syncAnalyticsSegmentedUi();
     const { isYear, isCustom, customRange, selectedYear, currentView, prevView } =
       getAnalyticsViewData();
@@ -2784,6 +2861,19 @@ function initBrowserApp() {
       model.txType,
       activeItem ? activeItem.amount : model.scopedTotal,
     );
+    const donutTargetAmt = activeItem ? activeItem.amount : model.scopedTotal;
+    const isDonutHidden =
+      model.txType === TX_TYPE.income ? state.privacy.hideIncome : state.privacy.hideExpense;
+    if (!isDonutHidden) {
+      animateRollNumber(els.donutCenterValue, {
+        key: 'donutCenter',
+        target: donutTargetAmt,
+        format: (v) => formatTxRawAmount(model.txType, v),
+        duration: 380,
+        startFromZero: true,
+        forceFromZero,
+      });
+    }
 
     if (els.analyticsTopIncrease) {
       const ti = model.kpi.topIncrease;
@@ -2855,6 +2945,7 @@ function initBrowserApp() {
         const fill = createEl('div', 'breakdown-fill');
         fill.style.width = `${Math.max(item.percentage, 3)}%`;
         fill.style.backgroundColor = vis.color;
+        fill.style.setProperty('--bar-idx', String(Math.min(idx, 10)));
         track.appendChild(fill);
         info.append(top, track);
         row.appendChild(info);
@@ -2863,7 +2954,7 @@ function initBrowserApp() {
       });
     }
 
-    renderAnalyticsKpiGrid(model);
+    renderAnalyticsKpiGrid(model, { forceFromZero });
     renderAnalyticsTimeChart(model);
     renderAnalyticsTopMerchants(model);
     renderAnalyticsTagsCard(model);
@@ -2906,6 +2997,53 @@ function initBrowserApp() {
     }
   }
 
+  const rollRafMap = new Map();
+  const rollLastMap = new Map();
+
+  function animateRollNumber(
+    el,
+    { key, target, format, duration = 340, startFromZero = false, forceFromZero = false } = {},
+  ) {
+    if (!el || typeof format !== 'function') return;
+    const prevRaf = rollRafMap.get(key);
+    if (prevRaf) {
+      window.cancelAnimationFrame(prevRaf);
+      rollRafMap.delete(key);
+    }
+    const prev = forceFromZero
+      ? 0
+      : rollLastMap.has(key)
+      ? rollLastMap.get(key)
+      : startFromZero
+      ? 0
+      : null;
+    rollLastMap.set(key, target);
+    if (
+      prev === null ||
+      prev === target ||
+      prefersReducedMotion() ||
+      typeof window.requestAnimationFrame !== 'function'
+    ) {
+      el.textContent = format(target);
+      return;
+    }
+    const startVal = prev;
+    const startTime = performance.now();
+    function step(now) {
+      const t = Math.min(1, (now - startTime) / duration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const val = Math.round(startVal + (target - startVal) * eased);
+      el.textContent = format(val);
+      if (t < 1) {
+        rollRafMap.set(key, window.requestAnimationFrame(step));
+      } else {
+        rollRafMap.delete(key);
+        el.textContent = format(target);
+      }
+    }
+    rollRafMap.set(key, window.requestAnimationFrame(step));
+  }
+
   function animateCurrencyRoll(el, key, targetValue, signed = false) {
     const prev = state.lastDisplayedAmounts[key];
     state.lastDisplayedAmounts[key] = targetValue;
@@ -2919,21 +3057,13 @@ function initBrowserApp() {
       el.textContent = formatFn(targetValue);
       return;
     }
-    const startVal = prev;
-    const startTime = performance.now();
-    const duration = 260;
-    function step(now) {
-      const t = Math.min(1, (now - startTime) / duration);
-      const eased = 1 - Math.pow(1 - t, 3);
-      const val = Math.round(startVal + (targetValue - startVal) * eased);
-      el.textContent = formatFn(val);
-      if (t < 1) {
-        window.requestAnimationFrame(step);
-      } else {
-        el.textContent = formatFn(targetValue);
-      }
-    }
-    window.requestAnimationFrame(step);
+    rollLastMap.set(`summary_${key}`, prev);
+    animateRollNumber(el, {
+      key: `summary_${key}`,
+      target: targetValue,
+      format: formatFn,
+      duration: 320,
+    });
   }
 
   function updateHeaderPeriodChrome() {
@@ -3123,7 +3253,7 @@ function initBrowserApp() {
     renderStatusBanner(view);
     updateStatusIndicators();
 
-    renderLedgerBudgetStrip(view);
+    renderLedgerBudgetStrip(view, { animate: animateCurrency || animateDirection !== 0 });
     // 僅立即重繪目前可見分頁，其餘分頁標記為 dirty，於切頁或滑動時按需更新
     if (state.activeTab === 'ledger') {
       state.dirtyPages.ledger = false;
@@ -3137,12 +3267,12 @@ function initBrowserApp() {
       state.dirtyPages.budget = true;
     } else if (state.activeTab === 'analytics') {
       state.dirtyPages.analytics = false;
-      renderAnalyticsView();
+      renderAnalyticsView({ forceFromZero: animateDirection !== 0 });
       state.dirtyPages.ledger = true;
       state.dirtyPages.budget = true;
     } else {
       state.dirtyPages.budget = false;
-      renderBudgetView(view);
+      renderBudgetView(view, { forceFromZero: animateDirection !== 0 });
       state.dirtyPages.ledger = true;
       state.dirtyPages.analytics = true;
     }
@@ -3154,7 +3284,11 @@ function initBrowserApp() {
       const dirCls = animateDirection > 0 ? 'slide-from-right' : 'slide-from-left';
       triggerTransientClass(els.ledgerSummaryStrip, dirCls, 300);
       triggerTransientClass(els.txGroups, dirCls, 300);
+      triggerTransientClass(els.analyticsKpiGrid, dirCls, 300);
       triggerTransientClass(els.analyticsCard, dirCls, 300);
+      triggerTransientClass(els.analyticsTimeCard, dirCls, 300);
+      triggerTransientClass(els.budgetHeroBody, dirCls, 300);
+      triggerTransientClass(els.budgetCatList, dirCls, 300);
     }
     if (revealDonut) {
       triggerTransientClass(els.donutSvg, 'is-revealing', 520);
@@ -3369,11 +3503,45 @@ function initBrowserApp() {
     const view = store.getMonthView(state.selectedMonth, state.activeLedger);
     updateRecordsCountLabel(view);
     updateHeaderPeriodChrome();
-    if (target === 1 && prevPage !== 1) {
+    if (target === 0 && prevPage !== 0) {
+      if (!state.privacy.hideExpense) {
+        animateRollNumber(els.summaryExpense, {
+          key: 'summary_expense',
+          target: view.totalExpense,
+          format: (n) => `NT$ ${formatCurrency(n)}`,
+          duration: 360,
+          forceFromZero: true,
+        });
+      }
+      if (!state.privacy.hideIncome) {
+        animateRollNumber(els.summaryIncome, {
+          key: 'summary_income',
+          target: view.totalIncome,
+          format: (n) => `NT$ ${formatCurrency(n)}`,
+          duration: 360,
+          forceFromZero: true,
+        });
+      }
+      if (!state.privacy.hideExpense && !state.privacy.hideIncome) {
+        animateRollNumber(els.summaryBalance, {
+          key: 'summary_balance',
+          target: view.balance,
+          format: formatSignedCurrency,
+          duration: 360,
+          forceFromZero: true,
+        });
+      }
+      if (els.ledgerBudgetFill) {
+        triggerTransientClass(els.ledgerBudgetFill, 'is-animated', 520);
+      }
+    } else if (target === 1 && prevPage !== 1) {
+      renderAnalyticsView({ forceFromZero: true });
       triggerTransientClass(els.donutSvg, 'is-revealing', 520);
       if (state.analyticsScope === 'year') {
         void ensureAnalyticsYearSynced(state.selectedMonth.slice(0, 4));
       }
+    } else if (target === 2 && prevPage !== 2) {
+      renderBudgetView(view, { forceFromZero: true });
     }
     syncHeaderCollapse();
   }
@@ -3395,7 +3563,7 @@ function initBrowserApp() {
     });
   }
 
-  function renderLedgerBudgetStrip(view) {
+  function renderLedgerBudgetStrip(view, { animate = false } = {}) {
     if (!els.ledgerBudgetStrip) return;
     const model = getCurrentBudgetModel(view);
     if (!model.hasBudget) {
@@ -3432,10 +3600,16 @@ function initBrowserApp() {
     if (els.ledgerBudgetFill) {
       els.ledgerBudgetFill.className = `budget-progress-fill is-${model.severity}`;
       els.ledgerBudgetFill.style.width = `${Math.max(0, Math.min(100, model.pct))}%`;
+      if (animate) {
+        triggerTransientClass(els.ledgerBudgetFill, 'is-animated', 520);
+      }
     }
   }
 
-  function renderBudgetView(view = store.getMonthView(state.selectedMonth, state.activeLedger)) {
+  function renderBudgetView(
+    view = store.getMonthView(state.selectedMonth, state.activeLedger),
+    { forceFromZero = false } = {},
+  ) {
     if (!els.budgetHeroBody || !els.budgetCatList) return;
     const model = getCurrentBudgetModel(view);
     const hideAmt = state.privacy.hideExpense;
@@ -3452,6 +3626,8 @@ function initBrowserApp() {
 
     els.budgetHeroBody.replaceChildren();
     if (!model.hasBudget) {
+      rollLastMap.delete('budgetHeroSpent');
+      rollLastMap.delete('budgetHeroPct');
       const wrap = createEl('div', 'budget-empty-wrap');
       wrap.appendChild(createEl('p', '', `尚未設定「${state.activeLedger}」${formatMonthPillLabel(state.selectedMonth)}的預算`));
       const cta = createEl('button', 'budget-edit-btn', '立即設定預算');
@@ -3461,12 +3637,29 @@ function initBrowserApp() {
       els.budgetHeroBody.appendChild(wrap);
     } else {
       const amtRow = createEl('div', 'budget-hero-amounts');
-      amtRow.append(
-        createEl('strong', 'budget-hero-spent tabular', fmtAmt(model.totalSpent)),
-        createEl('span', `budget-hero-pct tabular is-${model.severity}`, `${model.pct}%`),
-      );
+      const spentEl = createEl('strong', 'budget-hero-spent tabular', fmtAmt(model.totalSpent));
+      const pctEl = createEl('span', `budget-hero-pct tabular is-${model.severity}`, `${model.pct}%`);
+      amtRow.append(spentEl, pctEl);
+      if (!hideAmt) {
+        animateRollNumber(spentEl, {
+          key: 'budgetHeroSpent',
+          target: model.totalSpent,
+          format: (v) => fmtAmt(v),
+          duration: 380,
+          startFromZero: true,
+          forceFromZero,
+        });
+      }
+      animateRollNumber(pctEl, {
+        key: 'budgetHeroPct',
+        target: model.pct,
+        format: (v) => `${v}%`,
+        duration: 380,
+        startFromZero: true,
+        forceFromZero,
+      });
       const track = createEl('span', 'budget-progress-track');
-      const fill = createEl('span', `budget-progress-fill is-${model.severity}`);
+      const fill = createEl('span', `budget-progress-fill is-${model.severity} is-animated`);
       fill.style.width = `${Math.max(0, Math.min(100, model.pct))}%`;
       track.appendChild(fill);
 
@@ -3531,8 +3724,9 @@ function initBrowserApp() {
 
       if (item.hasLimit) {
         const track = createEl('span', 'budget-progress-track is-thin');
-        const fill = createEl('span', `budget-progress-fill is-${item.severity}`);
+        const fill = createEl('span', `budget-progress-fill is-${item.severity} is-animated`);
         fill.style.width = `${Math.max(0, Math.min(100, item.pct))}%`;
+        fill.style.setProperty('--bar-idx', String(Math.min(els.budgetCatList.children.length + 1, 10)));
         track.appendChild(fill);
         row.appendChild(track);
 
@@ -6178,7 +6372,11 @@ function initBrowserApp() {
     const nextYear = String(nextMonth).slice(0, 4);
     state.selectedMonth = nextMonth;
     resetAnalyticsSelections();
-    renderAll({ animateDirection: dir, animateCurrency: true });
+    renderAll({
+      animateDirection: dir,
+      animateCurrency: true,
+      revealDonut: state.activeTab === 'analytics',
+    });
     if (
       state.activeTab === 'analytics' &&
       state.analyticsScope === 'year' &&
