@@ -84,7 +84,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.13.4.2'));
+  assert.ok(html.includes('SheetFlow v0.14.0.1'));
   assert.ok(html.includes('id="edit-save-more-btn"'));
   assert.ok(html.includes('id="budget-sync-future-btn"'));
   assert.ok(html.includes('id="edit-budget-hint"'));
@@ -517,4 +517,28 @@ test('Slice 6: index.html and app.js include cold-start splash screen with theme
   const app = readText('app.js');
   assert.ok(app.includes('dismissSplashScreen'));
   assert.ok(app.includes('sf-splash-revealing'));
+});
+
+test('Slice 6: A3/A4 GAS CacheService, ES modules precache, and SW update banner', () => {
+  const gs = readText('gas/Code.gs');
+  assert.ok(gs.includes('CacheService.getScriptCache'));
+  assert.ok(gs.includes('bumpTxCacheVersion_'));
+  assert.ok(gs.includes('TX_CACHE_MAX_BYTES'));
+
+  const sw = readText('sw.js');
+  for (const mod of [
+    './src/calculator.js',
+    './src/gestures-and-motion.js',
+    './src/tags-and-templates.js',
+    './src/analytics.js',
+  ]) {
+    assert.ok(sw.includes(mod), `sw.js must precache ${mod}`);
+    assert.ok(fs.existsSync(path.join(ROOT, mod.slice(2))), `Missing module ${mod}`);
+  }
+  const installBlock = sw.match(/self\.addEventListener\('install'[\s\S]*?\}\);/);
+  assert.ok(installBlock, 'sw.js install block missing');
+  assert.equal(installBlock[0].includes('self.skipWaiting()'), false, 'sw.js install must wait for user-triggered SKIP_WAITING');
+
+  const html = readText('index.html');
+  assert.ok(html.includes('id="sw-update-banner"'));
 });

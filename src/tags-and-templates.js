@@ -1,0 +1,312 @@
+/**
+ * SheetFlow — 備註 #標籤、快速範本、複製草稿與左滑物理計算模組（純函式 / 無 DOM 依賴）
+ */
+
+const TX_TYPE_REF = Object.freeze({
+  expense: '支出',
+  income: '收入',
+});
+
+const SYNC_STATUS_REF = Object.freeze({
+  synced: 'synced',
+  pending: 'pending',
+  failed: 'failed',
+});
+
+const DEFAULT_EXPENSE_CAT_FALLBACK = '飲食';
+const DEFAULT_PAYMENT_FALLBACK = '現金';
+const MASTER_LEDGER_NAME = '總帳本';
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function normalizeLedgerName(rawLedger) {
+  const clean = String(rawLedger || '').trim().slice(0, 30);
+  if (!clean || clean === '日常帳本') return '總帳本';
+  return clean;
+}
+
+function formatLocalDateFallback(date = new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+const NOTE_TAG_REGEX = /#([^\s#.,;:!?，。；：！？、()（）[\]{}]+)/g;
+const DEFAULT_QUICK_TAGS = ['#報帳', '#旅遊', '#聚餐'];
+
+/**
+ * 從備註文字解析出所有 `#標籤`（去重保序，支援中英數、底線與連字號）。
+ */
+export function extractNoteTags(note) {
+  if (typeof note !== 'string' || !note.includes('#')) return [];
+  const seen = new Set();
+  const tags = [];
+  NOTE_TAG_REGEX.lastIndex = 0;
+  let match;
+  while ((match = NOTE_TAG_REGEX.exec(note)) !== null) {
+    const raw = String(match[1] || '').trim();
+    if (!raw) continue;
+    const tag = `#${raw}`;
+    if (seen.has(tag)) continue;
+    seen.add(tag);
+    tags.push(tag);
+  }
+  return tags;
+}
+
+/**
+ * 移除備註文字中的 `#標籤`（供純文字顯示去重使用，不修改原始資料）。
+ */
+export function stripNoteTags(note) {
+  if (typeof note !== 'string' || !note) return '';
+  if (!note.includes('#')) return note.trim();
+  const lines = note.split('\n').map((line) =>
+    line
+      .replace(NOTE_TAG_REGEX, '')
+      .replace(/[ \t]{2,}/g, ' ')
+      .trim(),
+  );
+  return lines.filter((line) => line.length > 0).join('\n');
+}
+
+/**
+ * 在備註文字中切換指定 `#標籤`（不存在則尾端追加，已存在則移除）。
+ */
+export function toggleNoteTag(note, rawTag) {
+  const cleanTag = String(rawTag || '').trim().replace(/^#*/, '');
+  if (!cleanTag) return String(note || '');
+  const tag = `#${cleanTag}`;
+  const current = String(note || '');
+  const existing = extractNoteTags(current);
+  if (existing.includes(tag)) {
+    const escaped = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return current
+      .replace(new RegExp(`(^|\\s)${escaped}(?=\\s|$)`, 'g'), '$1')
+      .replace(/[ \t]{2,}/g, ' ')
+      .replace(/\n[ \t]+/g, '\n')
+      .trim();
+  }
+  const trimmed = current.trimEnd();
+  return trimmed ? `${trimmed} ${tag}` : tag;
+}
+
+/**
+ * 彙整交易清單內所有備註 `#標籤` 的筆數與收支金額。
+ */
+export function collectNoteTagsSummary(transactions = []) {
+  const map = new Map();
+  for (const tx of Array.isArray(transactions) ? transactions : []) {
+    if (!tx) continue;
+    const tags = extractNoteTags(tx.note);
+    if (tags.length === 0) continue;
+    const amt = Math.max(0, Math.round(Number(tx.amount) || 0));
+    const isIncome = tx.type === TX_TYPE_REF.income;
+    const txDate = String(tx.date || '');
+    for (const tag of tags) {
+      const cur = map.get(tag) || {
+        tag,
+        count: 0,
+        totalExpense: 0,
+        totalIncome: 0,
+        lastDate: '',
+      };
+      cur.count += 1;
+      if (isIncome) cur.totalIncome += amt;
+      else cur.totalExpense += amt;
+      if (txDate > cur.lastDate) cur.lastDate = txDate;
+      map.set(tag, cur);
+    }
+  }
+  return Array.from(map.values()).sort(
+    (a, b) =>
+      b.count - a.count ||
+      b.totalExpense + b.totalIncome - (a.totalExpense + a.totalIncome) ||
+      b.lastDate.localeCompare(a.lastDate),
+  );
+}
+
+export const MAX_CREATE_BATCH_SIZE = 50;
+export const MAX_MUTATION_BATCH_SIZE = 50;
+
+/**
+ * 排序同步佇列供抽屜檢視：failed 項目優先，同狀態依交易日期與建立時間降冪。
+ */
+export function sortSyncQueueForDisplay(queue) {
+  if (!Array.isArray(queue)) return [];
+  return [...queue].sort((a, b) => {
+    const aFailed = a?.syncStatus === SYNC_STATUS_REF.failed ? 0 : 1;
+    const bFailed = b?.syncStatus === SYNC_STATUS_REF.failed ? 0 : 1;
+    if (aFailed !== bFailed) return aFailed - bFailed;
+    const dateCmp = String(b?.date || '').localeCompare(String(a?.date || ''));
+    if (dateCmp !== 0) return dateCmp;
+    return String(b?.createdAt || '').localeCompare(String(a?.createdAt || ''));
+  });
+}
+
+export const MAX_QUICK_TEMPLATES = 12;
+
+/**
+ * 清理並正規化常用消費一鍵範本（上限 12 筆，金額為非負整數）。
+ */
+export function sanitizeQuickTemplates(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const result = [];
+  for (const raw of list) {
+    if (!isPlainObject(raw)) continue;
+    const category = typeof raw.category === 'string' ? raw.category.trim().slice(0, 40) : '';
+    const merchant = typeof raw.merchant === 'string' ? raw.merchant.trim().slice(0, 60) : '';
+    const note = typeof raw.note === 'string' ? raw.note.trim().slice(0, 200) : '';
+    const fallbackName = merchant || note.split('\n')[0] || category;
+    const name = (typeof raw.name === 'string' ? raw.name.trim() : '') || fallbackName;
+    if (!name || !category) continue;
+    const idRaw = typeof raw.id === 'string' ? raw.id.trim().slice(0, 80) : '';
+    const id = idRaw || `tpl_${result.length}_${Date.now().toString(36)}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const type = raw.type === TX_TYPE_REF.income ? TX_TYPE_REF.income : TX_TYPE_REF.expense;
+    const ledger = raw.ledger ? normalizeLedgerName(raw.ledger) : MASTER_LEDGER_NAME;
+    const paymentMethod =
+      typeof raw.paymentMethod === 'string' && raw.paymentMethod.trim()
+        ? raw.paymentMethod.trim().slice(0, 40)
+        : DEFAULT_PAYMENT_FALLBACK;
+    const amount = Math.max(0, Math.round(Number(raw.amount) || 0));
+    result.push({
+      id,
+      name: name.slice(0, 40),
+      type,
+      ledger,
+      category,
+      paymentMethod,
+      merchant,
+      note,
+      amount,
+    });
+    if (result.length >= MAX_QUICK_TEMPLATES) break;
+  }
+  return result;
+}
+
+/**
+ * 依 7 個核心欄位（不含日期）比對目前編輯器內容是否已存在於常用範本清單。
+ */
+export function findMatchingQuickTemplate(templates, draft) {
+  if (!Array.isArray(templates) || !isPlainObject(draft)) return null;
+  const dType = draft.type === TX_TYPE_REF.income ? TX_TYPE_REF.income : TX_TYPE_REF.expense;
+  const dLedger = draft.ledger ? normalizeLedgerName(draft.ledger) : MASTER_LEDGER_NAME;
+  const dCategory = String(draft.category || '').trim();
+  const dPayment = String(draft.paymentMethod || '').trim();
+  const dMerchant = String(draft.merchant || '').trim();
+  const dNote = String(draft.note || '').trim();
+  const dAmount = Math.max(0, Math.round(Number(draft.amount) || 0));
+  for (const tpl of templates) {
+    if (!tpl) continue;
+    const tType = tpl.type === TX_TYPE_REF.income ? TX_TYPE_REF.income : TX_TYPE_REF.expense;
+    const tLedger = tpl.ledger ? normalizeLedgerName(tpl.ledger) : MASTER_LEDGER_NAME;
+    const tCategory = String(tpl.category || '').trim();
+    const tPayment = String(tpl.paymentMethod || '').trim();
+    const tMerchant = String(tpl.merchant || '').trim();
+    const tNote = String(tpl.note || '').trim();
+    const tAmount = Math.max(0, Math.round(Number(tpl.amount) || 0));
+    if (
+      tType === dType &&
+      tLedger === dLedger &&
+      tCategory === dCategory &&
+      tPayment === dPayment &&
+      tMerchant === dMerchant &&
+      tNote === dNote &&
+      tAmount === dAmount
+    ) {
+      return tpl;
+    }
+  }
+  return null;
+}
+
+/**
+ * 判斷新增模式關閉前是否帶有尚未儲存的草稿內容（供誤關復原防呆使用）。
+ */
+export function hasUnsavedCreateDraft({
+  amount = 0,
+  merchant = '',
+  note = '',
+  expression = '',
+} = {}) {
+  const numAmt = Math.max(0, Number(amount) || 0);
+  if (numAmt > 0) return true;
+  if (String(expression || '').trim().length > 0) return true;
+  if (String(merchant || '').trim().length > 0) return true;
+  if (String(note || '').trim().length > 0) return true;
+  return false;
+}
+
+/**
+ * 依既有交易建立今日的新增草稿（保留收支、帳本、分類、付款方式、店家、備註與金額）。
+ */
+export function buildDuplicateDraft(tx, todayIso = formatLocalDateFallback(new Date())) {
+  if (!tx) return null;
+  const cleanToday = /^\d{4}-\d{2}-\d{2}$/.test(String(todayIso || ''))
+    ? String(todayIso)
+    : formatLocalDateFallback(new Date());
+  return {
+    date: cleanToday,
+    type: tx.type === TX_TYPE_REF.income ? TX_TYPE_REF.income : TX_TYPE_REF.expense,
+    ledger: tx.ledger ? normalizeLedgerName(tx.ledger) : MASTER_LEDGER_NAME,
+    category: String(tx.category || '').trim() || DEFAULT_EXPENSE_CAT_FALLBACK,
+    paymentMethod: String(tx.paymentMethod || '').trim() || DEFAULT_PAYMENT_FALLBACK,
+    merchant: String(tx.merchant || ''),
+    note: String(tx.note || ''),
+    amount: Math.max(0, Math.round(Number(tx.amount) || 0)),
+  };
+}
+
+/**
+ * 計算交易列左滑展開動作按鈕之位移（支援阻尼過拉膠囊變形，放手仍彈回展開態不靜默刪除）。
+ */
+export function computeSwipeRevealState({
+  deltaX = 0,
+  wasOpen = false,
+  actionWidth = 92,
+  velocityX = 0,
+  overPullMax = 0,
+}) {
+  const width = Math.max(1, Number(actionWidth) || 92);
+  const maxOver = Math.max(0, Number(overPullMax) || 0);
+  const base = wasOpen ? -width : 0;
+  const raw = base + (Number(deltaX) || 0);
+  let offset;
+  let stretch = 0;
+  if (raw > 0) {
+    offset = 0;
+  } else if (raw < -width) {
+    if (maxOver > 0) {
+      const over = -raw - width;
+      stretch = maxOver * (1 - Math.exp(-over / (maxOver * 1.6)));
+      offset = -(width + stretch);
+    } else {
+      offset = -width;
+    }
+  } else {
+    offset = raw;
+  }
+  const progress = Math.max(0, Math.min(1, -offset / width));
+  const vx = Number(velocityX) || 0;
+  let snappedOffset;
+  if (vx <= -0.22 && offset <= -12) {
+    snappedOffset = -width;
+  } else if (vx >= 0.22 && offset > -width + 12) {
+    snappedOffset = 0;
+  } else {
+    snappedOffset = offset <= -Math.round(width * 0.48) ? -width : 0;
+  }
+  return {
+    offset,
+    snappedOffset,
+    isOpen: snappedOffset < 0,
+    progress,
+    stretch,
+  };
+}

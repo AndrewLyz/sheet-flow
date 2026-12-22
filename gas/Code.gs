@@ -15,6 +15,53 @@ const HEADERS = ['ID', '日期', '類型', '分類', '金額', '付款方式', '
 const SETTINGS_HEADERS = ['Key', 'Value', 'UpdatedAt'];
 const DEFAULT_TOKEN_PLACEHOLDER = 'REPLACE_WITH_YOUR_SECRET_TOKEN';
 const API_TOKEN = 'REPLACE_WITH_YOUR_SECRET_TOKEN';
+const TX_CACHE_VER_KEY = 'sf_tx_ver';
+const TX_CACHE_TTL_SECONDS = 300;
+const TX_CACHE_MAX_BYTES = 95000;
+
+function getTxCacheVersion_() {
+  try {
+    const cache = CacheService.getScriptCache();
+    let ver = cache.get(TX_CACHE_VER_KEY);
+    if (!ver) {
+      ver = String(Date.now());
+      cache.put(TX_CACHE_VER_KEY, ver, 21600);
+    }
+    return ver;
+  } catch (_) {
+    return '';
+  }
+}
+
+function bumpTxCacheVersion_() {
+  try {
+    const cache = CacheService.getScriptCache();
+    cache.put(TX_CACHE_VER_KEY, String(Date.now()), 21600);
+  } catch (_) {}
+}
+
+function readCachedTransactionsByPrefix_(datePrefix) {
+  try {
+    const ver = getTxCacheVersion_();
+    if (!ver) return null;
+    const raw = CacheService.getScriptCache().get('sf_tx_' + ver + '_' + datePrefix);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function writeCachedTransactionsByPrefix_(datePrefix, list) {
+  try {
+    const ver = getTxCacheVersion_();
+    if (!ver || !Array.isArray(list)) return;
+    const json = JSON.stringify(list);
+    if (json.length > TX_CACHE_MAX_BYTES) return;
+    CacheService.getScriptCache().put('sf_tx_' + ver + '_' + datePrefix, json, TX_CACHE_TTL_SECONDS);
+  } catch (_) {}
+}
 
 /**
  * 可直接於指令碼編輯器手動執行此函式，初始化 Transactions 工作表與標題列。
@@ -254,6 +301,7 @@ function doPost(e) {
     if (rowsToAppend.length > 0) {
       const startRow = sheet.getLastRow() + 1;
       sheet.getRange(startRow, 1, rowsToAppend.length, HEADERS.length).setValues(rowsToAppend);
+      bumpTxCacheVersion_();
     }
 
     return jsonResponse_({
@@ -305,6 +353,7 @@ function handleUpdate_(sheet, payload, syncTime) {
   sheet.getRange(rowIndex, 2, 1, HEADERS.length - 1).setValues([
     buildTransactionRowCells_(tx, amount, syncTime),
   ]);
+  bumpTxCacheVersion_();
 
   return {
     ok: true,
@@ -437,6 +486,7 @@ function handleBulkRename_(sheet, payload, syncTime) {
     if (updatedCount > 0) {
       sheet.getRange(2, targetCol, numRows, 1).setValues(colOut);
       sheet.getRange(2, 8, numRows, 1).setValues(syncOut);
+      bumpTxCacheVersion_();
     }
   }
 
@@ -471,6 +521,7 @@ function handleDelete_(sheet, payload) {
   }
 
   sheet.deleteRow(rowIndex);
+  bumpTxCacheVersion_();
   return {
     ok: true,
     action: 'delete',
@@ -542,6 +593,10 @@ function handleBatchMutations_(sheet, payload, syncTime) {
   });
   for (var r = 0; r < rowsToDelete.length; r++) {
     sheet.deleteRow(rowsToDelete[r]);
+  }
+
+  if (updatedIds.length > 0 || deletedIds.length > 0) {
+    bumpTxCacheVersion_();
   }
 
   return {
@@ -1050,8 +1105,14 @@ function getExistingIds_(sheet) {
  * 依日期前綴（YYYY-MM 或 YYYY）讀取試算表明細。
  */
 function readTransactionsByDatePrefix_(sheet, datePrefix) {
+  const cached = readCachedTransactionsByPrefix_(datePrefix);
+  if (cached !== null) return cached;
+
   const lastRow = sheet.getLastRow();
-  if (lastRow <= 1) return [];
+  if (lastRow <= 1) {
+    writeCachedTransactionsByPrefix_(datePrefix, []);
+    return [];
+  }
 
   const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone() || 'Asia/Taipei';
   const rows = sheet.getRange(2, 1, lastRow - 1, HEADERS.length).getValues();
@@ -1080,6 +1141,7 @@ function readTransactionsByDatePrefix_(sheet, datePrefix) {
     });
   }
 
+  writeCachedTransactionsByPrefix_(datePrefix, result);
   return result;
 }
 

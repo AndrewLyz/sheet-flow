@@ -61,6 +61,7 @@ import {
   computeHeaderCollapseState,
   resolveSplashDecision,
   computeSplashDismissDelay,
+  shouldPromptSwUpdate,
   ANALYTICS_DIM_PALETTE,
   ANALYTICS_UNNAMED_MERCHANT,
   formatCompactCurrency,
@@ -5471,4 +5472,10 @@ test('Slice BE: resolveSplashDecision shows only on cold start and resolves them
   assert.equal(computeSplashDismissDelay(30), 210);
   assert.equal(computeSplashDismissDelay(240), 0);
   assert.equal(computeSplashDismissDelay(500), 0);
+});
+
+test('Slice BF: shouldPromptSwUpdate gates non-disruptive SW update banner', () => {
+  assert.equal(shouldPromptSwUpdate({ hasWaiting: false, hasController: true }), false);
+  assert.equal(shouldPromptSwUpdate({ hasWaiting: true, hasController: false }), false);
+  assert.equal(shouldPromptSwUpdate({ hasWaiting: true, hasController: true }), true);
 });

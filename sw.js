@@ -1,4 +1,4 @@
-const APP_VERSION = '0.13.4.2';
+const APP_VERSION = '0.14.0.1';
 const CACHE_NAME = `sheetflow-v${APP_VERSION}`;
 
 const PRECACHE_ASSETS = [
@@ -6,6 +6,10 @@ const PRECACHE_ASSETS = [
   './index.html',
   './styles.css',
   './app.js',
+  './src/calculator.js',
+  './src/gestures-and-motion.js',
+  './src/tags-and-templates.js',
+  './src/analytics.js',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -13,20 +17,17 @@ const PRECACHE_ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches
-      .open(CACHE_NAME)
-      .then((cache) =>
-        Promise.all(
-          PRECACHE_ASSETS.map(async (asset) => {
-            const response = await fetch(new Request(asset, { cache: 'reload' }));
-            if (!response || !response.ok) {
-              throw new Error(`Precache failed for ${asset}: ${response?.status}`);
-            }
-            await cache.put(asset, response);
-          }),
-        ),
-      )
-      .then(() => self.skipWaiting()),
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.all(
+        PRECACHE_ASSETS.map(async (asset) => {
+          const response = await fetch(new Request(asset, { cache: 'reload' }));
+          if (!response || !response.ok) {
+            throw new Error(`Precache failed for ${asset}: ${response?.status}`);
+          }
+          await cache.put(asset, response);
+        }),
+      ),
+    ),
   );
 });
 

@@ -1,9 +1,91 @@
+import {
+  createCalculatorKeypad,
+  createAmountKeypad,
+} from './src/calculator.js';
+import {
+  computeSwipeTargetPage,
+  computeSettingsTabPage,
+  computeSegmentedDragTarget,
+  computeMonthSlideDirection,
+  getTransactionSyncBadge,
+  stepDropletSpring,
+  computeDropletVisualState,
+  computeHeaderCollapseState,
+  computeSheetDismissState,
+  shouldPreventSheetPullTouchMove,
+  prefersReducedMotion,
+} from './src/gestures-and-motion.js';
+import {
+  extractNoteTags,
+  stripNoteTags,
+  toggleNoteTag,
+  collectNoteTagsSummary,
+  MAX_CREATE_BATCH_SIZE,
+  MAX_MUTATION_BATCH_SIZE,
+  sortSyncQueueForDisplay,
+  MAX_QUICK_TEMPLATES,
+  sanitizeQuickTemplates,
+  findMatchingQuickTemplate,
+  hasUnsavedCreateDraft,
+  buildDuplicateDraft,
+  computeSwipeRevealState,
+} from './src/tags-and-templates.js';
+import {
+  ANALYTICS_DIM_PALETTE,
+  ANALYTICS_UNNAMED_MERCHANT,
+  formatCompactCurrency,
+  formatSavingsRateDisplay,
+  shiftIsoDate,
+  normalizeCustomDateRange,
+  resolveCustomRangePreset,
+  computeAnalyticsModel,
+  filterAnalyticsTransactions,
+} from './src/analytics.js';
+
+export {
+  createCalculatorKeypad,
+  createAmountKeypad,
+  computeSwipeTargetPage,
+  computeSettingsTabPage,
+  computeSegmentedDragTarget,
+  computeMonthSlideDirection,
+  getTransactionSyncBadge,
+  stepDropletSpring,
+  computeDropletVisualState,
+  computeHeaderCollapseState,
+  computeSheetDismissState,
+  shouldPreventSheetPullTouchMove,
+  prefersReducedMotion,
+  extractNoteTags,
+  stripNoteTags,
+  toggleNoteTag,
+  collectNoteTagsSummary,
+  MAX_CREATE_BATCH_SIZE,
+  MAX_MUTATION_BATCH_SIZE,
+  sortSyncQueueForDisplay,
+  MAX_QUICK_TEMPLATES,
+  sanitizeQuickTemplates,
+  findMatchingQuickTemplate,
+  hasUnsavedCreateDraft,
+  buildDuplicateDraft,
+  computeSwipeRevealState,
+  ANALYTICS_DIM_PALETTE,
+  ANALYTICS_UNNAMED_MERCHANT,
+  formatCompactCurrency,
+  formatSavingsRateDisplay,
+  shiftIsoDate,
+  normalizeCustomDateRange,
+  resolveCustomRangePreset,
+  computeAnalyticsModel,
+  filterAnalyticsTransactions,
+};
+
 /**
  * SheetFlow 核心領域模型、同步引擎與 iOS PWA 介面控制器。
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.13.4.2';
+export const APP_VERSION = '0.14.0.1';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -1012,166 +1094,6 @@ export function validateGasUrl(rawUrl) {
   }
 }
 
-/**
- * 支援四則運算的 iOS 5 欄計算機數字鍵盤狀態機（先乘除後加減、除以 0 安全防呆、上限 8 位數、新台幣整數）。
- */
-export function createCalculatorKeypad() {
-  const MAX_DIGITS = 8;
-  const MAX_VALUE = 10 ** MAX_DIGITS - 1;
-  const ALLOWED_OPS = new Set(['+', '-', '*', '/']);
-  const OP_DISPLAY_MAP = { '+': '+', '-': '−', '*': '×', '/': '÷' };
-  let tokens = [];
-  let currentInput = '0';
-  let pendingReplace = false;
-
-  function getAllTokens() {
-    return currentInput !== '' ? [...tokens, currentInput] : [...tokens];
-  }
-
-  function computeRawValue() {
-    const all = getAllTokens();
-    if (all.length === 0) return 0;
-    const first = Number.parseInt(all[0], 10);
-    const addSub = [Number.isFinite(first) ? first : 0];
-    for (let i = 1; i < all.length; i += 2) {
-      const op = all[i];
-      const rhs = all[i + 1];
-      if (rhs === undefined) break;
-      const val = Number.parseInt(rhs, 10) || 0;
-      if (op === '*') {
-        addSub[addSub.length - 1] *= val;
-      } else if (op === '/') {
-        addSub[addSub.length - 1] = val === 0 ? 0 : addSub[addSub.length - 1] / val;
-      } else if (op === '+' || op === '-') {
-        addSub.push(op, val);
-      }
-    }
-    let acc = addSub[0];
-    for (let i = 1; i < addSub.length; i += 2) {
-      const op = addSub[i];
-      const val = addSub[i + 1];
-      if (op === '+') acc += val;
-      else if (op === '-') acc -= val;
-    }
-    return Number.isFinite(acc) ? Math.round(acc) : 0;
-  }
-
-  return {
-    pressDigit(ch) {
-      if (typeof ch !== 'string' || !/^(?:[0-9]|00|000)$/.test(ch)) return;
-      if (pendingReplace) {
-        pendingReplace = false;
-        currentInput = /^0+$/.test(ch) ? '0' : ch;
-        return;
-      }
-      if (currentInput === '0' || currentInput === '') {
-        currentInput = /^0+$/.test(ch) ? '0' : ch;
-        return;
-      }
-      const remaining = MAX_DIGITS - currentInput.length;
-      if (remaining <= 0) return;
-      currentInput += ch.length <= remaining ? ch : ch.slice(0, remaining);
-    },
-    pressOperator(op) {
-      if (!ALLOWED_OPS.has(op)) return;
-      pendingReplace = false;
-      if (currentInput !== '') {
-        tokens.push(currentInput, op);
-        currentInput = '';
-      } else if (tokens.length >= 2) {
-        tokens[tokens.length - 1] = op;
-      }
-    },
-    backspace() {
-      pendingReplace = false;
-      if (currentInput.length > 1) {
-        currentInput = currentInput.slice(0, -1);
-      } else if (currentInput.length === 1 && tokens.length > 0) {
-        currentInput = '';
-      } else if (tokens.length >= 2) {
-        tokens.pop();
-        currentInput = tokens.pop() || '0';
-      } else {
-        currentInput = '0';
-      }
-    },
-    clear() {
-      pendingReplace = false;
-      tokens = [];
-      currentInput = '0';
-    },
-    setValue(amount, { replaceOnDigit = false } = {}) {
-      const n = Number.isFinite(amount) ? Math.max(0, Math.trunc(amount)) : 0;
-      tokens = [];
-      currentInput = String(n).slice(0, MAX_DIGITS);
-      pendingReplace = Boolean(replaceOnDigit);
-    },
-    isPendingReplace() {
-      return pendingReplace;
-    },
-    getSnapshot() {
-      return { tokens: [...tokens], currentInput, pendingReplace };
-    },
-    restoreSnapshot(snap) {
-      if (!snap || !Array.isArray(snap.tokens)) return;
-      tokens = [...snap.tokens];
-      currentInput = typeof snap.currentInput === 'string' ? snap.currentInput : '0';
-      pendingReplace = Boolean(snap.pendingReplace);
-    },
-    evaluate() {
-      pendingReplace = false;
-      const result = Math.max(0, Math.min(MAX_VALUE, computeRawValue()));
-      tokens = [];
-      currentInput = String(result);
-      return result;
-    },
-    hasOperator() {
-      return tokens.length > 0;
-    },
-    getValue() {
-      return computeRawValue();
-    },
-    getExpression() {
-      if (tokens.length === 0) return '';
-      return `${getAllTokens().map((t) => OP_DISPLAY_MAP[t] || t).join(' ')} =`;
-    },
-    formatDisplay() {
-      return formatCurrency(computeRawValue());
-    },
-  };
-}
-
-/**
- * 新台幣整數金額自訂鍵盤狀態機（上限 8 位數、不支援小數與運算）。
- */
-export function createAmountKeypad() {
-  const MAX_DIGITS = 8;
-  let buffer = '0';
-
-  return {
-    pressDigit(ch) {
-      if (typeof ch !== 'string' || !/^[0-9]$/.test(ch)) return;
-      if (buffer === '0') {
-        buffer = ch;
-        return;
-      }
-      if (buffer.length >= MAX_DIGITS) return;
-      buffer += ch;
-    },
-    backspace() {
-      buffer = buffer.length <= 1 ? '0' : buffer.slice(0, -1);
-    },
-    clear() {
-      buffer = '0';
-    },
-    getValue() {
-      return Number.parseInt(buffer, 10) || 0;
-    },
-    formatDisplay() {
-      return formatCurrency(Number.parseInt(buffer, 10) || 0);
-    },
-  };
-}
 
 const STORAGE_KEYS = Object.freeze({
   config: 'sheetflow_config',
@@ -4001,824 +3923,7 @@ function formatMonthPillLabel(monthKey) {
   return `${y}年 ${m}月`;
 }
 
-/**
- * 依水平拖曳距離、視窗寬度與手勢速度判定橫向分頁目標（鉗制於 0 到 pageCount - 1）。
- */
-export function computeSwipeTargetPage({
-  currentPage = 0,
-  deltaX = 0,
-  viewportWidth = 390,
-  velocityX = 0,
-  pageCount = 2,
-}) {
-  const maxPage = Math.max(0, Math.floor(Number(pageCount) || 2) - 1);
-  const current = Math.max(0, Math.min(maxPage, Math.round(Number(currentPage) || 0)));
-  const width = Math.max(1, Number(viewportWidth) || 390);
-  const ratio = deltaX / width;
 
-  if (deltaX < 0 && (ratio <= -0.22 || velocityX <= -0.35)) {
-    return Math.min(maxPage, current + 1);
-  }
-  if (deltaX > 0 && (ratio >= 0.22 || velocityX >= 0.35)) {
-    return Math.max(0, current - 1);
-  }
-  return current;
-}
-
-/**
- * 依水平拖曳距離、視窗寬度與手勢速度判定設定分頁目標（鉗制於 0 到 pageCount - 1）。
- */
-export function computeSettingsTabPage({
-  currentPage = 0,
-  deltaX = 0,
-  viewportWidth = 390,
-  velocityX = 0,
-  pageCount = 3,
-}) {
-  const maxPage = Math.max(0, Number(pageCount) - 1);
-  const current = Math.max(0, Math.min(maxPage, Math.round(Number(currentPage) || 0)));
-  const width = Math.max(1, Number(viewportWidth) || 390);
-  const ratio = deltaX / width;
-
-  if (deltaX < 0 && (ratio <= -0.22 || velocityX <= -0.35)) {
-    return Math.min(maxPage, current + 1);
-  }
-  if (deltaX > 0 && (ratio >= 0.22 || velocityX >= 0.35)) {
-    return Math.max(0, current - 1);
-  }
-  return current;
-}
-
-/**
- * 依分段控制器橫向拖曳距離與速度解析目標分頁索引（鉗制於 0 到 count - 1）。
- */
-export function computeSegmentedDragTarget({
-  startIndex = 0,
-  deltaX = 0,
-  segmentWidth = 60,
-  count = 2,
-  velocityX = 0,
-}) {
-  const maxIndex = Math.max(0, Math.floor(Number(count) || 1) - 1);
-  const start = Math.max(0, Math.min(maxIndex, Math.round(Number(startIndex) || 0)));
-  const segW = Math.max(20, Number(segmentWidth) || 60);
-  const dx = Number(deltaX) || 0;
-  const vx = Number(velocityX) || 0;
-  const raw = Math.max(0, Math.min(maxIndex, start + dx / segW));
-  let target = Math.round(raw);
-  if (target === start && Math.abs(dx) >= 10) {
-    if (vx >= 0.28) target = Math.min(maxIndex, start + 1);
-    else if (vx <= -0.28) target = Math.max(0, start - 1);
-  }
-  return Math.max(0, Math.min(maxIndex, target));
-}
-
-/**
- * 比較前後帳務月份字串，回傳方向（1 = 往未來月、-1 = 往過去月、0 = 未變）。
- */
-export function computeMonthSlideDirection(prevMonth, nextMonth) {
-  const prev = String(prevMonth || '');
-  const next = String(nextMonth || '');
-  if (next > prev) return 1;
-  if (next < prev) return -1;
-  return 0;
-}
-
-/**
- * 決定單筆明細列的同步標籤：已同步時隱藏（回傳 null），僅待同步或失敗時提示。
- */
-export function getTransactionSyncBadge(syncStatus) {
-  if (syncStatus === SYNC_STATUS.failed) {
-    return { cls: ' is-failed', label: '失敗' };
-  }
-  if (syncStatus === SYNC_STATUS.pending) {
-    return { cls: ' is-pending', label: '待同步' };
-  }
-  return null;
-}
-
-/**
- * 推進 App Store iOS 26 液態水滴切換的阻尼彈簧物理狀態（含加減速細長／寬短形變）。
- */
-export function stepDropletSpring(phys, dt = 1 / 60) {
-  const stepDt = Math.min(0.032, Math.max(0.004, Number(dt) || 1 / 60));
-  let x = Number(phys.x) || 0;
-  let vx = Number(phys.vx) || 0;
-  let swell = Math.max(0, Number(phys.swell) || 0);
-  let vSwell = Number(phys.vSwell) || 0;
-  let deform = Number(phys.deform) || 0;
-  let vDeform = Number(phys.vDeform) || 0;
-  const targetX = Number(phys.targetX) || 0;
-  const dragTargetX = Number(phys.dragTargetX) || 0;
-  const targetSwell = Number(phys.targetSwell) || 0;
-  const dragging = Boolean(phys.dragging);
-
-  const prevSpeed = Math.abs(vx);
-  const fx = dragging
-    ? (dragTargetX - x) * 320 - vx * 23
-    : (targetX - x) * 95 - vx * 14.5;
-  vx += fx * stepDt;
-  x += vx * stepDt;
-
-  const nextSpeed = Math.abs(vx);
-  const speedAccel = (nextSpeed - prevSpeed) / stepDt;
-  const targetDeform = Math.max(-1, Math.min(1, speedAccel / 16));
-  const fDeform = (targetDeform - deform) * 190 - vDeform * 14.5;
-  vDeform += fDeform * stepDt;
-  deform = Math.max(-1, Math.min(1, deform + vDeform * stepDt));
-
-  const desiredSwell = dragging
-    ? 1
-    : Math.min(1, Math.max(targetSwell, nextSpeed * 0.55));
-  const fs = (desiredSwell - swell) * 150 - vSwell * 16.5;
-  vSwell += fs * stepDt;
-  swell = Math.max(0, swell + vSwell * stepDt);
-
-  const settled =
-    !dragging &&
-    Math.abs(targetX - x) < 0.0015 &&
-    Math.abs(vx) < 0.004 &&
-    Math.abs(desiredSwell - swell) < 0.004 &&
-    Math.abs(vSwell) < 0.004 &&
-    Math.abs(deform) < 0.004 &&
-    Math.abs(vDeform) < 0.006;
-
-  if (settled) {
-    return {
-      ...phys,
-      x: targetX,
-      vx: 0,
-      swell: 0,
-      vSwell: 0,
-      deform: 0,
-      vDeform: 0,
-      settled: true,
-    };
-  }
-
-  return {
-    ...phys,
-    x,
-    vx,
-    swell,
-    vSwell,
-    deform,
-    vDeform,
-    settled: false,
-  };
-}
-
-/**
- * 計算液態水滴切換每一幀的幾何與不透明度狀態：
- * 一旦啟動挖空（cutoutActive），水滴容器即刻維持不透明（lensOpacity === 1），
- * 防止按下第一幀尚未升滿前穿透顯示底部文字；邊框反光則由 rimOpacity 隨 swell 平滑淡入。
- */
-export function computeDropletVisualState({
-  x = 0,
-  swell = 0,
-  deform = 0,
-  trackW = 220,
-  trackH = 58,
-  tabCount = 2,
-  reducedMotion = false,
-} = {}) {
-  const safeTabCount = Math.max(1, Math.floor(Number(tabCount) || 2));
-  const safeTrackW = Math.max(80, Number(trackW) || 220);
-  const safeTrackH = Math.max(40, Number(trackH) || 58);
-  const slotW = (safeTrackW - 8) / safeTabCount;
-  const safeX = Number(x) || 0;
-  const safeSwell = Math.max(0, Number(swell) || 0);
-  const safeDeform = Math.max(-1, Math.min(1, Number(deform) || 0));
-  const cy = safeTrackH / 2;
-  const cx = 4 + slotW * (0.5 + safeX);
-
-  if (reducedMotion || safeSwell <= 0.015) {
-    return {
-      active: false,
-      cutoutActive: false,
-      lensOpacity: 0,
-      restOpacity: 1,
-      rimOpacity: 0,
-      x: safeX,
-      swell: safeSwell,
-      deform: 0,
-      deformState: 'neutral',
-      curW: slotW,
-      curH: 50,
-      cx,
-      cy,
-      lensLeft: 4 + slotW * safeX,
-      lensTop: (safeTrackH - 50) / 2,
-    };
-  }
-
-  const deformX = 1 + safeDeform * 0.15;
-  const deformY = 1 - safeDeform * 0.14;
-  const curW = slotW * (1 + safeSwell * 0.16) * deformX;
-  const curH = 50 * (1 + safeSwell * 0.36) * deformY;
-  const lensLeft = cx - curW / 2;
-  const lensTop = cy - curH / 2;
-  const deformState = safeDeform > 0.12 ? 'stretch' : safeDeform < -0.12 ? 'squash' : 'neutral';
-
-  return {
-    active: true,
-    cutoutActive: true,
-    lensOpacity: 1,
-    restOpacity: Math.max(0, 1 - safeSwell * 2.2),
-    rimOpacity: Math.min(1, Math.max(0, safeSwell * 1.45)),
-    x: safeX,
-    swell: safeSwell,
-    deform: safeDeform,
-    deformState,
-    curW,
-    curH,
-    cx,
-    cy,
-    lensLeft,
-    lensTop,
-  };
-}
-
-/**
- * 計算頂部帳本大標題隨頁面捲動收合與漸進霧化幕狀態（方案 A）：
- * scrollTop >= 38px 視為進入收合態（大標題淡出、緊湊帳本膠囊進駐頂列）。
- */
-export function computeHeaderCollapseState(scrollTop = 0, { reducedMotion = false } = {}) {
-  const y = Math.max(0, Number(scrollTop) || 0);
-  if (reducedMotion) {
-    const collapsed = y >= 26;
-    return {
-      progress: collapsed ? 1 : 0,
-      collapsed,
-      largeOpacity: collapsed ? 0 : 1,
-      largeTranslateY: 0,
-      compactOpacity: collapsed ? 1 : 0,
-      compactTranslateY: 0,
-      compactScale: 1,
-      curtainOpacity: collapsed ? 1 : 0.65,
-    };
-  }
-  const progress = Math.max(0, Math.min(1, y / 52));
-  const largeOpacity = Math.max(0, 1 - progress * 1.45);
-  const largeTranslateY = Number((-progress * 18).toFixed(2));
-  const compactProgress = Math.max(0, Math.min(1, (progress - 0.35) / 0.65));
-  return {
-    progress,
-    collapsed: y >= 38,
-    largeOpacity,
-    largeTranslateY,
-    compactOpacity: Number(compactProgress.toFixed(3)),
-    compactTranslateY: Number(((1 - compactProgress) * 6).toFixed(2)),
-    compactScale: Number((0.94 + compactProgress * 0.06).toFixed(3)),
-    curtainOpacity: Number((0.65 + progress * 0.35).toFixed(3)),
-  };
-}
-
-export const ANALYTICS_DIM_PALETTE = Object.freeze([
-  '#3285D4',
-  '#3EC06F',
-  '#DA8E31',
-  '#A256D4',
-  '#DC4768',
-  '#38A5BA',
-]);
-
-export const ANALYTICS_UNNAMED_MERCHANT = '未填店家';
-
-/**
- * 精簡新台幣金額格式（無 NT$ 前綴，適合 3 欄 KPI 副標呈現 6 位數年度結餘）。
- */
-export function formatCompactCurrency(amount) {
-  const n = Number.isFinite(amount) ? Math.trunc(amount) : 0;
-  if (n < 0) return `-$${Math.abs(n).toLocaleString('en-US')}`;
-  return `$${n.toLocaleString('en-US')}`;
-}
-
-/**
- * 格式化分析頁儲蓄率卡片顯示內容；當支出或收入被隱藏（結餘隱藏）時同步遮罩，
- * 避免透過「支出金額＋儲蓄率」反推出真實收入。
- */
-export function formatSavingsRateDisplay({
-  savingsRate = null,
-  hideExpense = false,
-  hideIncome = false,
-} = {}) {
-  if (hideExpense || hideIncome) {
-    return { text: MASKED_AMOUNT, cls: '', masked: true };
-  }
-  const numRate =
-    typeof savingsRate === 'number'
-      ? savingsRate
-      : typeof savingsRate === 'string' && savingsRate.trim() !== ''
-      ? Number(savingsRate)
-      : NaN;
-  if (!Number.isFinite(numRate)) {
-    return { text: '—', cls: '', masked: false };
-  }
-  const rate = Math.round(numRate);
-  return {
-    text: `${rate}%`,
-    cls: rate >= 0 ? 'is-good' : 'is-warn',
-    masked: false,
-  };
-}
-
-function resolveAnalyticsDimKey(tx, dimension) {
-  if (dimension === 'payment') {
-    return String(tx?.paymentMethod || '').trim() || '現金';
-  }
-  if (dimension === 'ledger') {
-    return normalizeLedgerName(tx?.ledger);
-  }
-  return String(tx?.category || '').trim() || '固定與其他';
-}
-
-function resolveAnalyticsMerchant(tx) {
-  const m = typeof tx?.merchant === 'string' ? tx.merchant.trim() : '';
-  return m || ANALYTICS_UNNAMED_MERCHANT;
-}
-
-function parseIsoDateUtc(isoDate) {
-  const [y, m, d] = String(isoDate || '').split('-').map(Number);
-  return Date.UTC(y || 2026, (m || 1) - 1, d || 1);
-}
-
-/**
- * 將 YYYY-MM-DD 日期依指定天數加減（跨月、跨年、閏年安全）。
- */
-export function shiftIsoDate(isoDate, deltaDays) {
-  const clean = /^\d{4}-\d{2}-\d{2}$/.test(String(isoDate || ''))
-    ? String(isoDate)
-    : formatLocalDate(new Date());
-  const ms = parseIsoDateUtc(clean) + Math.trunc(Number(deltaDays) || 0) * 86400000;
-  const dt = new Date(ms);
-  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
-}
-
-/**
- * 正規化自訂分析日期區間（預設近 30 天，自動對調反向起迄日，計算等長前期區間、顆粒度與涵蓋年份）。
- */
-export function normalizeCustomDateRange(
-  startDate = '',
-  endDate = '',
-  todayIso = formatLocalDate(new Date()),
-) {
-  const cleanToday = /^\d{4}-\d{2}-\d{2}$/.test(String(todayIso || ''))
-    ? String(todayIso)
-    : formatLocalDate(new Date());
-  const validStart = /^\d{4}-\d{2}-\d{2}$/.test(String(startDate || ''))
-    ? String(startDate)
-    : shiftIsoDate(cleanToday, -29);
-  const validEnd = /^\d{4}-\d{2}-\d{2}$/.test(String(endDate || ''))
-    ? String(endDate)
-    : cleanToday;
-  const start = validStart <= validEnd ? validStart : validEnd;
-  const end = validStart <= validEnd ? validEnd : validStart;
-  const dayCount = Math.max(
-    1,
-    Math.round((parseIsoDateUtc(end) - parseIsoDateUtc(start)) / 86400000) + 1,
-  );
-  const prevEndDate = shiftIsoDate(start, -1);
-  const prevStartDate = shiftIsoDate(prevEndDate, -(dayCount - 1));
-  const granularity = dayCount > 62 ? 'month' : 'day';
-  const startYear = Number(start.slice(0, 4));
-  const endYear = Number(end.slice(0, 4));
-  const years = [];
-  for (let y = startYear; y <= endYear; y += 1) {
-    years.push(String(y));
-  }
-  return {
-    startDate: start,
-    endDate: end,
-    dayCount,
-    prevStartDate,
-    prevEndDate,
-    granularity,
-    years,
-  };
-}
-
-/**
- * 依快捷鍵代碼（7d / 30d / 90d / ytd）解析起迄日期。
- */
-export function resolveCustomRangePreset(preset, todayIso = formatLocalDate(new Date())) {
-  const cleanToday = /^\d{4}-\d{2}-\d{2}$/.test(String(todayIso || ''))
-    ? String(todayIso)
-    : formatLocalDate(new Date());
-  if (preset === '7d') {
-    return { startDate: shiftIsoDate(cleanToday, -6), endDate: cleanToday };
-  }
-  if (preset === '90d') {
-    return { startDate: shiftIsoDate(cleanToday, -89), endDate: cleanToday };
-  }
-  if (preset === 'ytd') {
-    return { startDate: `${cleanToday.slice(0, 4)}-01-01`, endDate: cleanToday };
-  }
-  return { startDate: shiftIsoDate(cleanToday, -29), endDate: cleanToday };
-}
-
-/**
- * 計算分析頁多維統計模型（支援本月 / 整年 / 自訂、支出 / 收入、分類 / 支付方式 / 帳本、時間節奏與 Top 5 店家）。
- */
-export function computeAnalyticsModel({
-  scope = 'month',
-  periodKey = '',
-  customStart = '',
-  customEnd = '',
-  txType = TX_TYPE.expense,
-  dimension = 'category',
-  selectedDimKey = null,
-  transactions = [],
-  prevTransactions = [],
-  todayIso = formatLocalDate(new Date()),
-} = {}) {
-  const safeScope = scope === 'year' ? 'year' : scope === 'custom' ? 'custom' : 'month';
-  const safeType = txType === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
-  const safeDim = ['category', 'payment', 'ledger'].includes(dimension) ? dimension : 'category';
-  const cleanSelectedDimKey =
-    typeof selectedDimKey === 'string' && selectedDimKey.trim() ? selectedDimKey.trim() : null;
-  const list = Array.isArray(transactions) ? transactions : [];
-  const prevList = Array.isArray(prevTransactions) ? prevTransactions : [];
-
-  let totalExpense = 0;
-  let totalIncome = 0;
-  const scopedList = [];
-  for (const tx of list) {
-    if (!tx) continue;
-    const amt = Math.max(0, Math.round(Number(tx.amount) || 0));
-    if (tx.type === TX_TYPE.income) {
-      totalIncome += amt;
-    } else {
-      totalExpense += amt;
-    }
-    if ((tx.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense) === safeType) {
-      scopedList.push({ ...tx, amount: amt });
-    }
-  }
-
-  let prevExpense = 0;
-  for (const tx of prevList) {
-    if (!tx || tx.type === TX_TYPE.income) continue;
-    prevExpense += Math.max(0, Math.round(Number(tx.amount) || 0));
-  }
-
-  const scopedTotal = safeType === TX_TYPE.income ? totalIncome : totalExpense;
-
-  // Elapsed denominator
-  const cleanToday = /^\d{4}-\d{2}-\d{2}$/.test(String(todayIso || ''))
-    ? todayIso
-    : formatLocalDate(new Date());
-  const cleanYear = /^\d{4}$/.test(String(periodKey || ''))
-    ? periodKey
-    : cleanToday.slice(0, 4);
-  const cleanMonth = /^\d{4}-\d{2}$/.test(String(periodKey || ''))
-    ? periodKey
-    : cleanToday.slice(0, 7);
-
-  const customRange =
-    safeScope === 'custom' ? normalizeCustomDateRange(customStart, customEnd, cleanToday) : null;
-  const granularity =
-    safeScope === 'year' ? 'month' : safeScope === 'custom' ? customRange.granularity : 'day';
-
-  let avgDivisor = 1;
-  let avgSubtitle = '';
-  let monthBucketCount = 30;
-  if (safeScope === 'year') {
-    const monthsElapsed =
-      cleanYear === cleanToday.slice(0, 4)
-        ? Math.max(1, Math.min(12, Number(cleanToday.slice(5, 7)) || 12))
-        : 12;
-    avgDivisor = monthsElapsed;
-    avgSubtitle = monthsElapsed < 12 ? `已累積 ${monthsElapsed} 個月` : '12 個月平均';
-  } else if (safeScope === 'custom') {
-    avgDivisor = customRange.dayCount;
-    avgSubtitle = `共 ${customRange.dayCount} 天`;
-  } else {
-    const [yNum, mNum] = cleanMonth.split('-').map(Number);
-    const daysInMonth = new Date(yNum, mNum, 0).getDate();
-    const isCurrentMonth = cleanMonth === cleanToday.slice(0, 7);
-    const daysElapsed = isCurrentMonth
-      ? Math.max(1, Math.min(daysInMonth, Number(cleanToday.slice(8, 10)) || daysInMonth))
-      : daysInMonth;
-    monthBucketCount = daysElapsed;
-    avgDivisor = daysElapsed;
-    avgSubtitle = isCurrentMonth ? `已累積 ${daysElapsed} 天` : `共 ${daysElapsed} 天`;
-  }
-
-  const hasBaseline = prevExpense > 0;
-  const deltaAmount = totalExpense - prevExpense;
-  const deltaPct = hasBaseline ? Math.round((deltaAmount / prevExpense) * 100) : null;
-  const balance = totalIncome - totalExpense;
-  const savingsRate = totalIncome > 0 ? Math.round((balance / totalIncome) * 100) : null;
-
-  // Multi-dimension breakdown (with per-item period-over-period delta)
-  const prevDimGroups = new Map();
-  let prevScopedTotal = 0;
-  for (const tx of prevList) {
-    if (!tx) continue;
-    if ((tx.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense) !== safeType) continue;
-    const amt = Math.max(0, Math.round(Number(tx.amount) || 0));
-    const key = resolveAnalyticsDimKey(tx, safeDim);
-    prevDimGroups.set(key, (prevDimGroups.get(key) || 0) + amt);
-    prevScopedTotal += amt;
-  }
-  const hasScopedBaseline = prevScopedTotal > 0;
-
-  const dimGroups = new Map();
-  for (const tx of scopedList) {
-    const key = resolveAnalyticsDimKey(tx, safeDim);
-    const cur = dimGroups.get(key) || { key, amount: 0, count: 0 };
-    cur.amount += tx.amount;
-    cur.count += 1;
-    dimGroups.set(key, cur);
-  }
-  const breakdown = Array.from(dimGroups.values())
-    .filter((item) => item.amount > 0)
-    .sort((a, b) => b.amount - a.amount || b.count - a.count)
-    .map((item) => {
-      const prevAmount = prevDimGroups.get(item.key) || 0;
-      const deltaAmount = item.amount - prevAmount;
-      const deltaPct = prevAmount > 0 ? Math.round((deltaAmount / prevAmount) * 100) : null;
-      return {
-        key: item.key,
-        category: item.key,
-        amount: item.amount,
-        count: item.count,
-        percentage: scopedTotal > 0 ? Math.round((item.amount / scopedTotal) * 1000) / 10 : 0,
-        prevAmount,
-        deltaAmount,
-        deltaPct,
-      };
-    });
-
-  let topIncrease = null;
-  if (hasScopedBaseline) {
-    for (const item of breakdown) {
-      if (item.deltaAmount <= 0) continue;
-      if (!topIncrease || item.deltaAmount > topIncrease.deltaAmount) {
-        topIncrease = {
-          key: item.key,
-          deltaAmount: item.deltaAmount,
-          deltaPct: item.deltaPct,
-          amount: item.amount,
-        };
-      }
-    }
-  }
-
-  // Time buckets (12 months in year mode; elapsed days in month mode; auto day/month in custom mode)
-  const bucketTotals = new Map();
-  for (const tx of scopedList) {
-    const dateStr = String(tx.date || '');
-    const key = granularity === 'month' ? dateStr.slice(0, 7) : dateStr.slice(0, 10);
-    if (!key) continue;
-    const cur = bucketTotals.get(key) || { total: 0, count: 0 };
-    cur.total += tx.amount;
-    cur.count += 1;
-    bucketTotals.set(key, cur);
-  }
-
-  const buckets = [];
-  if (safeScope === 'year') {
-    for (let m = 1; m <= 12; m++) {
-      const key = `${cleanYear}-${String(m).padStart(2, '0')}`;
-      const agg = bucketTotals.get(key) || { total: 0, count: 0 };
-      buckets.push({
-        key,
-        num: m,
-        tick: String(m),
-        shortLabel: `${m}月`,
-        fullLabel: `${cleanYear}年 ${m}月`,
-        total: agg.total,
-        count: agg.count,
-      });
-    }
-  } else if (safeScope === 'custom' && granularity === 'month') {
-    const multiYear = customRange.years.length > 1;
-    const [sy, sm] = customRange.startDate.slice(0, 7).split('-').map(Number);
-    const [ey, em] = customRange.endDate.slice(0, 7).split('-').map(Number);
-    let cy = sy;
-    let cm = sm;
-    let idx = 0;
-    while (cy < ey || (cy === ey && cm <= em)) {
-      const key = `${cy}-${String(cm).padStart(2, '0')}`;
-      const agg = bucketTotals.get(key) || { total: 0, count: 0 };
-      const tickLabel = multiYear ? `${String(cy).slice(2)}/${cm}` : `${cm}月`;
-      buckets.push({
-        key,
-        num: idx + 1,
-        tick: tickLabel,
-        shortLabel: tickLabel,
-        fullLabel: `${cy}年 ${cm}月`,
-        total: agg.total,
-        count: agg.count,
-      });
-      cm += 1;
-      if (cm > 12) {
-        cm = 1;
-        cy += 1;
-      }
-      idx += 1;
-    }
-  } else if (safeScope === 'custom') {
-    const tickStep = Math.max(1, Math.ceil(customRange.dayCount / 6));
-    for (let i = 0; i < customRange.dayCount; i += 1) {
-      const key = shiftIsoDate(customRange.startDate, i);
-      const mNum = Number(key.slice(5, 7));
-      const dNum = Number(key.slice(8, 10));
-      const agg = bucketTotals.get(key) || { total: 0, count: 0 };
-      const isEdge = i === 0 || i === customRange.dayCount - 1;
-      buckets.push({
-        key,
-        num: dNum,
-        tick: isEdge || i % tickStep === 0 ? `${mNum}/${dNum}` : '',
-        shortLabel: `${mNum}/${dNum}`,
-        fullLabel: `${mNum}月${dNum}日`,
-        total: agg.total,
-        count: agg.count,
-      });
-    }
-  } else {
-    const mNum = Number(cleanMonth.slice(5, 7));
-    for (let d = 1; d <= monthBucketCount; d++) {
-      const key = `${cleanMonth}-${String(d).padStart(2, '0')}`;
-      const agg = bucketTotals.get(key) || { total: 0, count: 0 };
-      buckets.push({
-        key,
-        num: d,
-        tick: d === 1 || d % 5 === 0 ? String(d) : '',
-        shortLabel: `${mNum}/${d}`,
-        fullLabel: `${mNum}月${d}日`,
-        total: agg.total,
-        count: agg.count,
-      });
-    }
-  }
-
-  let maxTotal = 0;
-  let peakBucket = null;
-  let sumBuckets = 0;
-  for (const b of buckets) {
-    sumBuckets += b.total;
-    if (b.total > maxTotal) {
-      maxTotal = b.total;
-      peakBucket = b;
-    }
-  }
-  const avgBucketTotal = buckets.length > 0 ? Math.round(sumBuckets / buckets.length) : 0;
-
-  // Top 5 merchants / sources (filtered by selectedDimKey when set)
-  const merchantGroups = new Map();
-  const merchantSource = cleanSelectedDimKey
-    ? scopedList.filter((tx) => resolveAnalyticsDimKey(tx, safeDim) === cleanSelectedDimKey)
-    : scopedList;
-  for (const tx of merchantSource) {
-    const name = resolveAnalyticsMerchant(tx);
-    const cat = String(tx.category || '').trim() || '固定與其他';
-    let entry = merchantGroups.get(name);
-    if (!entry) {
-      entry = {
-        name,
-        isUnnamed: name === ANALYTICS_UNNAMED_MERCHANT,
-        total: 0,
-        count: 0,
-        catCounts: new Map(),
-      };
-      merchantGroups.set(name, entry);
-    }
-    entry.total += tx.amount;
-    entry.count += 1;
-    entry.catCounts.set(cat, (entry.catCounts.get(cat) || 0) + 1);
-  }
-  const topMerchants = Array.from(merchantGroups.values())
-    .sort((a, b) => b.total - a.total || b.count - a.count)
-    .slice(0, 5)
-    .map((m) => {
-      let primaryCategory = '固定與其他';
-      let bestCount = -1;
-      for (const [cat, cnt] of m.catCounts.entries()) {
-        if (cnt > bestCount) {
-          bestCount = cnt;
-          primaryCategory = cat;
-        }
-      }
-      return {
-        name: m.name,
-        isUnnamed: m.isUnnamed,
-        total: m.total,
-        count: m.count,
-        category: primaryCategory,
-      };
-    });
-
-  const tagGroups = new Map();
-  for (const tx of scopedList) {
-    const tags = extractNoteTags(tx.note);
-    for (const tag of tags) {
-      const cur = tagGroups.get(tag) || { tag, count: 0, total: 0 };
-      cur.count += 1;
-      cur.total += tx.amount;
-      tagGroups.set(tag, cur);
-    }
-  }
-  const tagSummary = Array.from(tagGroups.values())
-    .sort((a, b) => b.total - a.total || b.count - a.count)
-    .map((t) => ({
-      ...t,
-      percentage: scopedTotal > 0 ? Math.round((t.total / scopedTotal) * 1000) / 10 : 0,
-    }));
-
-  return {
-    scope: safeScope,
-    periodKey,
-    customRange,
-    txType: safeType,
-    dimension: safeDim,
-    selectedDimKey: cleanSelectedDimKey,
-    totalCount: list.length,
-    scopedCount: scopedList.length,
-    totalExpense,
-    totalIncome,
-    balance,
-    scopedTotal,
-    kpi: {
-      avgExpense: Math.round(totalExpense / avgDivisor),
-      avgSubtitle,
-      comparison: {
-        hasBaseline,
-        prevExpense,
-        deltaAmount,
-        deltaPct,
-      },
-      hasScopedBaseline,
-      topIncrease,
-      savingsRate,
-    },
-    breakdown,
-    timeSeries: {
-      granularity,
-      buckets,
-      avgTotal: avgBucketTotal,
-      maxTotal,
-      peakKey: peakBucket ? peakBucket.key : null,
-    },
-    topMerchants,
-    tagSummary,
-  };
-}
-
-/**
- * 依分析圖表目前選取的維度、時間桶或店家過濾明細清單。
- */
-export function filterAnalyticsTransactions(
-  transactions = [],
-  {
-    scope = 'month',
-    txType = TX_TYPE.expense,
-    dimension = 'category',
-    selectedDimKey = null,
-    selectedBucket = null,
-    selectedMerchant = null,
-    selectedTag = null,
-  } = {},
-) {
-  const list = Array.isArray(transactions) ? transactions : [];
-  const hasFilter = Boolean(selectedDimKey || selectedBucket || selectedMerchant || selectedTag);
-  if (!hasFilter) return list.slice();
-
-  const safeType = txType === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
-  return list.filter((tx) => {
-    if (!tx) return false;
-    const type = tx.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
-    if (type !== safeType) return false;
-    if (selectedDimKey && resolveAnalyticsDimKey(tx, dimension) !== selectedDimKey) {
-      return false;
-    }
-    if (selectedBucket) {
-      const dateStr = String(tx.date || '');
-      const isMonthBucket = selectedBucket.length === 7;
-      const matchesBucket = isMonthBucket
-        ? dateStr.slice(0, 7) === selectedBucket
-        : dateStr.slice(0, 10) === selectedBucket;
-      if (!matchesBucket) return false;
-    }
-    if (selectedMerchant && resolveAnalyticsMerchant(tx) !== selectedMerchant) {
-      return false;
-    }
-    if (selectedTag && !extractNoteTags(tx.note).includes(selectedTag)) {
-      return false;
-    }
-    return true;
-  });
-}
-
-function prefersReducedMotion() {
-  return (
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  );
-}
 
 function triggerTransientClass(el, className, durationMs = 340) {
   if (!el || prefersReducedMotion()) return;
@@ -4828,66 +3933,6 @@ function triggerTransientClass(el, className, durationMs = 340) {
   window.setTimeout(() => el.classList.remove(className), durationMs);
 }
 
-/**
- * 計算 Bottom Sheet 向下拖曳關閉仲裁狀態：
- * 支援頂部把手立即拖曳，或於內部捲動位於頂端時自表身任一處向下滑動關閉（水平滑動／內部捲動互不衝突）。
- */
-const SHEET_DISMISS_AXIS_SLOPE = 1.15;
-const SHEET_DISMISS_MAX_SCROLL_TOP = 1;
-
-export function computeSheetDismissState({
-  dy = 0,
-  dx = 0,
-  vy = 0,
-  fromGrab = false,
-  scrollTop = 0,
-  dragging = false,
-} = {}) {
-  const numDy = Number(dy) || 0;
-  const numDx = Number(dx) || 0;
-  const numVy = Number(vy) || 0;
-  const numScrollTop = Math.max(0, Number(scrollTop) || 0);
-  const startThreshold = fromGrab ? 0 : 10;
-  const makeDragResult = (rawDragY) => {
-    const dragY = Math.max(0, rawDragY);
-    const shouldDismiss = dragY > 85 || (dragY > 36 && numVy >= 0.45);
-    return { action: 'drag', dragY, shouldDismiss };
-  };
-
-  if (dragging || fromGrab) {
-    return makeDragResult(numDy - startThreshold);
-  }
-  if (Math.abs(numDx) > 10 && Math.abs(numDx) >= Math.abs(numDy)) {
-    return { action: 'lockout', dragY: 0, shouldDismiss: false };
-  }
-  if (numDy < -6 && Math.abs(numDy) > Math.abs(numDx)) {
-    return { action: 'lockout', dragY: 0, shouldDismiss: false };
-  }
-  if (numScrollTop > SHEET_DISMISS_MAX_SCROLL_TOP) {
-    return { action: 'ignore', dragY: 0, shouldDismiss: false };
-  }
-  if (numDy >= startThreshold && numDy > Math.abs(numDx) * SHEET_DISMISS_AXIS_SLOPE) {
-    return makeDragResult(numDy - startThreshold);
-  }
-
-  return { action: 'pending', dragY: 0, shouldDismiss: false };
-}
-
-export function shouldPreventSheetPullTouchMove({
-  active = false,
-  lockedOut = false,
-  dragging = false,
-  dy = 0,
-  dx = 0,
-  scrollTop = 0,
-} = {}) {
-  if (dragging) return true;
-  if (!active || lockedOut) return false;
-  if ((Number(scrollTop) || 0) > SHEET_DISMISS_MAX_SCROLL_TOP) return false;
-  const numDy = Number(dy) || 0;
-  const numDx = Number(dx) || 0;
-  return numDy > 6 && numDy > Math.abs(numDx) * SHEET_DISMISS_AXIS_SLOPE;
-}
 
 function findVerticalScrollTop(target, rootEl) {
   let node = target;
@@ -5090,282 +4135,8 @@ function attachSheetDrag(
   triggerEl.addEventListener('pointercancel', finish);
 }
 
-const NOTE_TAG_REGEX = /#([^\s#.,;:!?，。；：！？、()（）[\]{}]+)/g;
 const DEFAULT_QUICK_TAGS = ['#報帳', '#旅遊', '#聚餐'];
 
-/**
- * 從備註文字解析出所有 `#標籤`（去重保序，支援中英數、底線與連字號）。
- */
-export function extractNoteTags(note) {
-  if (typeof note !== 'string' || !note.includes('#')) return [];
-  const seen = new Set();
-  const tags = [];
-  NOTE_TAG_REGEX.lastIndex = 0;
-  let match;
-  while ((match = NOTE_TAG_REGEX.exec(note)) !== null) {
-    const raw = String(match[1] || '').trim();
-    if (!raw) continue;
-    const tag = `#${raw}`;
-    if (seen.has(tag)) continue;
-    seen.add(tag);
-    tags.push(tag);
-  }
-  return tags;
-}
-
-/**
- * 移除備註文字中的 `#標籤`（供純文字顯示去重使用，不修改原始資料）。
- */
-export function stripNoteTags(note) {
-  if (typeof note !== 'string' || !note) return '';
-  if (!note.includes('#')) return note.trim();
-  const lines = note.split('\n').map((line) =>
-    line
-      .replace(NOTE_TAG_REGEX, '')
-      .replace(/[ \t]{2,}/g, ' ')
-      .trim(),
-  );
-  return lines.filter((line) => line.length > 0).join('\n');
-}
-
-/**
- * 在備註文字中切換指定 `#標籤`（不存在則尾端追加，已存在則移除）。
- */
-export function toggleNoteTag(note, rawTag) {
-  const cleanTag = String(rawTag || '').trim().replace(/^#*/, '');
-  if (!cleanTag) return String(note || '');
-  const tag = `#${cleanTag}`;
-  const current = String(note || '');
-  const existing = extractNoteTags(current);
-  if (existing.includes(tag)) {
-    const escaped = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return current
-      .replace(new RegExp(`(^|\\s)${escaped}(?=\\s|$)`, 'g'), '$1')
-      .replace(/[ \t]{2,}/g, ' ')
-      .replace(/\n[ \t]+/g, '\n')
-      .trim();
-  }
-  const trimmed = current.trimEnd();
-  return trimmed ? `${trimmed} ${tag}` : tag;
-}
-
-/**
- * 彙整交易清單內所有備註 `#標籤` 的筆數與收支金額。
- */
-export function collectNoteTagsSummary(transactions = []) {
-  const map = new Map();
-  for (const tx of Array.isArray(transactions) ? transactions : []) {
-    if (!tx) continue;
-    const tags = extractNoteTags(tx.note);
-    if (tags.length === 0) continue;
-    const amt = Math.max(0, Math.round(Number(tx.amount) || 0));
-    const isIncome = tx.type === TX_TYPE.income;
-    const txDate = String(tx.date || '');
-    for (const tag of tags) {
-      const cur = map.get(tag) || {
-        tag,
-        count: 0,
-        totalExpense: 0,
-        totalIncome: 0,
-        lastDate: '',
-      };
-      cur.count += 1;
-      if (isIncome) cur.totalIncome += amt;
-      else cur.totalExpense += amt;
-      if (txDate > cur.lastDate) cur.lastDate = txDate;
-      map.set(tag, cur);
-    }
-  }
-  return Array.from(map.values()).sort(
-    (a, b) =>
-      b.count - a.count ||
-      b.totalExpense + b.totalIncome - (a.totalExpense + a.totalIncome) ||
-      b.lastDate.localeCompare(a.lastDate),
-  );
-}
-
-export const MAX_CREATE_BATCH_SIZE = 50;
-export const MAX_MUTATION_BATCH_SIZE = 50;
-
-/**
- * 排序同步佇列供抽屜檢視：failed 項目優先，同狀態依交易日期與建立時間降冪。
- */
-export function sortSyncQueueForDisplay(queue) {
-  if (!Array.isArray(queue)) return [];
-  return [...queue].sort((a, b) => {
-    const aFailed = a?.syncStatus === SYNC_STATUS.failed ? 0 : 1;
-    const bFailed = b?.syncStatus === SYNC_STATUS.failed ? 0 : 1;
-    if (aFailed !== bFailed) return aFailed - bFailed;
-    const dateCmp = String(b?.date || '').localeCompare(String(a?.date || ''));
-    if (dateCmp !== 0) return dateCmp;
-    return String(b?.createdAt || '').localeCompare(String(a?.createdAt || ''));
-  });
-}
-
-export const MAX_QUICK_TEMPLATES = 12;
-
-/**
- * 清理並正規化常用消費一鍵範本（上限 12 筆，金額為非負整數）。
- */
-export function sanitizeQuickTemplates(list) {
-  if (!Array.isArray(list)) return [];
-  const seen = new Set();
-  const result = [];
-  for (const raw of list) {
-    if (!isPlainObject(raw)) continue;
-    const category = typeof raw.category === 'string' ? raw.category.trim().slice(0, 40) : '';
-    const merchant = typeof raw.merchant === 'string' ? raw.merchant.trim().slice(0, 60) : '';
-    const note = typeof raw.note === 'string' ? raw.note.trim().slice(0, 200) : '';
-    const fallbackName = merchant || note.split('\n')[0] || category;
-    const name = (typeof raw.name === 'string' ? raw.name.trim() : '') || fallbackName;
-    if (!name || !category) continue;
-    const idRaw = typeof raw.id === 'string' ? raw.id.trim().slice(0, 80) : '';
-    const id = idRaw || `tpl_${result.length}_${Date.now().toString(36)}`;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    const type = raw.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
-    const ledger = raw.ledger ? normalizeLedgerName(raw.ledger) : MASTER_LEDGER_NAME;
-    const paymentMethod =
-      typeof raw.paymentMethod === 'string' && raw.paymentMethod.trim()
-        ? raw.paymentMethod.trim().slice(0, 40)
-        : PAYMENT_METHODS[0];
-    const amount = Math.max(0, Math.round(Number(raw.amount) || 0));
-    result.push({
-      id,
-      name: name.slice(0, 40),
-      type,
-      ledger,
-      category,
-      paymentMethod,
-      merchant,
-      note,
-      amount,
-    });
-    if (result.length >= MAX_QUICK_TEMPLATES) break;
-  }
-  return result;
-}
-
-/**
- * 依 7 個核心欄位（不含日期）比對目前編輯器內容是否已存在於常用範本清單。
- */
-export function findMatchingQuickTemplate(templates, draft) {
-  if (!Array.isArray(templates) || !isPlainObject(draft)) return null;
-  const dType = draft.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
-  const dLedger = draft.ledger ? normalizeLedgerName(draft.ledger) : MASTER_LEDGER_NAME;
-  const dCategory = String(draft.category || '').trim();
-  const dPayment = String(draft.paymentMethod || '').trim();
-  const dMerchant = String(draft.merchant || '').trim();
-  const dNote = String(draft.note || '').trim();
-  const dAmount = Math.max(0, Math.round(Number(draft.amount) || 0));
-  for (const tpl of templates) {
-    if (!tpl) continue;
-    const tType = tpl.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
-    const tLedger = tpl.ledger ? normalizeLedgerName(tpl.ledger) : MASTER_LEDGER_NAME;
-    const tCategory = String(tpl.category || '').trim();
-    const tPayment = String(tpl.paymentMethod || '').trim();
-    const tMerchant = String(tpl.merchant || '').trim();
-    const tNote = String(tpl.note || '').trim();
-    const tAmount = Math.max(0, Math.round(Number(tpl.amount) || 0));
-    if (
-      tType === dType &&
-      tLedger === dLedger &&
-      tCategory === dCategory &&
-      tPayment === dPayment &&
-      tMerchant === dMerchant &&
-      tNote === dNote &&
-      tAmount === dAmount
-    ) {
-      return tpl;
-    }
-  }
-  return null;
-}
-
-/**
- * 判斷新增模式關閉前是否帶有尚未儲存的草稿內容（供誤關復原防呆使用）。
- */
-export function hasUnsavedCreateDraft({
-  amount = 0,
-  merchant = '',
-  note = '',
-  expression = '',
-} = {}) {
-  const numAmt = Math.max(0, Number(amount) || 0);
-  if (numAmt > 0) return true;
-  if (String(expression || '').trim().length > 0) return true;
-  if (String(merchant || '').trim().length > 0) return true;
-  if (String(note || '').trim().length > 0) return true;
-  return false;
-}
-
-/**
- * 依既有交易建立今日的新增草稿（保留收支、帳本、分類、付款方式、店家、備註與金額）。
- */
-export function buildDuplicateDraft(tx, todayIso = formatLocalDate(new Date())) {
-  if (!tx) return null;
-  const cleanToday = /^\d{4}-\d{2}-\d{2}$/.test(String(todayIso || ''))
-    ? String(todayIso)
-    : formatLocalDate(new Date());
-  return {
-    date: cleanToday,
-    type: tx.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense,
-    ledger: tx.ledger ? normalizeLedgerName(tx.ledger) : MASTER_LEDGER_NAME,
-    category: String(tx.category || '').trim() || EXPENSE_CATEGORIES[0],
-    paymentMethod: String(tx.paymentMethod || '').trim() || PAYMENT_METHODS[0],
-    merchant: String(tx.merchant || ''),
-    note: String(tx.note || ''),
-    amount: Math.max(0, Math.round(Number(tx.amount) || 0)),
-  };
-}
-
-/**
- * 計算交易列左滑展開動作按鈕之位移（支援阻尼過拉膠囊變形，放手仍彈回展開態不靜默刪除）。
- */
-export function computeSwipeRevealState({
-  deltaX = 0,
-  wasOpen = false,
-  actionWidth = 92,
-  velocityX = 0,
-  overPullMax = 0,
-}) {
-  const width = Math.max(1, Number(actionWidth) || 92);
-  const maxOver = Math.max(0, Number(overPullMax) || 0);
-  const base = wasOpen ? -width : 0;
-  const raw = base + (Number(deltaX) || 0);
-  let offset;
-  let stretch = 0;
-  if (raw > 0) {
-    offset = 0;
-  } else if (raw < -width) {
-    if (maxOver > 0) {
-      const over = -raw - width;
-      stretch = maxOver * (1 - Math.exp(-over / (maxOver * 1.6)));
-      offset = -(width + stretch);
-    } else {
-      offset = -width;
-    }
-  } else {
-    offset = raw;
-  }
-  const progress = Math.max(0, Math.min(1, -offset / width));
-  const vx = Number(velocityX) || 0;
-  let snappedOffset;
-  if (vx <= -0.22 && offset <= -12) {
-    snappedOffset = -width;
-  } else if (vx >= 0.22 && offset > -width + 12) {
-    snappedOffset = 0;
-  } else {
-    snappedOffset = offset <= -Math.round(width * 0.48) ? -width : 0;
-  }
-  return {
-    offset,
-    snappedOffset,
-    isOpen: snappedOffset < 0,
-    progress,
-    stretch,
-  };
-}
 
 function applySwipeVisualVars(wrapEl, progress, stretch = 0, offset = 0) {
   const s = Math.max(0, Number(stretch) || 0);
@@ -5665,36 +4436,60 @@ function renderDonutSvg(
   });
 }
 
-function initServiceWorker() {
+/**
+ * 判斷 Service Worker 更新是否應顯示非強制更新提示條。
+ */
+export function shouldPromptSwUpdate({ hasWaiting = false, hasController = false } = {}) {
+  return Boolean(hasWaiting && hasController);
+}
+
+function initServiceWorker({ onUpdateAvailable = null } = {}) {
   if (!('serviceWorker' in navigator)) {
     return { checkForUpdate: async () => ({ updated: false, unsupported: true }) };
   }
 
   const hadController = Boolean(navigator.serviceWorker.controller);
   let swReloading = false;
+  let userRequestedReload = false;
+  let lastNotifiedWaiting = null;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (!hadController || swReloading) return;
+    if (!hadController || swReloading || !userRequestedReload) return;
     swReloading = true;
     window.location.reload();
   });
 
-  function activateWaiting(reg) {
+  function activateWaiting(reg, { forceReload = false } = {}) {
     if (reg?.waiting) {
+      if (forceReload) userRequestedReload = true;
       reg.waiting.postMessage({ type: 'SKIP_WAITING' });
       return true;
     }
     return false;
   }
 
+  function notifyWaiting(reg) {
+    if (!shouldPromptSwUpdate({ hasWaiting: Boolean(reg?.waiting), hasController: Boolean(navigator.serviceWorker.controller) })) {
+      return false;
+    }
+    if (typeof onUpdateAvailable === 'function') {
+      if (lastNotifiedWaiting !== reg.waiting) {
+        lastNotifiedWaiting = reg.waiting;
+        onUpdateAvailable(() => activateWaiting(reg, { forceReload: true }));
+      }
+      return true;
+    }
+    return activateWaiting(reg, { forceReload: false });
+  }
+
   function wireRegistration(reg) {
     if (!reg) return reg;
-    activateWaiting(reg);
+    notifyWaiting(reg);
     reg.addEventListener('updatefound', () => {
       const installing = reg.installing;
       if (!installing) return;
       installing.addEventListener('statechange', () => {
         if (installing.state === 'installed' && navigator.serviceWorker.controller) {
-          activateWaiting(reg);
+          notifyWaiting(reg);
         }
       });
     });
@@ -5730,8 +4525,11 @@ function initServiceWorker() {
       const reg = await ensureRegistered();
       if (!reg) return { updated: false, offline: true };
       await reg.update();
-      const hasNew = Boolean(reg.installing || activateWaiting(reg));
-      return { updated: hasNew };
+      if (reg.waiting) {
+        activateWaiting(reg, { forceReload: true });
+        return { updated: true };
+      }
+      return { updated: Boolean(reg.installing) };
     } catch {
       return { updated: false, offline: true };
     }
@@ -12620,7 +11418,28 @@ function initBrowserApp() {
     );
   }
 
-  const swUpdater = initServiceWorker();
+  const swUpdateBanner = document.getElementById('sw-update-banner');
+  const swUpdateApplyBtn = document.getElementById('sw-update-apply-btn');
+  const swUpdateDismissBtn = document.getElementById('sw-update-dismiss-btn');
+  let pendingSwApply = null;
+  if (swUpdateApplyBtn) {
+    swUpdateApplyBtn.addEventListener('click', () => {
+      if (swUpdateBanner) swUpdateBanner.hidden = true;
+      if (typeof pendingSwApply === 'function') pendingSwApply();
+    });
+  }
+  if (swUpdateDismissBtn) {
+    swUpdateDismissBtn.addEventListener('click', () => {
+      if (swUpdateBanner) swUpdateBanner.hidden = true;
+    });
+  }
+
+  const swUpdater = initServiceWorker({
+    onUpdateAvailable(applyUpdate) {
+      pendingSwApply = applyUpdate;
+      if (swUpdateBanner) swUpdateBanner.hidden = false;
+    },
+  });
 
   window.addEventListener('online', () => {
     renderAll();
