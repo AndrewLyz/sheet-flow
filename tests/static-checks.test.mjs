@@ -84,7 +84,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.13.2.1'));
+  assert.ok(html.includes('SheetFlow v0.13.2.2'));
   assert.ok(html.includes('id="edit-save-more-btn"'));
   assert.ok(html.includes('id="budget-sync-future-btn"'));
   assert.ok(html.includes('id="edit-budget-hint"'));
@@ -465,4 +465,19 @@ test('Slice 6: README.md documents GAS deployment, GitHub Pages, iOS PWA, and St
   assert.ok(readme.includes('加入主畫面'));
   assert.ok(readme.includes('儲值卡'));
   assert.ok(readme.includes('加值不記帳'));
+});
+
+test('Slice 6: styles.css disables global long-press selection except editable inputs', () => {
+  const css = readText('styles.css');
+  const htmlBodyMatch = css.match(/html,\s*body\s*\{([^}]*)\}/);
+  assert.ok(htmlBodyMatch, 'html, body rule missing in styles.css');
+  assert.match(htmlBodyMatch[1], /-webkit-user-select:\s*none;/);
+  assert.match(htmlBodyMatch[1], /(?:^|[\s;])user-select:\s*none;/);
+  assert.match(htmlBodyMatch[1], /-webkit-touch-callout:\s*none;/);
+
+  const editableMatch = css.match(/input,\s*textarea,\s*\[contenteditable="true"\]\s*\{([^}]*)\}/);
+  assert.ok(editableMatch, 'editable input allow-rule missing in styles.css');
+  assert.match(editableMatch[1], /-webkit-user-select:\s*text;/);
+  assert.match(editableMatch[1], /(?:^|[\s;])user-select:\s*text;/);
+  assert.match(editableMatch[1], /-webkit-touch-callout:\s*default;/);
 });
