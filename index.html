@@ -7,8 +7,9 @@
   <meta name="description" content="SheetFlow 個人單手記帳 PWA，即時同步 Google Sheets">
   <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#070709" media="(prefers-color-scheme: dark)">
+  <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="SheetFlow">
   <link rel="apple-touch-icon" sizes="192x192" href="./icons/icon-192.png">
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
@@ -51,6 +52,9 @@
             <button type="button" id="month-pill" class="month-pill glass-pill lg-glass" aria-haspopup="dialog" aria-expanded="false" aria-label="選擇帳務年月">
               <span id="month-label" class="month-label tabular">2026年 12月</span>
             </button>
+          </div>
+
+          <div class="header-center">
             <button type="button" id="compact-ledger-btn" class="compact-ledger-pill glass-pill lg-glass" aria-haspopup="listbox" aria-expanded="false">
               <span id="compact-ledger-title" class="compact-ledger-title">總帳本</span>
               <svg class="ledger-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
@@ -626,7 +630,7 @@
               </section>
 
               <div class="version-footer">
-                <p id="app-version" class="app-version">SheetFlow v0.13.2.2</p>
+                <p id="app-version" class="app-version">SheetFlow v0.13.3.0</p>
                 <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
               </div>
             </div>

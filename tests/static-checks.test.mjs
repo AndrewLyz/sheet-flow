@@ -84,7 +84,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.13.2.2'));
+  assert.ok(html.includes('SheetFlow v0.13.3.0'));
   assert.ok(html.includes('id="edit-save-more-btn"'));
   assert.ok(html.includes('id="budget-sync-future-btn"'));
   assert.ok(html.includes('id="edit-budget-hint"'));
@@ -475,9 +475,28 @@ test('Slice 6: styles.css disables global long-press selection except editable i
   assert.match(htmlBodyMatch[1], /(?:^|[\s;])user-select:\s*none;/);
   assert.match(htmlBodyMatch[1], /-webkit-touch-callout:\s*none;/);
 
-  const editableMatch = css.match(/input,\s*textarea,\s*\[contenteditable="true"\]\s*\{([^}]*)\}/);
+  const editableMatch = css.match(/input,\s*textarea,\s*\[contenteditable="true"\](?:,\s*\.is-selectable)?\s*\{([^}]*)\}/);
   assert.ok(editableMatch, 'editable input allow-rule missing in styles.css');
   assert.match(editableMatch[1], /-webkit-user-select:\s*text;/);
   assert.match(editableMatch[1], /(?:^|[\s;])user-select:\s*text;/);
   assert.match(editableMatch[1], /-webkit-touch-callout:\s*default;/);
+});
+
+test('Slice 6: native PWA top bar, overscroll lock, 16px input baseline, and active feedback', () => {
+  const html = readText('index.html');
+  assert.ok(html.includes('apple-mobile-web-app-status-bar-style" content="black-translucent"'));
+  assert.ok(html.includes('mobile-web-app-capable" content="yes"'));
+
+  const css = readText('styles.css');
+  assert.ok(css.includes('height: 100dvh;'));
+  assert.ok(css.includes('overscroll-behavior-y: none;'));
+  assert.match(css, /\*::-webkit-scrollbar\s*\{\s*display:\s*none;\s*\}/);
+  assert.match(css, /input,\s*select,\s*textarea\s*\{[^}]*font-size:\s*16px;/);
+
+  const renameTextareaMatch = css.match(/\.catalog-rename-textarea\s*\{([^}]*)\}/);
+  assert.ok(renameTextareaMatch, '.catalog-rename-textarea rule missing in styles.css');
+  assert.equal(renameTextareaMatch[1].includes('font-size: 15px;'), false);
+  assert.ok(renameTextareaMatch[1].includes('font-size: 16px;'));
+
+  assert.ok(css.includes('.tx-swipe-wrap:not(.is-swiping):not(.is-open) .tx-row-fg:active'));
 });
