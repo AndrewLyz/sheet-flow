@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.13.3.1';
+export const APP_VERSION = '0.13.3.2';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -4255,7 +4255,7 @@ export function computeHeaderCollapseState(scrollTop = 0, { reducedMotion = fals
       compactOpacity: collapsed ? 1 : 0,
       compactTranslateY: 0,
       compactScale: 1,
-      curtainOpacity: collapsed ? 1 : 0,
+      curtainOpacity: collapsed ? 1 : 0.65,
     };
   }
   const progress = Math.max(0, Math.min(1, y / 52));
@@ -4270,7 +4270,7 @@ export function computeHeaderCollapseState(scrollTop = 0, { reducedMotion = fals
     compactOpacity: Number(compactProgress.toFixed(3)),
     compactTranslateY: Number(((1 - compactProgress) * 6).toFixed(2)),
     compactScale: Number((0.94 + compactProgress * 0.06).toFixed(3)),
-    curtainOpacity: Number(progress.toFixed(3)),
+    curtainOpacity: Number((0.65 + progress * 0.35).toFixed(3)),
   };
 }
 

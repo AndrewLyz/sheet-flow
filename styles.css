@@ -388,20 +388,21 @@ button:active:not(:disabled) {
   100% { transform: translate3d(12px, -16px, 0) scale(1.06); }
 }
 
-/* Status-Bar Safe Luminance & Native Frosted Top App Bar Backdrop */
+/* Status-Bar Safe Luminance & Progressive Header Blur Curtain */
 .status-safe-curtain {
   position: absolute;
   top: 0;
   left: 0;
   right: 0;
-  height: calc(var(--safe-top) + 52px);
+  height: calc(var(--safe-top) + 64px);
   pointer-events: none;
   z-index: 22;
-  opacity: var(--curtain-opacity, 0);
-  background: var(--topbar-bg);
-  border-bottom: 1px solid var(--topbar-border);
-  backdrop-filter: saturate(180%) blur(16px);
-  -webkit-backdrop-filter: saturate(180%) blur(16px);
+  opacity: var(--curtain-opacity, 0.65);
+  background: linear-gradient(180deg, var(--status-fade-top) 0%, var(--status-fade-mid) 56%, rgba(0, 0, 0, 0) 100%);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 58%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 58%, transparent 100%);
   transition: opacity 120ms linear;
   will-change: opacity;
 }
