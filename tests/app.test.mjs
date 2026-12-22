@@ -59,6 +59,7 @@ import {
   stepDropletSpring,
   computeDropletVisualState,
   computeHeaderCollapseState,
+  resolveSplashDecision,
   ANALYTICS_DIM_PALETTE,
   ANALYTICS_UNNAMED_MERCHANT,
   formatCompactCurrency,
@@ -5440,4 +5441,30 @@ test('Slice BD: stripNoteTags removes #tag tokens for display while preserving p
   assert.equal(stripNoteTags('#公司報帳 高鐵票\n來回 #出差'), '高鐵票\n來回');
   assert.equal(stripNoteTags('純文字備註'), '純文字備註');
   assert.equal(stripNoteTags(''), '');
+});
+
+test('Slice BE: resolveSplashDecision shows only on cold start and resolves theme safely', () => {
+  const cold = resolveSplashDecision({
+    sessionStorage: createMemoryStorage(),
+    localStorage: createMemoryStorage(),
+    prefersDark: true,
+    search: '',
+  });
+  assert.deepEqual(cold, { show: true, theme: 'dark' });
+
+  const reload = resolveSplashDecision({
+    sessionStorage: createMemoryStorage({ sheetflow_splash_shown: '1' }),
+    localStorage: createMemoryStorage({ sheetflow_theme: 'light' }),
+    prefersDark: true,
+    search: '',
+  });
+  assert.deepEqual(reload, { show: false, theme: 'light' });
+
+  const forced = resolveSplashDecision({
+    sessionStorage: createMemoryStorage({ sheetflow_splash_shown: '1' }),
+    localStorage: createMemoryStorage({ sheetflow_prefs: JSON.stringify({ theme: 'dark' }) }),
+    prefersDark: false,
+    search: '?splash=1',
+  });
+  assert.deepEqual(forced, { show: true, theme: 'dark' });
 });

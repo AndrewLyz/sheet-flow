@@ -14,9 +14,136 @@
   <link rel="apple-touch-icon" sizes="192x192" href="./icons/icon-192.png">
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
   <link rel="manifest" href="./manifest.json">
+  <script>
+    (function () {
+      var theme = '';
+      try {
+        theme = localStorage.getItem('sheetflow_theme') || '';
+        if (!theme) {
+          var rawPrefs = localStorage.getItem('sheetflow_prefs') || localStorage.getItem('sheetflow_prefs_v1');
+          if (rawPrefs) {
+            var parsed = JSON.parse(rawPrefs);
+            if (parsed && typeof parsed.theme === 'string') theme = parsed.theme;
+          }
+        }
+      } catch (e) {}
+      if (theme !== 'light' && theme !== 'dark') {
+        theme = (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+      }
+      var root = document.documentElement;
+      root.dataset.splashTheme = theme;
+      root.style.backgroundColor = theme === 'dark' ? '#070709' : '#F2F2F7';
+
+      var forceSplash = false;
+      try {
+        forceSplash = /(?:^|[?&])splash=1(?:&|$)/.test(window.location.search || '');
+      } catch (e) {}
+
+      var shown = false;
+      try {
+        shown = sessionStorage.getItem('sheetflow_splash_shown') === '1';
+      } catch (e) {}
+
+      if (shown && !forceSplash) {
+        root.classList.add('sf-splash-skip');
+        return;
+      }
+
+      try {
+        sessionStorage.setItem('sheetflow_splash_shown', '1');
+      } catch (e) {}
+
+      window.__sfSplashTimer = window.setTimeout(function () {
+        var el = document.getElementById('sf-splash');
+        if (!el) return;
+        el.classList.add('is-leaving');
+        window.setTimeout(function () {
+          if (el.parentNode) el.parentNode.removeChild(el);
+        }, 500);
+      }, 1400);
+    })();
+  </script>
+  <style>
+    .sf-splash {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      background:
+        radial-gradient(62% 46% at 50% 38%, rgba(16, 185, 129, 0.16), transparent 70%),
+        #070709;
+      color: #FFFFFF;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang TC", sans-serif;
+      opacity: 1;
+      transform: scale(1);
+      transition:
+        opacity 460ms cubic-bezier(0.32, 0.72, 0, 1),
+        transform 460ms cubic-bezier(0.32, 0.72, 0, 1);
+      will-change: opacity, transform;
+    }
+    html[data-splash-theme="light"] .sf-splash {
+      background:
+        radial-gradient(62% 46% at 50% 38%, rgba(13, 148, 136, 0.12), transparent 70%),
+        #F2F2F7;
+      color: #141B36;
+    }
+    html.sf-splash-skip .sf-splash {
+      display: none !important;
+    }
+    .sf-splash.is-leaving {
+      opacity: 0;
+      transform: scale(1.045);
+      pointer-events: none;
+    }
+    .sf-splash-mark {
+      width: 68px;
+      height: 68px;
+      border-radius: 19px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(145deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.05));
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.36);
+    }
+    html[data-splash-theme="light"] .sf-splash-mark {
+      background: linear-gradient(145deg, rgba(255, 255, 255, 0.92), rgba(235, 240, 248, 0.78));
+      border: 1px solid rgba(46, 56, 118, 0.12);
+      box-shadow: 0 14px 32px rgba(46, 56, 118, 0.14);
+    }
+    .sf-splash-title {
+      font-size: 19px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      opacity: 0.92;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .sf-splash {
+        transition: opacity 180ms ease;
+      }
+      .sf-splash.is-leaving {
+        transform: none;
+      }
+    }
+  </style>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
+  <div id="sf-splash" class="sf-splash" aria-hidden="true">
+    <div class="sf-splash-mark">
+      <svg width="34" height="34" viewBox="0 0 34 34" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <rect x="4" y="6" width="26" height="5" rx="2.5" fill="currentColor" opacity="0.92"/>
+        <rect x="4" y="14.5" width="18" height="5" rx="2.5" fill="currentColor" opacity="0.62"/>
+        <rect x="4" y="23" width="12" height="5" rx="2.5" fill="#10B981"/>
+        <circle cx="26.5" cy="25.5" r="3.5" fill="#0A84FF"/>
+      </svg>
+    </div>
+    <span class="sf-splash-title">SheetFlow</span>
+  </div>
   <div id="app" class="app-shell">
     <!-- 黑曜石絲綢銀灰流動背景（Obsidian Titanium-Silver Silk） -->
     <div class="living-canvas" aria-hidden="true">
@@ -630,7 +757,7 @@
               </section>
 
               <div class="version-footer">
-                <p id="app-version" class="app-version">SheetFlow v0.13.3.2</p>
+                <p id="app-version" class="app-version">SheetFlow v0.13.4.0</p>
                 <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
               </div>
             </div>

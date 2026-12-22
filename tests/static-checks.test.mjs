@@ -84,7 +84,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.13.3.2'));
+  assert.ok(html.includes('SheetFlow v0.13.4.0'));
   assert.ok(html.includes('id="edit-save-more-btn"'));
   assert.ok(html.includes('id="budget-sync-future-btn"'));
   assert.ok(html.includes('id="edit-budget-hint"'));
@@ -499,4 +499,14 @@ test('Slice 6: native PWA top bar, overscroll lock, 16px input baseline, and act
   assert.ok(renameTextareaMatch[1].includes('font-size: 16px;'));
 
   assert.ok(css.includes('.tx-swipe-wrap:not(.is-swiping):not(.is-open) .tx-row-fg:active'));
+});
+
+test('Slice 6: index.html and app.js include cold-start splash screen with theme sync', () => {
+  const html = readText('index.html');
+  assert.ok(html.includes('id="sf-splash"'));
+  assert.ok(html.includes('sheetflow_splash_shown'));
+  assert.ok(html.includes('sf-splash-skip'));
+  assert.ok(html.includes('cubic-bezier(0.32, 0.72, 0, 1)'));
+  const app = readText('app.js');
+  assert.ok(app.includes('dismissSplashScreen'));
 });

@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.13.3.2';
+export const APP_VERSION = '0.13.4.0';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -12682,6 +12682,7 @@ function initBrowserApp() {
   runRecurringCheck({ showNotification: true });
   renderAll();
   goToPage(0, { animate: false });
+  dismissSplashScreen();
   if (lensRenderer && typeof window.requestAnimationFrame === 'function') {
     window.requestAnimationFrame(() => lensRenderer.warmup());
   }
@@ -12690,6 +12691,73 @@ function initBrowserApp() {
     openSettingsSheet();
   } else if (navigator.onLine !== false) {
     void runBackgroundSync();
+  }
+}
+
+/**
+ * 判斷冷啟動是否應顯示啟動畫面並解析目前主題（純函式，便於單元測試）。
+ */
+export function resolveSplashDecision({
+  sessionStorage: sStorage = null,
+  localStorage: lStorage = null,
+  prefersDark = false,
+  search = '',
+} = {}) {
+  let theme = '';
+  try {
+    theme = lStorage?.getItem?.('sheetflow_theme') || '';
+    if (!theme) {
+      const rawPrefs = lStorage?.getItem?.(STORAGE_KEYS.prefs) || lStorage?.getItem?.('sheetflow_prefs_v1');
+      if (rawPrefs) {
+        const parsed = JSON.parse(rawPrefs);
+        if (parsed && typeof parsed.theme === 'string') theme = parsed.theme;
+      }
+    }
+  } catch {
+    theme = '';
+  }
+  if (theme !== 'light' && theme !== 'dark') {
+    theme = prefersDark ? 'dark' : 'light';
+  }
+  const forceSplash = /(?:^|[?&])splash=1(?:&|$)/.test(String(search || ''));
+  let alreadyShown = false;
+  try {
+    alreadyShown = sStorage?.getItem?.('sheetflow_splash_shown') === '1';
+  } catch {
+    alreadyShown = false;
+  }
+  return {
+    show: forceSplash || !alreadyShown,
+    theme,
+  };
+}
+
+function dismissSplashScreen() {
+  if (typeof window !== 'undefined' && window.__sfSplashTimer) {
+    window.clearTimeout(window.__sfSplashTimer);
+    window.__sfSplashTimer = 0;
+  }
+  const el = typeof document !== 'undefined' ? document.getElementById('sf-splash') : null;
+  if (!el) return;
+  if (document.documentElement.classList.contains('sf-splash-skip')) {
+    el.remove();
+    return;
+  }
+  let removed = false;
+  const cleanup = () => {
+    if (removed) return;
+    removed = true;
+    el.remove();
+  };
+  el.addEventListener('transitionend', cleanup, { once: true });
+  const startLeave = () => {
+    el.classList.add('is-leaving');
+    window.setTimeout(cleanup, 560);
+  };
+  if (typeof window.requestAnimationFrame === 'function') {
+    window.requestAnimationFrame(startLeave);
+  } else {
+    startLeave();
   }
 }
 
