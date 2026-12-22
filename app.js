@@ -85,7 +85,7 @@ export {
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.14.0.1';
+export const APP_VERSION = '0.14.0.2';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([

@@ -16,8 +16,35 @@ const SETTINGS_HEADERS = ['Key', 'Value', 'UpdatedAt'];
 const DEFAULT_TOKEN_PLACEHOLDER = 'REPLACE_WITH_YOUR_SECRET_TOKEN';
 const API_TOKEN = 'REPLACE_WITH_YOUR_SECRET_TOKEN';
 const TX_CACHE_VER_KEY = 'sf_tx_ver';
+const SETTINGS_CACHE_KEY = 'sf_settings_v1';
 const TX_CACHE_TTL_SECONDS = 300;
 const TX_CACHE_MAX_BYTES = 95000;
+
+function readCachedSettingsCatalogs_() {
+  try {
+    const raw = CacheService.getScriptCache().get(SETTINGS_CACHE_KEY);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || !('found' in parsed)) return undefined;
+    return parsed.found ? parsed.data : null;
+  } catch (_) {
+    return undefined;
+  }
+}
+
+function writeCachedSettingsCatalogs_(catalogs) {
+  try {
+    const json = JSON.stringify({ found: catalogs !== null, data: catalogs });
+    if (json.length > TX_CACHE_MAX_BYTES) return;
+    CacheService.getScriptCache().put(SETTINGS_CACHE_KEY, json, TX_CACHE_TTL_SECONDS);
+  } catch (_) {}
+}
+
+function clearCachedSettingsCatalogs_() {
+  try {
+    CacheService.getScriptCache().remove(SETTINGS_CACHE_KEY);
+  } catch (_) {}
+}
 
 function getTxCacheVersion_() {
   try {
@@ -93,9 +120,9 @@ function doGet(e) {
     }
 
     const action = String(params.action || '').trim();
-    const sheet = ensureTransactionsSheet_();
 
     if (action === 'ping') {
+      const sheet = ensureTransactionsSheet_();
       return jsonResponse_({
         ok: true,
         action: 'ping',
@@ -114,7 +141,11 @@ function doGet(e) {
         });
       }
       const catalogs = readSettingsCatalogs_();
-      const transactions = readMonthTransactions_(sheet, month);
+      const cachedTx = readCachedTransactionsByPrefix_(month);
+      const transactions =
+        cachedTx !== null
+          ? cachedTx
+          : readMonthTransactions_(ensureTransactionsSheet_(), month);
       return jsonResponse_({
         ok: true,
         action: 'list',
@@ -134,7 +165,11 @@ function doGet(e) {
         });
       }
       const catalogs = readSettingsCatalogs_();
-      const transactions = readYearTransactions_(sheet, year);
+      const cachedTx = readCachedTransactionsByPrefix_(year);
+      const transactions =
+        cachedTx !== null
+          ? cachedTx
+          : readYearTransactions_(ensureTransactionsSheet_(), year);
       return jsonResponse_({
         ok: true,
         action: 'listYear',
@@ -153,7 +188,7 @@ function doGet(e) {
           message: '缺少帳本名稱參數',
         });
       }
-      const count = countLedgerTransactions_(sheet, targetLedger);
+      const count = countLedgerTransactions_(ensureTransactionsSheet_(), targetLedger);
       return jsonResponse_({
         ok: true,
         action: 'ledgerUsage',
@@ -173,7 +208,7 @@ function doGet(e) {
     if (action === 'search') {
       const rawQ = String(params.q || '').trim().slice(0, 100);
       const limit = Math.max(1, Math.min(300, parseInt(params.limit, 10) || 200));
-      const found = searchTransactions_(sheet, rawQ, limit);
+      const found = searchTransactions_(ensureTransactionsSheet_(), rawQ, limit);
       return jsonResponse_({
         ok: true,
         action: 'search',
@@ -883,9 +918,15 @@ const SETTINGS_KEYS = {
 };
 
 function readSettingsCatalogs_() {
+  const cached = readCachedSettingsCatalogs_();
+  if (cached !== undefined) return cached;
+
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = ss.getSheetByName(SETTINGS_SHEET_NAME);
-  if (!sheet || sheet.getLastRow() <= 1) return null;
+  if (!sheet || sheet.getLastRow() <= 1) {
+    writeCachedSettingsCatalogs_(null);
+    return null;
+  }
 
   const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, SETTINGS_HEADERS.length).getValues();
   const byKey = {};
@@ -903,7 +944,10 @@ function readSettingsCatalogs_() {
   }
 
   const catalogRow = byKey[SETTINGS_KEYS.catalogs];
-  if (!catalogRow) return null;
+  if (!catalogRow) {
+    writeCachedSettingsCatalogs_(null);
+    return null;
+  }
   const parsedCatalog = catalogRow.parsed;
   const notesSource = byKey[SETTINGS_KEYS.merchantNotes]
     ? byKey[SETTINGS_KEYS.merchantNotes].parsed
@@ -916,7 +960,7 @@ function readSettingsCatalogs_() {
     : parsedCatalog.budgets;
 
   const ledgers = sanitizeLedgersList_(parsedCatalog.ledgers);
-  return {
+  const result = {
     ledgers: ledgers,
     legacyLedger: DEFAULT_LEDGER_NAME,
     expenseCategories: sanitizeCatalogList_(parsedCatalog.expenseCategories),
@@ -932,6 +976,8 @@ function readSettingsCatalogs_() {
     quickTemplates: sanitizeQuickTemplates_(parsedCatalog.quickTemplates),
     updatedAt: String(parsedCatalog.updatedAt || catalogRow.updatedAt || ''),
   };
+  writeCachedSettingsCatalogs_(result);
+  return result;
 }
 
 function upsertSettingsRows_(sheet, entries, syncTime) {
@@ -1051,6 +1097,7 @@ function handleSaveSettings_(payload, syncTime) {
     ],
     syncTime,
   );
+  clearCachedSettingsCatalogs_();
 
   return {
     ok: true,
