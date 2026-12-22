@@ -84,7 +84,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.13.4.0'));
+  assert.ok(html.includes('SheetFlow v0.13.4.1'));
   assert.ok(html.includes('id="edit-save-more-btn"'));
   assert.ok(html.includes('id="budget-sync-future-btn"'));
   assert.ok(html.includes('id="edit-budget-hint"'));
@@ -488,7 +488,12 @@ test('Slice 6: native PWA top bar, overscroll lock, 16px input baseline, and act
   assert.ok(html.includes('mobile-web-app-capable" content="yes"'));
 
   const css = readText('styles.css');
-  assert.ok(css.includes('height: 100dvh;'));
+  const htmlBodyMatch = css.match(/html,\s*body\s*\{([^}]*)\}/);
+  assert.ok(htmlBodyMatch, 'html, body rule missing in styles.css');
+  assert.match(htmlBodyMatch[1], /position:\s*fixed;/);
+  assert.match(htmlBodyMatch[1], /inset:\s*0;/);
+  assert.match(htmlBodyMatch[1], /height:\s*100%;/);
+  assert.equal(htmlBodyMatch[1].includes('100dvh'), false, 'html, body must not use 100dvh under iOS black-translucent PWA');
   assert.ok(css.includes('overscroll-behavior-y: none;'));
   assert.match(css, /\*::-webkit-scrollbar\s*\{\s*display:\s*none;\s*\}/);
   assert.match(css, /input,\s*select,\s*textarea\s*\{[^}]*font-size:\s*16px;/);
