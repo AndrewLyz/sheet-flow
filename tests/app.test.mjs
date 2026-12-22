@@ -62,6 +62,7 @@ import {
   resolveSplashDecision,
   computeSplashDismissDelay,
   shouldPromptSwUpdate,
+  formatLedgerPaceHint,
   ANALYTICS_DIM_PALETTE,
   ANALYTICS_UNNAMED_MERCHANT,
   formatCompactCurrency,
@@ -5478,4 +5479,63 @@ test('Slice BF: shouldPromptSwUpdate gates non-disruptive SW update banner', () 
   assert.equal(shouldPromptSwUpdate({ hasWaiting: false, hasController: true }), false);
   assert.equal(shouldPromptSwUpdate({ hasWaiting: true, hasController: false }), false);
   assert.equal(shouldPromptSwUpdate({ hasWaiting: true, hasController: true }), true);
+});
+
+test('Slice BG: formatLedgerPaceHint computes daily pace and V4 clamps extreme savings rate', () => {
+  assert.equal(
+    formatLedgerPaceHint({
+      hasBudget: true,
+      remaining: 10000,
+      totalExpense: 5000,
+      selectedMonth: '2026-12',
+      todayIso: '2026-12-22',
+    }),
+    '每日可花 $1,000',
+  );
+  assert.equal(
+    formatLedgerPaceHint({
+      hasBudget: true,
+      remaining: -200,
+      totalExpense: 10200,
+      selectedMonth: '2026-12',
+      todayIso: '2026-12-22',
+    }),
+    '剩 10 天',
+  );
+  assert.equal(
+    formatLedgerPaceHint({
+      hasBudget: true,
+      remaining: 10000,
+      totalExpense: 5000,
+      selectedMonth: '2026-12',
+      todayIso: '2026-12-22',
+      hideExpense: true,
+    }),
+    '每日可花 ****',
+  );
+  assert.equal(
+    formatLedgerPaceHint({
+      hasBudget: false,
+      remaining: 0,
+      totalExpense: 2200,
+      selectedMonth: '2026-12',
+      todayIso: '2026-12-22',
+    }),
+    '日均 $100',
+  );
+  assert.equal(
+    formatLedgerPaceHint({
+      hasBudget: true,
+      remaining: 10000,
+      totalExpense: 5000,
+      selectedMonth: '2026-11',
+      todayIso: '2026-12-22',
+    }),
+    '',
+  );
+
+  assert.deepEqual(
+    formatSavingsRateDisplay({ savingsRate: -6323, hideExpense: false, hideIncome: false }),
+    { text: '<-999%', cls: 'is-warn', masked: false },
+  );
 });

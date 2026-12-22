@@ -84,7 +84,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.14.0.2'));
+  assert.ok(html.includes('SheetFlow v0.14.1.0'));
   assert.ok(html.includes('id="edit-save-more-btn"'));
   assert.ok(html.includes('id="budget-sync-future-btn"'));
   assert.ok(html.includes('id="edit-budget-hint"'));
@@ -550,4 +550,9 @@ test('Slice 6: A3/A4 GAS CacheService, ES modules precache, and SW update banner
 
   const html = readText('index.html');
   assert.ok(html.includes('id="sw-update-banner"'));
+
+  assert.match(css, /@media\s*\(display-mode:\s*standalone\)\s*\{[\s\S]*?height:\s*100vh;/);
+  assert.ok(css.includes('.bottom-safe-curtain'));
+  assert.ok(css.includes('.day-jump-month-btn'));
+  assert.ok(css.includes('.top-header.is-collapsed .month-pill'));
 });

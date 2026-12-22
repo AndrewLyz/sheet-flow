@@ -85,7 +85,7 @@ export {
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.14.0.2';
+export const APP_VERSION = '0.14.1.0';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -5727,7 +5727,7 @@ function initBrowserApp() {
     transactions,
     emptyMessage,
     animateStagger = false,
-    { showLedgerBadge = false } = {},
+    { showLedgerBadge = false, onJumpMonth = null } = {},
   ) {
     container.replaceChildren();
     const groups = groupTransactionsByDate(transactions, formatLocalDate(new Date()));
@@ -5744,7 +5744,22 @@ function initBrowserApp() {
         section.style.setProperty('--stagger', String(Math.min(groupIndex, 5)));
       }
       const header = createEl('div', 'day-header');
-      header.appendChild(createEl('span', '', group.label));
+      if (typeof onJumpMonth === 'function' && /^\d{4}-\d{2}-\d{2}$/.test(group.date || '')) {
+        const targetMonth = group.date.slice(0, 7);
+        const monthNum = Number(targetMonth.slice(5, 7));
+        const leftWrap = createEl('span', 'day-header-left');
+        leftWrap.appendChild(createEl('span', 'day-header-date', group.label));
+        const jumpBtn = createEl('button', 'day-jump-month-btn', `跳至 ${monthNum}月 ↗`);
+        jumpBtn.type = 'button';
+        jumpBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          onJumpMonth(targetMonth);
+        });
+        leftWrap.appendChild(jumpBtn);
+        header.appendChild(leftWrap);
+      } else {
+        header.appendChild(createEl('span', '', group.label));
+      }
       const hasExpense = group.items.some((tx) => tx.type !== TX_TYPE.income);
       const hasIncome = group.items.some((tx) => tx.type === TX_TYPE.income);
       const rightParts = [];
@@ -7069,8 +7084,18 @@ function initBrowserApp() {
       return;
     }
     els.ledgerBudgetStrip.hidden = false;
+    const paceHint = formatLedgerPaceHint({
+      hasBudget: true,
+      remaining: model.remaining,
+      totalExpense: view.totalExpense,
+      selectedMonth: state.selectedMonth,
+      todayIso: formatLocalDate(new Date()),
+      hideExpense: state.privacy.hideExpense,
+    });
     if (els.ledgerBudgetLabel) {
-      els.ledgerBudgetLabel.textContent = `本月預算 ${model.pct}%`;
+      els.ledgerBudgetLabel.textContent = paceHint
+        ? `本月預算 ${model.pct}% · ${paceHint}`
+        : `本月預算 ${model.pct}%`;
     }
     if (els.ledgerBudgetText) {
       els.ledgerBudgetText.className = `tabular${
@@ -9502,7 +9527,18 @@ function initBrowserApp() {
       result.transactions,
       `找不到符合「${trimmed}」的紀錄`,
       false,
-      { showLedgerBadge: ledgerTarget === MASTER_LEDGER_NAME },
+      {
+        showLedgerBadge: ledgerTarget === MASTER_LEDGER_NAME,
+        onJumpMonth(targetMonth) {
+          closeSearchSheet();
+          goToPage(0, { animate: false });
+          if (state.selectedMonth !== targetMonth) {
+            changeMonth(targetMonth);
+          } else {
+            renderAll();
+          }
+        },
+      },
     );
   }
 
@@ -11613,6 +11649,39 @@ function dismissSplashScreen() {
   } else {
     schedule();
   }
+}
+
+/**
+ * 計算明細頁本月預算條的「每日可花額度」／消費節奏提示（僅本月顯示，純函式）。
+ */
+export function formatLedgerPaceHint({
+  hasBudget = false,
+  remaining = 0,
+  totalExpense = 0,
+  selectedMonth = '',
+  todayIso = '',
+  hideExpense = false,
+} = {}) {
+  const safeToday = String(todayIso || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(safeToday) || selectedMonth !== safeToday.slice(0, 7)) {
+    return '';
+  }
+  const [y, m, d] = safeToday.split('-').map(Number);
+  const daysInMonth = new Date(y, m, 0).getDate();
+  const elapsedDays = Math.max(1, Math.min(daysInMonth, d));
+  const remainingDays = Math.max(1, daysInMonth - d + 1);
+  if (hasBudget) {
+    if (remaining > 0) {
+      const perDay = hideExpense ? MASKED_AMOUNT : `$${formatCurrency(Math.floor(remaining / remainingDays))}`;
+      return `每日可花 ${perDay}`;
+    }
+    return `剩 ${remainingDays} 天`;
+  }
+  if (totalExpense > 0) {
+    const avg = hideExpense ? MASKED_AMOUNT : `$${formatCurrency(Math.round(totalExpense / elapsedDays))}`;
+    return `日均 ${avg}`;
+  }
+  return '';
 }
 
 if (typeof document !== 'undefined' && typeof window !== 'undefined') {

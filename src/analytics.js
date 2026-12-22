@@ -65,6 +65,9 @@ export function formatSavingsRateDisplay({
     return { text: '—', cls: '', masked: false };
   }
   const rate = Math.round(numRate);
+  if (rate < -999) {
+    return { text: '<-999%', cls: 'is-warn', masked: false };
+  }
   return {
     text: `${rate}%`,
     cls: rate >= 0 ? 'is-good' : 'is-warn',
