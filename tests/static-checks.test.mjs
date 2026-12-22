@@ -84,7 +84,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.14.1.0'));
+  assert.ok(html.includes('SheetFlow v0.14.2.0'));
   assert.ok(html.includes('id="edit-save-more-btn"'));
   assert.ok(html.includes('id="budget-sync-future-btn"'));
   assert.ok(html.includes('id="edit-budget-hint"'));
@@ -536,6 +536,9 @@ test('Slice 6: A3/A4 GAS CacheService, ES modules precache, and SW update banner
 
   const sw = readText('sw.js');
   for (const mod of [
+    './src/domain.js',
+    './src/store.js',
+    './src/sync.js',
     './src/calculator.js',
     './src/gestures-and-motion.js',
     './src/tags-and-templates.js',

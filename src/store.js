@@ -1,0 +1,1923 @@
+/**
+ * SheetFlow — 本機離線優先 Ledger Store（交易、佇列、快取、多帳本、固定收支、預算、範本）
+ */
+
+import {
+  EXPENSE_CATEGORIES,
+  INCOME_CATEGORIES,
+  PAYMENT_METHODS,
+  MASTER_LEDGER_NAME,
+  LEGACY_DAILY_LEDGER_NAME,
+  DEFAULT_LEDGERS,
+  reorderListItem,
+  formatLocalDate,
+  shiftYearMonth,
+  getMaxDayForRecurringMonth,
+  computeDueRecurringOccurrences,
+  sanitizeRecurringRules,
+  sanitizeBudgetSnapshot,
+  hasBudgetSnapshotValues,
+  sanitizeBudgetsMap,
+  cloneBudgetsMap,
+  sanitizeSkippedRecurringIds,
+  MERCHANT_FREQ_WINDOW_DAYS,
+  computeRollingWindowCutoff,
+  TX_TYPE,
+  SYNC_STATUS,
+  QUEUE_OP,
+  validateConfigInput,
+  validateTransactionFields,
+  validateGasUrl,
+  STORAGE_KEYS,
+  sanitizeOptionalList,
+  sanitizeMerchantNotesMap,
+  cloneNotesMap,
+  filterAndSummarizeSearchTransactions,
+  normalizeLedgerName,
+  sanitizeLedgersList,
+  sanitizeCatalogList,
+  readJson,
+  MAX_REMOTE_CACHE_MONTHS,
+  pruneRemoteCache,
+  writeJson,
+  isPlainObject,
+} from './domain.js';
+
+import {
+  collectNoteTagsSummary,
+  MAX_QUICK_TEMPLATES,
+  sanitizeQuickTemplates,
+} from './tags-and-templates.js';
+import { normalizeCustomDateRange } from './analytics.js';
+
+export function createLedgerStore({
+  storage,
+  clock = () => new Date().toISOString(),
+  idGenerator = () =>
+    typeof globalThis.crypto?.randomUUID === 'function'
+      ? globalThis.crypto.randomUUID()
+      : `sf_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`,
+} = {}) {
+  function getConfig() {
+    const raw = readJson(storage, STORAGE_KEYS.config, {});
+    if (!isPlainObject(raw)) return { gasUrl: '', token: '' };
+    return {
+      gasUrl: typeof raw.gasUrl === 'string' ? raw.gasUrl : '',
+      token: typeof raw.token === 'string' ? raw.token : '',
+    };
+  }
+
+  function hasValidConfig() {
+    const cfg = getConfig();
+    return Boolean(validateGasUrl(cfg.gasUrl) && cfg.token.trim());
+  }
+
+  function saveConfig(rawConfig) {
+    const validated = validateConfigInput(rawConfig);
+    if (!validated.ok) {
+      throw new Error(validated.message);
+    }
+    writeJson(storage, STORAGE_KEYS.config, validated.config);
+    return validated.config;
+  }
+
+  function clearConfig() {
+    storage.removeItem(STORAGE_KEYS.config);
+  }
+
+  function getPrefs() {
+    const raw = readJson(storage, STORAGE_KEYS.prefs, {});
+    return isPlainObject(raw) ? raw : {};
+  }
+
+  function getCatalogs() {
+    const raw = readJson(storage, STORAGE_KEYS.catalogs, null);
+    if (!isPlainObject(raw)) {
+      return {
+        ledgers: [...DEFAULT_LEDGERS],
+        legacyLedger: MASTER_LEDGER_NAME,
+        expenseCategories: [...EXPENSE_CATEGORIES],
+        incomeCategories: [...INCOME_CATEGORIES],
+        paymentMethods: [...PAYMENT_METHODS],
+        merchants: [],
+        hiddenMerchants: [],
+        merchantNotes: {},
+        hiddenMerchantNotes: {},
+        recurringRules: [],
+        skippedRecurringIds: [],
+        budgets: {},
+        quickTemplates: [],
+        updatedAt: '',
+        dirty: false,
+      };
+    }
+    const ledgers = sanitizeLedgersList(raw.ledgers);
+    return {
+      ledgers,
+      legacyLedger: MASTER_LEDGER_NAME,
+      expenseCategories: sanitizeCatalogList(raw.expenseCategories, EXPENSE_CATEGORIES),
+      incomeCategories: sanitizeCatalogList(raw.incomeCategories, INCOME_CATEGORIES),
+      paymentMethods: sanitizeCatalogList(raw.paymentMethods, PAYMENT_METHODS),
+      merchants: sanitizeOptionalList(raw.merchants, 60),
+      hiddenMerchants: sanitizeOptionalList(raw.hiddenMerchants, 60),
+      merchantNotes: sanitizeMerchantNotesMap(raw.merchantNotes),
+      hiddenMerchantNotes: sanitizeMerchantNotesMap(raw.hiddenMerchantNotes),
+      recurringRules: sanitizeRecurringRules(raw.recurringRules),
+      skippedRecurringIds: sanitizeSkippedRecurringIds(raw.skippedRecurringIds),
+      budgets: sanitizeBudgetsMap(raw.budgets),
+      quickTemplates: sanitizeQuickTemplates(raw.quickTemplates),
+      updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
+      dirty: Boolean(raw.dirty),
+    };
+  }
+
+  function saveCatalogsState(next) {
+    const ledgers = sanitizeLedgersList(next.ledgers);
+    const normalized = {
+      ledgers,
+      legacyLedger: MASTER_LEDGER_NAME,
+      expenseCategories: [...next.expenseCategories],
+      incomeCategories: [...next.incomeCategories],
+      paymentMethods: [...next.paymentMethods],
+      merchants: sanitizeOptionalList(next.merchants, 60),
+      hiddenMerchants: sanitizeOptionalList(next.hiddenMerchants, 60),
+      merchantNotes: sanitizeMerchantNotesMap(next.merchantNotes),
+      hiddenMerchantNotes: sanitizeMerchantNotesMap(next.hiddenMerchantNotes),
+      recurringRules: sanitizeRecurringRules(next.recurringRules),
+      skippedRecurringIds: sanitizeSkippedRecurringIds(next.skippedRecurringIds),
+      budgets: sanitizeBudgetsMap(next.budgets),
+      quickTemplates: sanitizeQuickTemplates(next.quickTemplates),
+      updatedAt: typeof next.updatedAt === 'string' ? next.updatedAt : '',
+      dirty: Boolean(next.dirty),
+    };
+    writeJson(storage, STORAGE_KEYS.catalogs, normalized);
+    return {
+      ...normalized,
+      ledgers: [...normalized.ledgers],
+      expenseCategories: [...normalized.expenseCategories],
+      incomeCategories: [...normalized.incomeCategories],
+      paymentMethods: [...normalized.paymentMethods],
+      merchants: [...normalized.merchants],
+      hiddenMerchants: [...normalized.hiddenMerchants],
+      merchantNotes: cloneNotesMap(normalized.merchantNotes),
+      hiddenMerchantNotes: cloneNotesMap(normalized.hiddenMerchantNotes),
+      recurringRules: normalized.recurringRules.map((r) => ({ ...r })),
+      skippedRecurringIds: [...normalized.skippedRecurringIds],
+      budgets: cloneBudgetsMap(normalized.budgets),
+      quickTemplates: normalized.quickTemplates.map((t) => ({ ...t })),
+    };
+  }
+
+  function getPendingRenames() {
+    const raw = readJson(storage, STORAGE_KEYS.renames, []);
+    if (!Array.isArray(raw)) return [];
+    return raw.filter(
+      (r) =>
+        isPlainObject(r) &&
+        typeof r.id === 'string' &&
+        typeof r.kind === 'string' &&
+        typeof r.oldName === 'string' &&
+        typeof r.newName === 'string',
+    );
+  }
+
+  function writePendingRenames(list) {
+    writeJson(storage, STORAGE_KEYS.renames, list);
+  }
+
+  function enqueuePendingRename(kind, oldName, newName) {
+    const list = getPendingRenames();
+    list.push({
+      id: idGenerator(),
+      kind,
+      oldName,
+      newName,
+      createdAt: clock(),
+    });
+    writePendingRenames(list);
+  }
+
+  function removePendingRename(id) {
+    const next = getPendingRenames().filter((item) => item.id !== id);
+    writePendingRenames(next);
+  }
+
+  function getActiveLedger() {
+    const prefs = getPrefs();
+    const catalogs = getCatalogs();
+    const candidate = normalizeLedgerName(prefs.activeLedger);
+    if (catalogs.ledgers.includes(candidate)) {
+      return candidate;
+    }
+    return MASTER_LEDGER_NAME;
+  }
+
+  function setActiveLedger(name) {
+    const catalogs = getCatalogs();
+    const clean = normalizeLedgerName(name);
+    const resolved = catalogs.ledgers.includes(clean) ? clean : MASTER_LEDGER_NAME;
+    const prefs = getPrefs();
+    writeJson(storage, STORAGE_KEYS.prefs, { ...prefs, activeLedger: resolved });
+    return resolved;
+  }
+
+  function forEachEffectiveTransaction(visitor, { month = '', year = '', startDate = '', endDate = '' } = {}) {
+    const queue = readQueue();
+    const queueById = new Map(queue.map((item) => [item.id, item]));
+    const cache = readRemoteCache();
+    const hasRange = Boolean(startDate && endDate);
+    const prefix = month || year;
+    const prefixLen = prefix.length;
+    const matchesPeriod = (entry) => {
+      const dateStr = String(entry?.date || '');
+      if (hasRange) {
+        return dateStr >= startDate && dateStr <= endDate;
+      }
+      return !prefixLen || dateStr.slice(0, prefixLen) === prefix;
+    };
+
+    let rowSets;
+    if (hasRange) {
+      const startYm = startDate.slice(0, 7);
+      const endYm = endDate.slice(0, 7);
+      rowSets = Object.entries(cache)
+        .filter(([k]) => /^\d{4}-\d{2}$/.test(k) && k >= startYm && k <= endYm)
+        .map(([, rows]) => rows);
+    } else if (month) {
+      rowSets = [Array.isArray(cache[month]) ? cache[month] : []];
+    } else if (year) {
+      const yearPrefix = `${year}-`;
+      rowSets = Object.entries(cache)
+        .filter(([k]) => k.startsWith(yearPrefix))
+        .map(([, rows]) => rows);
+    } else {
+      rowSets = Object.values(cache);
+    }
+
+    for (const rows of rowSets) {
+      if (!Array.isArray(rows)) continue;
+      for (const row of rows) {
+        if (!row || queueById.has(row.id) || !matchesPeriod(row)) continue;
+        if (
+          visitor(
+            {
+              ...row,
+              ledger: normalizeLedgerName(row.ledger),
+              syncStatus: SYNC_STATUS.synced,
+              lastError: '',
+            },
+            'remote',
+          ) === false
+        ) {
+          return queue;
+        }
+      }
+    }
+
+    for (const item of queue) {
+      if (item.op === QUEUE_OP.delete || !matchesPeriod(item)) continue;
+      if (
+        visitor(
+          {
+            ...item,
+            ledger: normalizeLedgerName(item.ledger),
+          },
+          'queue',
+        ) === false
+      ) {
+        return queue;
+      }
+    }
+    return queue;
+  }
+
+  function hasLedgerTransactions(ledgerName) {
+    const target = typeof ledgerName === 'string' ? ledgerName.trim() : '';
+    if (!target) return false;
+    let found = false;
+    forEachEffectiveTransaction((tx) => {
+      if (tx.ledger === target) {
+        found = true;
+        return false;
+      }
+    });
+    return found;
+  }
+
+  function rewriteTxField(tx, kind, oldName, newName) {
+    if (!isPlainObject(tx)) return tx;
+    if (kind === 'expenseCategories') {
+      if (tx.type !== TX_TYPE.income && tx.category === oldName) {
+        return { ...tx, category: newName };
+      }
+    } else if (kind === 'incomeCategories') {
+      if (tx.type === TX_TYPE.income && tx.category === oldName) {
+        return { ...tx, category: newName };
+      }
+    } else if (kind === 'paymentMethods') {
+      if (tx.paymentMethod === oldName) {
+        return { ...tx, paymentMethod: newName };
+      }
+    } else if (kind === 'merchants') {
+      if (tx.merchant === oldName) {
+        return { ...tx, merchant: newName };
+      }
+    } else if (kind === 'ledgers') {
+      if (normalizeLedgerName(tx.ledger) === oldName) {
+        return { ...tx, ledger: newName };
+      }
+    }
+    return tx;
+  }
+
+  function applyLocalCascadeRename(kind, oldName, newName) {
+    if (!oldName || !newName || oldName === newName) return;
+
+    const cache = readRemoteCache();
+    let cacheChanged = false;
+    const nextCache = {};
+    for (const [month, rows] of Object.entries(cache)) {
+      if (!Array.isArray(rows)) {
+        nextCache[month] = rows;
+        continue;
+      }
+      nextCache[month] = rows.map((row) => {
+        const updated = rewriteTxField(row, kind, oldName, newName);
+        if (updated !== row) cacheChanged = true;
+        return updated;
+      });
+    }
+    if (cacheChanged) writeRemoteCache(nextCache);
+
+    const queue = readQueue();
+    let queueChanged = false;
+    const nextQueue = queue.map((item) => {
+      const updated = rewriteTxField(item, kind, oldName, newName);
+      if (updated !== item) queueChanged = true;
+      return updated;
+    });
+    if (queueChanged) writeQueue(nextQueue);
+  }
+
+  const CATALOG_KEYS = new Set(['ledgers', 'expenseCategories', 'incomeCategories', 'paymentMethods']);
+
+  function isReservedLedgerName(name) {
+    return name === MASTER_LEDGER_NAME || name === LEGACY_DAILY_LEDGER_NAME;
+  }
+
+  function addCatalogItem(kind, rawName) {
+    if (!CATALOG_KEYS.has(kind)) throw new Error('不支援的管理類型');
+    const name = typeof rawName === 'string' ? rawName.trim().slice(0, 30) : '';
+    if (!name) throw new Error('項目名稱不可為空白');
+    if (kind === 'ledgers' && isReservedLedgerName(name)) {
+      throw new Error(`「${name}」為系統保留名稱，請使用其他名稱`);
+    }
+    const catalogs = getCatalogs();
+    if (catalogs[kind].includes(name)) throw new Error(`「${name}」已存在`);
+    catalogs[kind] = [...catalogs[kind], name];
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    return saveCatalogsState(catalogs);
+  }
+
+  function renameCatalogItem(kind, oldName, rawNewName) {
+    if (!CATALOG_KEYS.has(kind)) throw new Error('不支援的管理類型');
+    if (kind === 'ledgers' && isReservedLedgerName(oldName)) {
+      throw new Error(`系統預設「${MASTER_LEDGER_NAME}」不可更名`);
+    }
+    const nextName = typeof rawNewName === 'string' ? rawNewName.trim().slice(0, 30) : '';
+    if (!nextName) throw new Error('項目名稱不可為空白');
+    if (kind === 'ledgers' && isReservedLedgerName(nextName)) {
+      throw new Error(`「${nextName}」為系統保留名稱，請使用其他名稱`);
+    }
+    const catalogs = getCatalogs();
+    const list = catalogs[kind];
+    const idx = list.indexOf(oldName);
+    if (idx === -1) throw new Error('找不到要編輯的項目');
+    if (oldName === nextName) return catalogs;
+    if (list.includes(nextName)) throw new Error(`「${nextName}」已存在`);
+    const nextList = [...list];
+    nextList[idx] = nextName;
+    catalogs[kind] = nextList;
+    catalogs.recurringRules = catalogs.recurringRules.map((r) =>
+      rewriteTxField(r, kind, oldName, nextName),
+    );
+    if (kind === 'expenseCategories') {
+      const nextBudgets = cloneBudgetsMap(catalogs.budgets);
+      const renameCat = (catMap) => {
+        if (catMap && catMap[oldName]) {
+          catMap[nextName] = catMap[oldName];
+          delete catMap[oldName];
+        }
+      };
+      for (const entry of Object.values(nextBudgets)) {
+        for (const mSnap of Object.values(entry.months || {})) renameCat(mSnap.categories);
+        if (entry.futureDefault) renameCat(entry.futureDefault.categories);
+      }
+      catalogs.budgets = nextBudgets;
+    } else if (kind === 'ledgers' && catalogs.budgets[oldName]) {
+      const nextBudgets = cloneBudgetsMap(catalogs.budgets);
+      nextBudgets[nextName] = nextBudgets[oldName];
+      delete nextBudgets[oldName];
+      catalogs.budgets = nextBudgets;
+    }
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    const saved = saveCatalogsState(catalogs);
+    if (kind === 'paymentMethods' && getPrefs().lastPaymentMethod === oldName) {
+      setLastPaymentMethod(nextName);
+    }
+    if (kind === 'ledgers' && getPrefs().activeLedger === oldName) {
+      setActiveLedger(nextName);
+    }
+    applyLocalCascadeRename(kind, oldName, nextName);
+    enqueuePendingRename(kind, oldName, nextName);
+    return saved;
+  }
+
+  function deleteCatalogItem(kind, name) {
+    if (!CATALOG_KEYS.has(kind)) throw new Error('不支援的管理類型');
+    if (kind === 'ledgers' && name === MASTER_LEDGER_NAME) {
+      throw new Error(`系統預設「${MASTER_LEDGER_NAME}」不可刪除`);
+    }
+    const catalogs = getCatalogs();
+    const list = catalogs[kind];
+    if (!list.includes(name)) throw new Error('找不到要刪除的項目');
+    if (list.length <= 1) throw new Error('至少須保留 1 個項目，無法刪除最後一項');
+    catalogs[kind] = list.filter((item) => item !== name);
+    if (kind === 'ledgers') {
+      catalogs.recurringRules = catalogs.recurringRules.map((r) =>
+        normalizeLedgerName(r.ledger) === name ? { ...r, ledger: MASTER_LEDGER_NAME } : r,
+      );
+      if (catalogs.budgets[name]) {
+        const nextBudgets = cloneBudgetsMap(catalogs.budgets);
+        delete nextBudgets[name];
+        catalogs.budgets = nextBudgets;
+      }
+    } else if (kind === 'expenseCategories') {
+      const nextBudgets = cloneBudgetsMap(catalogs.budgets);
+      for (const [ledgerKey, entry] of Object.entries(nextBudgets)) {
+        for (const mSnap of Object.values(entry.months || {})) {
+          if (mSnap.categories && mSnap.categories[name]) delete mSnap.categories[name];
+        }
+        if (entry.futureDefault?.categories && entry.futureDefault.categories[name]) {
+          delete entry.futureDefault.categories[name];
+          if (!hasBudgetSnapshotValues(entry.futureDefault)) {
+            entry.futureDefault = null;
+          }
+        }
+        if (Object.keys(entry.months || {}).length === 0 && !entry.futureDefault) {
+          delete nextBudgets[ledgerKey];
+        }
+      }
+      catalogs.budgets = nextBudgets;
+    }
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    const saved = saveCatalogsState(catalogs);
+    if (kind === 'ledgers') {
+      applyLocalCascadeRename('ledgers', name, MASTER_LEDGER_NAME);
+      enqueuePendingRename('ledgers', name, MASTER_LEDGER_NAME);
+      if (getPrefs().activeLedger === name) {
+        setActiveLedger(MASTER_LEDGER_NAME);
+      }
+    }
+    return saved;
+  }
+
+  function reorderCatalogItem(kind, fromIndex, toIndex) {
+    if (!CATALOG_KEYS.has(kind)) throw new Error('不支援的排序類型');
+    const catalogs = getCatalogs();
+    if (kind === 'ledgers' && (fromIndex === 0 || toIndex === 0)) {
+      return catalogs;
+    }
+    const reordered = reorderListItem(catalogs[kind], fromIndex, toIndex);
+    if (reordered.every((item, idx) => item === catalogs[kind][idx])) {
+      return catalogs;
+    }
+    catalogs[kind] = reordered;
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    return saveCatalogsState(catalogs);
+  }
+
+  function applyRemoteCatalogs(remote, { force = false } = {}) {
+    if (!isPlainObject(remote)) return getCatalogs();
+    const local = getCatalogs();
+    const remoteUpdatedAt = typeof remote.updatedAt === 'string' ? remote.updatedAt : '';
+    if (!force && local.dirty && (!remoteUpdatedAt || remoteUpdatedAt <= (local.updatedAt || ''))) {
+      return local;
+    }
+    const ledgers =
+      Array.isArray(remote.ledgers) && remote.ledgers.length > 0
+        ? sanitizeLedgersList(remote.ledgers)
+        : local.ledgers;
+    const merged = {
+      ledgers,
+      legacyLedger: MASTER_LEDGER_NAME,
+      expenseCategories: Array.isArray(remote.expenseCategories) && remote.expenseCategories.length > 0
+        ? sanitizeCatalogList(remote.expenseCategories, EXPENSE_CATEGORIES)
+        : local.expenseCategories,
+      incomeCategories: Array.isArray(remote.incomeCategories) && remote.incomeCategories.length > 0
+        ? sanitizeCatalogList(remote.incomeCategories, INCOME_CATEGORIES)
+        : local.incomeCategories,
+      paymentMethods: Array.isArray(remote.paymentMethods) && remote.paymentMethods.length > 0
+        ? sanitizeCatalogList(remote.paymentMethods, PAYMENT_METHODS)
+        : local.paymentMethods,
+      merchants: Array.isArray(remote.merchants)
+        ? sanitizeOptionalList(remote.merchants, 60)
+        : local.merchants,
+      hiddenMerchants: Array.isArray(remote.hiddenMerchants)
+        ? sanitizeOptionalList(remote.hiddenMerchants, 60)
+        : local.hiddenMerchants,
+      merchantNotes: isPlainObject(remote.merchantNotes)
+        ? sanitizeMerchantNotesMap(remote.merchantNotes)
+        : local.merchantNotes,
+      hiddenMerchantNotes: isPlainObject(remote.hiddenMerchantNotes)
+        ? sanitizeMerchantNotesMap(remote.hiddenMerchantNotes)
+        : local.hiddenMerchantNotes,
+      recurringRules: Array.isArray(remote.recurringRules)
+        ? sanitizeRecurringRules(remote.recurringRules)
+        : local.recurringRules,
+      skippedRecurringIds: Array.isArray(remote.skippedRecurringIds)
+        ? sanitizeSkippedRecurringIds([
+            ...local.skippedRecurringIds,
+            ...remote.skippedRecurringIds,
+          ])
+        : local.skippedRecurringIds,
+      budgets: isPlainObject(remote.budgets)
+        ? sanitizeBudgetsMap(remote.budgets)
+        : local.budgets,
+      quickTemplates: Array.isArray(remote.quickTemplates)
+        ? sanitizeQuickTemplates(remote.quickTemplates)
+        : local.quickTemplates,
+      updatedAt: remoteUpdatedAt || local.updatedAt,
+      dirty: false,
+    };
+    return saveCatalogsState(merged);
+  }
+
+  function markCatalogsClean(updatedAt, expectedLocalUpdatedAt = '') {
+    const catalogs = getCatalogs();
+    if (
+      expectedLocalUpdatedAt &&
+      catalogs.updatedAt &&
+      catalogs.updatedAt !== expectedLocalUpdatedAt
+    ) {
+      return catalogs;
+    }
+    catalogs.dirty = false;
+    if (updatedAt) catalogs.updatedAt = String(updatedAt);
+    return saveCatalogsState(catalogs);
+  }
+
+  function recordMerchant(name, note = '') {
+    const clean = typeof name === 'string' ? name.trim().slice(0, 60) : '';
+    if (!clean) return;
+    const raw = readJson(storage, STORAGE_KEYS.merchants, {});
+    const map = isPlainObject(raw) ? { ...raw } : {};
+    const prev = isPlainObject(map[clean]) ? map[clean] : { count: 0, lastUsedAt: '' };
+    map[clean] = { count: (Number(prev.count) || 0) + 1, lastUsedAt: clock() };
+    writeJson(storage, STORAGE_KEYS.merchants, map);
+
+    const cleanNote = typeof note === 'string' ? note.trim().slice(0, 200) : '';
+    const catalogs = getCatalogs();
+    let catalogsChanged = false;
+    if (catalogs.hiddenMerchants.includes(clean)) {
+      catalogs.hiddenMerchants = catalogs.hiddenMerchants.filter((m) => m !== clean);
+      if (!catalogs.merchants.includes(clean)) {
+        catalogs.merchants = [clean, ...catalogs.merchants];
+      }
+      catalogsChanged = true;
+    }
+    if (cleanNote) {
+      const hiddenForMerchant = catalogs.hiddenMerchantNotes[clean] || [];
+      if (hiddenForMerchant.includes(cleanNote)) {
+        const nextHidden = hiddenForMerchant.filter((n) => n !== cleanNote);
+        if (nextHidden.length > 0) catalogs.hiddenMerchantNotes[clean] = nextHidden;
+        else delete catalogs.hiddenMerchantNotes[clean];
+        const prevNotes = catalogs.merchantNotes[clean] || [];
+        catalogs.merchantNotes[clean] = [cleanNote, ...prevNotes.filter((n) => n !== cleanNote)];
+        catalogsChanged = true;
+      }
+    }
+    if (catalogsChanged) {
+      catalogs.updatedAt = clock();
+      catalogs.dirty = true;
+      saveCatalogsState(catalogs);
+    }
+  }
+
+  function addMerchantHistory(rawName) {
+    const name = typeof rawName === 'string' ? rawName.trim().slice(0, 60) : '';
+    if (!name) throw new Error('店家名稱不可為空白');
+    const existing = getMerchantSuggestions(200);
+    if (existing.includes(name)) throw new Error(`「${name}」已存在`);
+
+    const raw = readJson(storage, STORAGE_KEYS.merchants, {});
+    const map = isPlainObject(raw) ? { ...raw } : {};
+    const prev = isPlainObject(map[name]) ? map[name] : { count: 0, lastUsedAt: '' };
+    map[name] = { count: Math.max(1, Number(prev.count) || 0), lastUsedAt: clock() };
+    writeJson(storage, STORAGE_KEYS.merchants, map);
+
+    const catalogs = getCatalogs();
+    catalogs.hiddenMerchants = catalogs.hiddenMerchants.filter((m) => m !== name);
+    catalogs.merchants = [name, ...catalogs.merchants.filter((m) => m !== name)];
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    return saveCatalogsState(catalogs);
+  }
+
+  function renameMerchantHistory(oldName, rawNewName) {
+    const cleanOld = typeof oldName === 'string' ? oldName.trim().slice(0, 60) : '';
+    const nextName = typeof rawNewName === 'string' ? rawNewName.trim().slice(0, 60) : '';
+    if (!cleanOld) throw new Error('找不到要編輯的店家');
+    if (!nextName) throw new Error('店家名稱不可為空白');
+    if (cleanOld === nextName) return getCatalogs();
+
+    const raw = readJson(storage, STORAGE_KEYS.merchants, {});
+    const map = isPlainObject(raw) ? { ...raw } : {};
+    const oldInfo = isPlainObject(map[cleanOld]) ? map[cleanOld] : { count: 1, lastUsedAt: '' };
+    const targetInfo = isPlainObject(map[nextName]) ? map[nextName] : { count: 0, lastUsedAt: '' };
+    delete map[cleanOld];
+    map[nextName] = {
+      count: (Number(oldInfo.count) || 1) + (Number(targetInfo.count) || 0),
+      lastUsedAt: clock(),
+    };
+    writeJson(storage, STORAGE_KEYS.merchants, map);
+
+    const catalogs = getCatalogs();
+    catalogs.merchants = catalogs.merchants
+      .map((m) => (m === cleanOld ? nextName : m))
+      .filter((m, idx, arr) => arr.indexOf(m) === idx);
+    if (!catalogs.merchants.includes(nextName)) {
+      catalogs.merchants.unshift(nextName);
+    }
+    catalogs.hiddenMerchants = [
+      cleanOld,
+      ...catalogs.hiddenMerchants.filter((m) => m !== cleanOld && m !== nextName),
+    ];
+    if (catalogs.merchantNotes[cleanOld]) {
+      catalogs.merchantNotes[nextName] = sanitizeOptionalList(
+        [...(catalogs.merchantNotes[nextName] || []), ...catalogs.merchantNotes[cleanOld]],
+        200,
+      );
+      delete catalogs.merchantNotes[cleanOld];
+    }
+    if (catalogs.hiddenMerchantNotes[cleanOld]) {
+      catalogs.hiddenMerchantNotes[nextName] = sanitizeOptionalList(
+        [...(catalogs.hiddenMerchantNotes[nextName] || []), ...catalogs.hiddenMerchantNotes[cleanOld]],
+        200,
+      );
+      delete catalogs.hiddenMerchantNotes[cleanOld];
+    }
+    catalogs.recurringRules = catalogs.recurringRules.map((r) =>
+      r.merchant === cleanOld ? { ...r, merchant: nextName } : r,
+    );
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    const saved = saveCatalogsState(catalogs);
+
+    applyLocalCascadeRename('merchants', cleanOld, nextName);
+    enqueuePendingRename('merchants', cleanOld, nextName);
+    return saved;
+  }
+
+  function deleteMerchantHistory(name) {
+    const clean = typeof name === 'string' ? name.trim().slice(0, 60) : '';
+    if (!clean) throw new Error('找不到要刪除的店家');
+
+    const raw = readJson(storage, STORAGE_KEYS.merchants, {});
+    if (isPlainObject(raw) && clean in raw) {
+      const map = { ...raw };
+      delete map[clean];
+      writeJson(storage, STORAGE_KEYS.merchants, map);
+    }
+
+    const catalogs = getCatalogs();
+    catalogs.merchants = catalogs.merchants.filter((m) => m !== clean);
+    if (!catalogs.hiddenMerchants.includes(clean)) {
+      catalogs.hiddenMerchants = [...catalogs.hiddenMerchants, clean];
+    }
+    delete catalogs.merchantNotes[clean];
+    delete catalogs.hiddenMerchantNotes[clean];
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    return saveCatalogsState(catalogs);
+  }
+
+  function addMerchantNoteHistory(merchantName, rawNote) {
+    const cleanMerchant = typeof merchantName === 'string' ? merchantName.trim().slice(0, 60) : '';
+    if (!cleanMerchant) throw new Error('請先指定店家名稱');
+    const cleanNote = typeof rawNote === 'string' ? rawNote.trim().slice(0, 200) : '';
+    if (!cleanNote) throw new Error('備註內容不可為空白');
+
+    const existing = getMerchantNoteSuggestions(cleanMerchant, Infinity);
+    if (existing.includes(cleanNote)) throw new Error(`「${cleanNote}」已存在`);
+
+    const catalogs = getCatalogs();
+    if (catalogs.hiddenMerchantNotes[cleanMerchant]) {
+      const nextHidden = catalogs.hiddenMerchantNotes[cleanMerchant].filter((n) => n !== cleanNote);
+      if (nextHidden.length > 0) catalogs.hiddenMerchantNotes[cleanMerchant] = nextHidden;
+      else delete catalogs.hiddenMerchantNotes[cleanMerchant];
+    }
+    const prevList = catalogs.merchantNotes[cleanMerchant] || [];
+    catalogs.merchantNotes[cleanMerchant] = [cleanNote, ...prevList.filter((n) => n !== cleanNote)];
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    return saveCatalogsState(catalogs);
+  }
+
+  function renameMerchantNoteHistory(merchantName, oldNote, rawNewNote) {
+    const cleanMerchant = typeof merchantName === 'string' ? merchantName.trim().slice(0, 60) : '';
+    const cleanOld = typeof oldNote === 'string' ? oldNote.trim().slice(0, 200) : '';
+    const nextNote = typeof rawNewNote === 'string' ? rawNewNote.trim().slice(0, 200) : '';
+    if (!cleanMerchant) throw new Error('請先指定店家名稱');
+    if (!cleanOld) throw new Error('找不到要編輯的備註');
+    if (!nextNote) throw new Error('備註內容不可為空白');
+    if (cleanOld === nextNote) return getCatalogs();
+
+    const existing = getMerchantNoteSuggestions(cleanMerchant, Infinity);
+    if (existing.includes(nextNote)) throw new Error(`「${nextNote}」已存在`);
+
+    const catalogs = getCatalogs();
+    const list = catalogs.merchantNotes[cleanMerchant] || [];
+    const oldIdx = list.indexOf(cleanOld);
+    const nextList = list.filter((n) => n !== cleanOld && n !== nextNote);
+    if (oldIdx >= 0) nextList.splice(oldIdx, 0, nextNote);
+    else nextList.unshift(nextNote);
+    catalogs.merchantNotes[cleanMerchant] = nextList;
+
+    const prevHidden = catalogs.hiddenMerchantNotes[cleanMerchant] || [];
+    catalogs.hiddenMerchantNotes[cleanMerchant] = [
+      cleanOld,
+      ...prevHidden.filter((n) => n !== cleanOld && n !== nextNote),
+    ];
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    return saveCatalogsState(catalogs);
+  }
+
+  function deleteMerchantNoteHistory(merchantName, note) {
+    const cleanMerchant = typeof merchantName === 'string' ? merchantName.trim().slice(0, 60) : '';
+    const cleanNote = typeof note === 'string' ? note.trim().slice(0, 200) : '';
+    if (!cleanMerchant) throw new Error('請先指定店家名稱');
+    if (!cleanNote) throw new Error('找不到要刪除的備註');
+
+    const catalogs = getCatalogs();
+    if (catalogs.merchantNotes[cleanMerchant]) {
+      const nextList = catalogs.merchantNotes[cleanMerchant].filter((n) => n !== cleanNote);
+      if (nextList.length > 0) catalogs.merchantNotes[cleanMerchant] = nextList;
+      else delete catalogs.merchantNotes[cleanMerchant];
+    }
+    const prevHidden = catalogs.hiddenMerchantNotes[cleanMerchant] || [];
+    if (!prevHidden.includes(cleanNote)) {
+      catalogs.hiddenMerchantNotes[cleanMerchant] = [...prevHidden, cleanNote];
+    }
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    return saveCatalogsState(catalogs);
+  }
+
+  function getMerchantNoteSuggestions(merchantName, limitOrOptions = 12) {
+    const cleanMerchant = typeof merchantName === 'string' ? merchantName.trim().slice(0, 60) : '';
+    if (!cleanMerchant) return [];
+
+    const opts = isPlainObject(limitOrOptions)
+      ? limitOrOptions
+      : { limit: limitOrOptions };
+    const rawLimit = opts.limit === undefined ? 12 : Number(opts.limit);
+    const limit =
+      rawLimit === Infinity
+        ? Infinity
+        : Math.max(1, Math.trunc(Number.isFinite(rawLimit) ? rawLimit : 12));
+    const refDate =
+      typeof opts.referenceDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(opts.referenceDate)
+        ? opts.referenceDate
+        : formatLocalDate(new Date(clock()));
+    const cutoffDate = computeRollingWindowCutoff(refDate, MERCHANT_FREQ_WINDOW_DAYS);
+
+    const catalogs = getCatalogs();
+    const hidden = new Set(catalogs.hiddenMerchantNotes[cleanMerchant] || []);
+    const stats = new Map();
+
+    forEachEffectiveTransaction((tx) => {
+      if (String(tx?.merchant || '').trim() !== cleanMerchant) return;
+      const cleanNote = typeof tx?.note === 'string' ? tx.note.trim().slice(0, 200) : '';
+      if (!cleanNote || hidden.has(cleanNote)) return;
+      const cur = stats.get(cleanNote) || { recentCount: 0, totalCount: 0, lastAt: '' };
+      const txDate = typeof tx.date === 'string' ? tx.date.slice(0, 10) : '';
+      const recencyKey = txDate ? `${txDate}|${tx.createdAt || ''}` : String(tx.createdAt || '');
+      cur.totalCount += 1;
+      if (txDate && txDate >= cutoffDate) {
+        cur.recentCount += 1;
+      }
+      if (recencyKey && recencyKey > cur.lastAt) {
+        cur.lastAt = recencyKey;
+      }
+      stats.set(cleanNote, cur);
+    });
+
+    const manualList = catalogs.merchantNotes[cleanMerchant] || [];
+    for (const rawNote of manualList) {
+      const cleanNote = typeof rawNote === 'string' ? rawNote.trim().slice(0, 200) : '';
+      if (!cleanNote || hidden.has(cleanNote) || stats.has(cleanNote)) continue;
+      stats.set(cleanNote, { recentCount: 0, totalCount: 0, lastAt: '' });
+    }
+
+    const sorted = Array.from(stats.entries())
+      .sort((a, b) => {
+        if (b[1].recentCount !== a[1].recentCount) return b[1].recentCount - a[1].recentCount;
+        const lastCmp = String(b[1].lastAt).localeCompare(String(a[1].lastAt));
+        if (lastCmp !== 0) return lastCmp;
+        return b[1].totalCount - a[1].totalCount;
+      })
+      .map(([note]) => note);
+    return Number.isFinite(limit) ? sorted.slice(0, limit) : sorted;
+  }
+
+  function getMerchantSuggestions(limitOrOptions = 12) {
+    const opts = isPlainObject(limitOrOptions)
+      ? limitOrOptions
+      : { limit: limitOrOptions };
+    const rawLimit = opts.limit === undefined ? 12 : Number(opts.limit);
+    const limit =
+      rawLimit === Infinity
+        ? Infinity
+        : Math.max(1, Math.trunc(Number.isFinite(rawLimit) ? rawLimit : 12));
+    const filterType = typeof opts.type === 'string' ? opts.type.trim() : '';
+    const filterCategory = typeof opts.category === 'string' ? opts.category.trim() : '';
+    const onlyUsedInCategory = Boolean(opts.onlyUsedInCategory);
+    const refDate =
+      typeof opts.referenceDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(opts.referenceDate)
+        ? opts.referenceDate
+        : formatLocalDate(new Date(clock()));
+    const cutoffDate = computeRollingWindowCutoff(refDate, MERCHANT_FREQ_WINDOW_DAYS);
+
+    const catalogs = getCatalogs();
+    const hidden = new Set(catalogs.hiddenMerchants);
+    const stats = new Map();
+
+    const recordTxMerchant = (tx) => {
+      const clean = typeof tx?.merchant === 'string' ? tx.merchant.trim() : '';
+      if (!clean || hidden.has(clean)) return;
+      const cur = stats.get(clean) || { recentCount: 0, totalCount: 0, lastAt: '' };
+      const txDate = typeof tx.date === 'string' ? tx.date.slice(0, 10) : '';
+      const recencyKey = txDate ? `${txDate}|${tx.createdAt || ''}` : String(tx.createdAt || '');
+      cur.totalCount += 1;
+      if (txDate && txDate >= cutoffDate) {
+        cur.recentCount += 1;
+      }
+      if (recencyKey && recencyKey > cur.lastAt) {
+        cur.lastAt = recencyKey;
+      }
+      stats.set(clean, cur);
+    };
+
+    const matchesScope = (tx) => {
+      if (!onlyUsedInCategory) return true;
+      if (filterType && tx?.type !== filterType) return false;
+      if (filterCategory && String(tx?.category || '').trim() !== filterCategory) return false;
+      return true;
+    };
+
+    forEachEffectiveTransaction((tx) => {
+      if (matchesScope(tx)) {
+        recordTxMerchant(tx);
+      }
+    });
+
+    if (!onlyUsedInCategory) {
+      const ensureManualMerchant = (name, totalCount = 0, lastUsedAt = '') => {
+        const clean = typeof name === 'string' ? name.trim() : '';
+        if (!clean || hidden.has(clean) || stats.has(clean)) return;
+        stats.set(clean, {
+          recentCount: 0,
+          totalCount,
+          lastAt: lastUsedAt ? String(lastUsedAt).slice(0, 10) : '',
+        });
+      };
+      const saved = readJson(storage, STORAGE_KEYS.merchants, {});
+      if (isPlainObject(saved)) {
+        for (const [name, info] of Object.entries(saved)) {
+          if (isPlainObject(info)) {
+            ensureManualMerchant(name, Number(info.count) || 0, info.lastUsedAt || '');
+          }
+        }
+      }
+      for (const name of catalogs.merchants) {
+        ensureManualMerchant(name, 0, '');
+      }
+    }
+
+    const sorted = Array.from(stats.entries())
+      .sort((a, b) => {
+        if (b[1].recentCount !== a[1].recentCount) return b[1].recentCount - a[1].recentCount;
+        const lastCmp = String(b[1].lastAt).localeCompare(String(a[1].lastAt));
+        if (lastCmp !== 0) return lastCmp;
+        return b[1].totalCount - a[1].totalCount;
+      })
+      .map(([name]) => name);
+    return Number.isFinite(limit) ? sorted.slice(0, limit) : sorted;
+  }
+
+  function getLastPaymentMethod() {
+    const prefs = getPrefs();
+    const methods = getCatalogs().paymentMethods;
+    return methods.includes(prefs.lastPaymentMethod)
+      ? prefs.lastPaymentMethod
+      : methods[0] || '現金';
+  }
+
+  function setLastPaymentMethod(method) {
+    const methods = getCatalogs().paymentMethods;
+    if (!methods.includes(method)) return;
+    const prefs = getPrefs();
+    writeJson(storage, STORAGE_KEYS.prefs, { ...prefs, lastPaymentMethod: method });
+  }
+
+  function getPrivacyPrefs() {
+    const prefs = getPrefs();
+    return {
+      hideExpense: Boolean(prefs.hideExpense),
+      hideIncome: Boolean(prefs.hideIncome),
+    };
+  }
+
+  function setPrivacyPrefs({ hideExpense = false, hideIncome = false } = {}) {
+    const prefs = getPrefs();
+    const next = {
+      ...prefs,
+      hideExpense: Boolean(hideExpense),
+      hideIncome: Boolean(hideIncome),
+    };
+    writeJson(storage, STORAGE_KEYS.prefs, next);
+    return { hideExpense: next.hideExpense, hideIncome: next.hideIncome };
+  }
+
+  function normalizeQueueItem(item) {
+    const op =
+      item?.op === QUEUE_OP.update || item?.op === QUEUE_OP.delete
+        ? item.op
+        : QUEUE_OP.create;
+    return {
+      ...item,
+      merchant: typeof item?.merchant === 'string' ? item.merchant.trim() : '',
+      ledger: typeof item?.ledger === 'string' ? item.ledger.trim() : '',
+      op,
+    };
+  }
+
+  function readQueue() {
+    const raw = readJson(storage, STORAGE_KEYS.queue, []);
+    return Array.isArray(raw) ? raw.map(normalizeQueueItem) : [];
+  }
+
+  function writeQueue(queue) {
+    writeJson(storage, STORAGE_KEYS.queue, queue);
+  }
+
+  function readRemoteCache() {
+    const raw = readJson(storage, STORAGE_KEYS.remoteCache, {});
+    return isPlainObject(raw) ? raw : {};
+  }
+
+  function writeRemoteCache(cache, keepMonths = []) {
+    const pruned = pruneRemoteCache(cache, {
+      maxMonths: MAX_REMOTE_CACHE_MONTHS,
+      keepMonths,
+    });
+    writeJson(storage, STORAGE_KEYS.remoteCache, pruned);
+  }
+
+  function findInRemoteCache(cache, targetId) {
+    for (const rows of Object.values(cache)) {
+      if (!Array.isArray(rows)) continue;
+      const hit = rows.find((row) => row.id === targetId);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  function removeFromRemoteCache(cache, targetId) {
+    let changed = false;
+    let preservedCreatedAt = '';
+    for (const [monthKey, rows] of Object.entries(cache)) {
+      if (!Array.isArray(rows)) continue;
+      const hit = rows.find((row) => row.id === targetId);
+      if (hit && !preservedCreatedAt) {
+        preservedCreatedAt = String(hit.createdAt || '');
+      }
+      const filtered = rows.filter((row) => row.id !== targetId);
+      if (filtered.length !== rows.length) {
+        cache[monthKey] = filtered;
+        changed = true;
+      }
+    }
+    return { changed, preservedCreatedAt };
+  }
+
+  function upsertInRemoteCache(cache, tx) {
+    const { preservedCreatedAt } = removeFromRemoteCache(cache, tx.id);
+    const targetMonth = String(tx.date || '').slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(targetMonth)) return null;
+    const bucket = Array.isArray(cache[targetMonth]) ? cache[targetMonth] : [];
+    const normalized = {
+      id: tx.id,
+      date: String(tx.date || ''),
+      type: tx.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense,
+      merchant: typeof tx.merchant === 'string' ? tx.merchant.trim() : '',
+      category: String(tx.category || '固定與其他'),
+      amount: Math.round(Number(tx.amount) || 0),
+      paymentMethod: String(tx.paymentMethod || '現金'),
+      note: typeof tx.note === 'string' ? tx.note : '',
+      ledger: normalizeLedgerName(tx.ledger),
+      syncStatus: SYNC_STATUS.synced,
+      lastError: '',
+      createdAt: String(tx.createdAt || tx.syncedAt || preservedCreatedAt || clock()),
+    };
+    bucket.push(normalized);
+    cache[targetMonth] = bucket;
+    return normalized;
+  }
+
+  function getQueue() {
+    return readQueue().map((item) => ({ ...item }));
+  }
+
+  function addTransaction(fields) {
+    const valid = validateTransactionFields(fields);
+    const tx = {
+      id: idGenerator(),
+      op: QUEUE_OP.create,
+      ...valid,
+      ledger: valid.ledger || getActiveLedger(),
+      syncStatus: SYNC_STATUS.pending,
+      lastError: '',
+      createdAt: clock(),
+    };
+
+    const queue = readQueue();
+    queue.push(tx);
+    writeQueue(queue);
+    recordMerchant(valid.merchant, valid.note);
+    setLastPaymentMethod(valid.paymentMethod);
+    return { ...tx };
+  }
+
+  function queueEditTransaction(id, fields) {
+    const targetId = String(id || '').trim();
+    if (!targetId) {
+      throw new Error('缺少記帳紀錄 ID');
+    }
+    const valid = validateTransactionFields(fields);
+    const queue = readQueue();
+    const index = queue.findIndex((item) => item.id === targetId);
+
+    if (index !== -1) {
+      if (queue[index].op === QUEUE_OP.delete) {
+        throw new Error('該筆紀錄已排隊刪除');
+      }
+      const updated = {
+        ...queue[index],
+        ...valid,
+        ledger: valid.ledger || normalizeLedgerName(queue[index].ledger),
+        syncStatus: SYNC_STATUS.pending,
+        lastError: '',
+      };
+      queue[index] = updated;
+      writeQueue(queue);
+      recordMerchant(valid.merchant, valid.note);
+      return { ...updated };
+    }
+
+    const cache = readRemoteCache();
+    const cached = findInRemoteCache(cache, targetId);
+    if (!cached) {
+      throw new Error('找不到該筆記帳紀錄');
+    }
+
+    const queuedEdit = {
+      id: targetId,
+      op: QUEUE_OP.update,
+      ...valid,
+      ledger: valid.ledger || normalizeLedgerName(cached.ledger),
+      syncStatus: SYNC_STATUS.pending,
+      lastError: '',
+      createdAt: String(cached.createdAt || clock()),
+    };
+    queue.push(queuedEdit);
+    writeQueue(queue);
+    recordMerchant(valid.merchant, valid.note);
+    return { ...queuedEdit };
+  }
+
+  function updateQueueItem(id, fields) {
+    const queue = readQueue();
+    if (!queue.some((item) => item.id === id)) {
+      throw new Error('找不到該筆待同步紀錄');
+    }
+    return queueEditTransaction(id, fields);
+  }
+
+  function recordSkippedRecurringId(id) {
+    const clean = typeof id === 'string' ? id.trim() : '';
+    if (!clean || !clean.startsWith('rec_')) return;
+    const catalogs = getCatalogs();
+    if (catalogs.skippedRecurringIds.includes(clean)) return;
+    catalogs.skippedRecurringIds = sanitizeSkippedRecurringIds([
+      ...catalogs.skippedRecurringIds,
+      clean,
+    ]);
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    saveCatalogsState(catalogs);
+  }
+
+  function clearSkippedRecurringId(id) {
+    const clean = typeof id === 'string' ? id.trim() : '';
+    if (!clean || !clean.startsWith('rec_')) return;
+    const catalogs = getCatalogs();
+    if (!catalogs.skippedRecurringIds.includes(clean)) return;
+    catalogs.skippedRecurringIds = catalogs.skippedRecurringIds.filter((item) => item !== clean);
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    saveCatalogsState(catalogs);
+  }
+
+  function resolveBudgetMonthKey(month) {
+    const clean = String(month || '').trim();
+    return /^\d{4}-\d{2}$/.test(clean) ? clean : formatLocalDate(new Date(clock())).slice(0, 7);
+  }
+
+  function getLedgerBudget(ledger = MASTER_LEDGER_NAME, month = '') {
+    const name = normalizeLedgerName(ledger);
+    const cleanMonth = resolveBudgetMonthKey(month);
+    const entry = getCatalogs().budgets[name];
+    if (!entry) return { monthlyTotal: 0, categories: {} };
+    if (entry.months && Object.prototype.hasOwnProperty.call(entry.months, cleanMonth)) {
+      const mSnap = entry.months[cleanMonth];
+      return {
+        monthlyTotal: Number(mSnap?.monthlyTotal) || 0,
+        categories: { ...(mSnap?.categories || {}) },
+      };
+    }
+    if (entry.futureDefault && cleanMonth >= entry.futureDefault.effectiveFrom) {
+      return {
+        monthlyTotal: Number(entry.futureDefault.monthlyTotal) || 0,
+        categories: { ...(entry.futureDefault.categories || {}) },
+      };
+    }
+    return { monthlyTotal: 0, categories: {} };
+  }
+
+  function saveLedgerBudget(ledger, { monthlyTotal = 0, categories = {} } = {}, month = '') {
+    const name = normalizeLedgerName(ledger);
+    const cleanMonth = resolveBudgetMonthKey(month);
+    const catalogs = getCatalogs();
+    const nextBudgets = cloneBudgetsMap(catalogs.budgets);
+    const entry = nextBudgets[name] || { months: {}, futureDefault: null };
+    const snap = sanitizeBudgetSnapshot({ monthlyTotal, categories });
+    const inheritsDefault = Boolean(
+      entry.futureDefault && cleanMonth >= entry.futureDefault.effectiveFrom,
+    );
+    if (hasBudgetSnapshotValues(snap) || inheritsDefault) {
+      entry.months[cleanMonth] = snap;
+    } else {
+      delete entry.months[cleanMonth];
+    }
+    if (Object.keys(entry.months).length > 0 || entry.futureDefault) {
+      nextBudgets[name] = entry;
+    } else {
+      delete nextBudgets[name];
+    }
+    catalogs.budgets = nextBudgets;
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    saveCatalogsState(catalogs);
+    return getLedgerBudget(name, cleanMonth);
+  }
+
+  function clearLedgerBudget(ledger, month = '') {
+    return saveLedgerBudget(ledger, { monthlyTotal: 0, categories: {} }, month);
+  }
+
+  function syncLedgerBudgetToFutureMonths(
+    ledger,
+    { monthlyTotal = 0, categories = {} } = {},
+    todayIso = formatLocalDate(new Date(clock())),
+  ) {
+    const name = normalizeLedgerName(ledger);
+    const cleanToday = /^\d{4}-\d{2}-\d{2}$/.test(String(todayIso || ''))
+      ? String(todayIso)
+      : formatLocalDate(new Date(clock()));
+    const todayMonth = cleanToday.slice(0, 7);
+    const nextMonth = shiftYearMonth(todayMonth, 1);
+    const catalogs = getCatalogs();
+    const nextBudgets = cloneBudgetsMap(catalogs.budgets);
+    const entry = nextBudgets[name] || { months: {}, futureDefault: null };
+
+    // Freeze any months <= todayMonth that previously inherited an older futureDefault
+    // so past and current months are never modified by syncing to future months.
+    if (entry.futureDefault && entry.futureDefault.effectiveFrom <= todayMonth) {
+      const oldSnap = {
+        monthlyTotal: entry.futureDefault.monthlyTotal,
+        categories: { ...entry.futureDefault.categories },
+      };
+      // Guard against huge legacy ranges (e.g. '2000-01') by freezing at most 240 months back
+      const floorMonth = shiftYearMonth(todayMonth, -240);
+      let cursor =
+        entry.futureDefault.effectiveFrom > floorMonth
+          ? entry.futureDefault.effectiveFrom
+          : floorMonth;
+      while (cursor <= todayMonth) {
+        if (!Object.prototype.hasOwnProperty.call(entry.months, cursor)) {
+          entry.months[cursor] = {
+            monthlyTotal: oldSnap.monthlyTotal,
+            categories: { ...oldSnap.categories },
+          };
+        }
+        cursor = shiftYearMonth(cursor, 1);
+      }
+    }
+
+    // Clear explicit overrides on future months (>= nextMonth) so all future months adopt the synced budget
+    for (const mk of Object.keys(entry.months)) {
+      if (mk >= nextMonth) delete entry.months[mk];
+    }
+
+    const snap = sanitizeBudgetSnapshot({ monthlyTotal, categories });
+    entry.futureDefault = hasBudgetSnapshotValues(snap)
+      ? { effectiveFrom: nextMonth, ...snap }
+      : null;
+
+    if (Object.keys(entry.months).length > 0 || entry.futureDefault) {
+      nextBudgets[name] = entry;
+    } else {
+      delete nextBudgets[name];
+    }
+    catalogs.budgets = nextBudgets;
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    saveCatalogsState(catalogs);
+    return { effectiveFrom: nextMonth, ...snap };
+  }
+
+  function getRecurringRules() {
+    return getCatalogs().recurringRules.map((r) => ({ ...r }));
+  }
+
+  function validateRecurringRuleInput(raw) {
+    const amount = Math.round(Number(raw?.amount) || 0);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      throw new Error('固定金額必須為大於 0 的整數');
+    }
+    const frequency = raw?.frequency === 'yearly' ? 'yearly' : 'monthly';
+    const monthOfYear = Math.max(1, Math.min(12, Math.trunc(Number(raw?.monthOfYear) || 1)));
+    const maxDay = frequency === 'yearly' ? getMaxDayForRecurringMonth(monthOfYear) : 31;
+    const dayOfMonth = Math.max(1, Math.min(maxDay, Math.trunc(Number(raw?.dayOfMonth) || 1)));
+    const type = raw?.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
+    const catalogs = getCatalogs();
+    const defaultCat =
+      type === TX_TYPE.income
+        ? catalogs.incomeCategories[0] || INCOME_CATEGORIES[0]
+        : catalogs.expenseCategories[0] || EXPENSE_CATEGORIES[0];
+    const category = String(raw?.category || defaultCat).trim().slice(0, 30) || defaultCat;
+    const paymentMethod =
+      String(raw?.paymentMethod || catalogs.paymentMethods[0] || PAYMENT_METHODS[0])
+        .trim()
+        .slice(0, 30) || PAYMENT_METHODS[0];
+    const ledger = normalizeLedgerName(raw?.ledger || getActiveLedger());
+    const merchant = typeof raw?.merchant === 'string' ? raw.merchant.trim().slice(0, 60) : '';
+    const note = typeof raw?.note === 'string' ? raw.note.trim().slice(0, 200) : '';
+    const startDate =
+      typeof raw?.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.startDate.trim())
+        ? raw.startDate.trim()
+        : formatLocalDate(new Date(clock()));
+    return {
+      type,
+      amount,
+      category,
+      paymentMethod,
+      ledger,
+      merchant,
+      note,
+      frequency,
+      monthOfYear,
+      dayOfMonth,
+      startDate,
+      enabled: raw?.enabled !== false,
+    };
+  }
+
+  function addRecurringRule(raw) {
+    const valid = validateRecurringRuleInput(raw);
+    const rule = {
+      id: idGenerator(),
+      ...valid,
+      createdAt: clock(),
+    };
+    const catalogs = getCatalogs();
+    catalogs.recurringRules = [rule, ...catalogs.recurringRules];
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    saveCatalogsState(catalogs);
+    return { ...rule };
+  }
+
+  function updateRecurringRule(id, patch) {
+    const targetId = String(id || '').trim();
+    if (!targetId) throw new Error('找不到要編輯的固定規則');
+    const catalogs = getCatalogs();
+    const idx = catalogs.recurringRules.findIndex((r) => r.id === targetId);
+    if (idx === -1) throw new Error('找不到要編輯的固定規則');
+    const existing = catalogs.recurringRules[idx];
+    const valid = validateRecurringRuleInput({ ...existing, ...patch });
+    const updated = { ...existing, ...valid };
+    const nextRules = [...catalogs.recurringRules];
+    nextRules[idx] = updated;
+    catalogs.recurringRules = nextRules;
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    saveCatalogsState(catalogs);
+    return { ...updated };
+  }
+
+  function toggleRecurringRule(id, enabled) {
+    return updateRecurringRule(id, { enabled: Boolean(enabled) });
+  }
+
+  function deleteRecurringRule(id) {
+    const targetId = String(id || '').trim();
+    const catalogs = getCatalogs();
+    if (!catalogs.recurringRules.some((r) => r.id === targetId)) {
+      throw new Error('找不到要刪除的固定規則');
+    }
+    catalogs.recurringRules = catalogs.recurringRules.filter((r) => r.id !== targetId);
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    return saveCatalogsState(catalogs);
+  }
+
+  function applyDueRecurringRules(todayIso = formatLocalDate(new Date(clock()))) {
+    const catalogs = getCatalogs();
+    const activeRules = catalogs.recurringRules.filter((r) => r.enabled !== false);
+    if (activeRules.length === 0) return [];
+
+    const existingIds = new Set(catalogs.skippedRecurringIds);
+    const queue = readQueue();
+    for (const item of queue) {
+      if (item && item.id) existingIds.add(item.id);
+    }
+    const cache = readRemoteCache();
+    for (const rows of Object.values(cache)) {
+      if (!Array.isArray(rows)) continue;
+      for (const row of rows) {
+        if (row && row.id) existingIds.add(row.id);
+      }
+    }
+
+    const created = [];
+    for (const rule of activeRules) {
+      const dueList = computeDueRecurringOccurrences(rule, todayIso);
+      for (const occ of dueList) {
+        if (existingIds.has(occ.id)) continue;
+        const tx = {
+          id: occ.id,
+          op: QUEUE_OP.create,
+          date: occ.date,
+          type: rule.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense,
+          merchant: rule.merchant || '',
+          category: rule.category,
+          amount: Math.max(0, Math.round(Number(rule.amount) || 0)),
+          paymentMethod: rule.paymentMethod,
+          note: rule.note || '',
+          ledger: normalizeLedgerName(rule.ledger),
+          syncStatus: SYNC_STATUS.pending,
+          lastError: '',
+          createdAt: clock(),
+        };
+        queue.push(tx);
+        existingIds.add(occ.id);
+        created.push({ ...tx });
+      }
+    }
+
+    if (created.length > 0) {
+      writeQueue(queue);
+    }
+    return created;
+  }
+
+  function queueDeleteTransaction(id) {
+    const targetId = String(id || '').trim();
+    if (!targetId) {
+      throw new Error('缺少記帳紀錄 ID');
+    }
+    const queue = readQueue();
+    const index = queue.findIndex((item) => item.id === targetId);
+
+    if (index !== -1) {
+      const existing = queue[index];
+      if (existing.op === QUEUE_OP.create) {
+        queue.splice(index, 1);
+        writeQueue(queue);
+        recordSkippedRecurringId(targetId);
+        return { coalesced: 'discarded', id: targetId };
+      }
+      queue[index] = {
+        ...existing,
+        op: QUEUE_OP.delete,
+        syncStatus: SYNC_STATUS.pending,
+        lastError: '',
+      };
+      writeQueue(queue);
+      recordSkippedRecurringId(targetId);
+      return { coalesced: 'delete', id: targetId };
+    }
+
+    const cache = readRemoteCache();
+    const cached = findInRemoteCache(cache, targetId);
+    if (!cached) {
+      return { coalesced: 'noop', id: targetId };
+    }
+
+    queue.push({
+      ...cached,
+      id: targetId,
+      op: QUEUE_OP.delete,
+      syncStatus: SYNC_STATUS.pending,
+      lastError: '',
+      createdAt: String(cached.createdAt || clock()),
+    });
+    writeQueue(queue);
+    recordSkippedRecurringId(targetId);
+    return { coalesced: 'delete', id: targetId };
+  }
+
+  function updateRemoteTransaction(updatedTx) {
+    const id = String(updatedTx?.id || '').trim();
+    if (!id) {
+      throw new Error('缺少記帳紀錄 ID');
+    }
+    const valid = validateTransactionFields(updatedTx, { allowEmptyMerchant: true });
+    const cache = readRemoteCache();
+    const normalized = upsertInRemoteCache(cache, { ...updatedTx, id, ...valid });
+    writeRemoteCache(cache);
+    return normalized ? { ...normalized } : null;
+  }
+
+  function deleteRemoteTransaction(id) {
+    const targetId = String(id || '').trim();
+    if (!targetId) return;
+    const cache = readRemoteCache();
+    const { changed } = removeFromRemoteCache(cache, targetId);
+    if (changed) {
+      writeRemoteCache(cache);
+      recordSkippedRecurringId(targetId);
+    }
+  }
+
+  function markSynced(ids) {
+    const idSet = new Set(Array.isArray(ids) ? ids : []);
+    if (idSet.size === 0) return;
+
+    const queue = readQueue();
+    const remaining = [];
+    const cache = readRemoteCache();
+
+    for (const item of queue) {
+      if (!idSet.has(item.id)) {
+        remaining.push(item);
+        continue;
+      }
+      if (item.op === QUEUE_OP.delete) {
+        removeFromRemoteCache(cache, item.id);
+      } else {
+        upsertInRemoteCache(cache, item);
+      }
+    }
+
+    writeQueue(remaining);
+    writeRemoteCache(cache);
+  }
+
+  function markFailed(ids, reason = '同步失敗') {
+    const idSet = new Set(Array.isArray(ids) ? ids : []);
+    if (idSet.size === 0) return;
+    const queue = readQueue().map((item) =>
+      idSet.has(item.id)
+        ? { ...item, syncStatus: SYNC_STATUS.failed, lastError: String(reason || '同步失敗') }
+        : item,
+    );
+    writeQueue(queue);
+  }
+
+  function retryQueueItem(id) {
+    const queue = readQueue().map((item) =>
+      item.id === id ? { ...item, syncStatus: SYNC_STATUS.pending, lastError: '' } : item,
+    );
+    writeQueue(queue);
+  }
+
+  function retryAllFailed() {
+    const queue = readQueue().map((item) =>
+      item.syncStatus === SYNC_STATUS.failed
+        ? { ...item, syncStatus: SYNC_STATUS.pending, lastError: '' }
+        : item,
+    );
+    writeQueue(queue);
+  }
+
+  function discardQueueItem(id) {
+    const targetId = String(id || '').trim();
+    const queue = readQueue().filter((item) => item.id !== targetId);
+    writeQueue(queue);
+    clearSkippedRecurringId(targetId);
+  }
+
+  function restoreQueueItem(snapshot) {
+    if (!isPlainObject(snapshot) || !snapshot.id) return null;
+    const valid = validateTransactionFields(snapshot, {
+      allowEmptyMerchant: true,
+    });
+    const normalized = normalizeQueueItem({
+      ...snapshot,
+      ...valid,
+      syncStatus: SYNC_STATUS.pending,
+      lastError: '',
+    });
+    if (!normalized) return null;
+    const queue = readQueue().filter((item) => item.id !== normalized.id);
+    queue.push(normalized);
+    writeQueue(queue);
+    clearSkippedRecurringId(normalized.id);
+    return { ...normalized };
+  }
+
+  function normalizeRemoteRow(row, pendingRenames) {
+    if (!isPlainObject(row) || !row.id) return null;
+    const id = String(row.id);
+    let entry = {
+      id,
+      date: String(row.date || ''),
+      type: row.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense,
+      merchant: typeof row.merchant === 'string' ? row.merchant.trim() : '',
+      category: String(row.category || '固定與其他'),
+      amount: Math.round(Number(row.amount) || 0),
+      paymentMethod: String(row.paymentMethod || '現金'),
+      note: typeof row.note === 'string' ? row.note : '',
+      ledger: normalizeLedgerName(row.ledger),
+      syncStatus: SYNC_STATUS.synced,
+      lastError: '',
+      createdAt: String(row.syncedAt || row.createdAt || row.date || ''),
+    };
+    for (const rename of pendingRenames) {
+      entry = rewriteTxField(entry, rename.kind, rename.oldName, rename.newName);
+    }
+    return entry;
+  }
+
+  function reconcileSyncedCreates(remoteIds) {
+    if (remoteIds.size === 0) return;
+    const remaining = readQueue().filter(
+      (item) => !(item.op === QUEUE_OP.create && remoteIds.has(item.id)),
+    );
+    writeQueue(remaining);
+  }
+
+  function applyRemoteMonth(month, remoteRows) {
+    if (!/^\d{4}-\d{2}$/.test(String(month || ''))) return;
+    getCatalogs();
+    const pendingRenames = getPendingRenames();
+    const list = Array.isArray(remoteRows) ? remoteRows : [];
+    const normalized = [];
+    const remoteIds = new Set();
+
+    for (const row of list) {
+      const entry = normalizeRemoteRow(row, pendingRenames);
+      if (!entry) continue;
+      remoteIds.add(entry.id);
+      normalized.push(entry);
+    }
+
+    const cache = readRemoteCache();
+    cache[month] = normalized;
+    writeRemoteCache(cache, [month]);
+    reconcileSyncedCreates(remoteIds);
+  }
+
+  function applyRemoteYear(year, remoteRows) {
+    const cleanYear = String(year || '').trim();
+    if (!/^\d{4}$/.test(cleanYear)) return;
+    getCatalogs();
+    const pendingRenames = getPendingRenames();
+    const list = Array.isArray(remoteRows) ? remoteRows : [];
+    const cache = readRemoteCache();
+
+    const yearMonths = [];
+    for (let m = 1; m <= 12; m++) {
+      const ymKey = `${cleanYear}-${String(m).padStart(2, '0')}`;
+      cache[ymKey] = [];
+      yearMonths.push(ymKey);
+    }
+
+    const remoteIds = new Set();
+    for (const row of list) {
+      const entry = normalizeRemoteRow(row, pendingRenames);
+      if (!entry) continue;
+      const ym = entry.date.slice(0, 7);
+      if (ym.slice(0, 4) !== cleanYear || !Array.isArray(cache[ym])) continue;
+      remoteIds.add(entry.id);
+      cache[ym].push(entry);
+    }
+
+    writeRemoteCache(cache, yearMonths);
+    reconcileSyncedCreates(remoteIds);
+  }
+
+  function buildPeriodView(filterSpec, ledger = null) {
+    const rawTarget = typeof ledger === 'string' && ledger.trim() ? ledger.trim() : '';
+    const targetLedger = rawTarget ? normalizeLedgerName(rawTarget) : '';
+    const filterBySubLedger = Boolean(targetLedger && targetLedger !== MASTER_LEDGER_NAME);
+    const visible = [];
+    const allQueue = forEachEffectiveTransaction(
+      (tx) => {
+        if (filterBySubLedger && tx.ledger !== targetLedger) return;
+        visible.push(tx);
+      },
+      filterSpec,
+    );
+
+    const transactions = visible.sort((a, b) => {
+      const dateCmp = String(b.date || '').localeCompare(String(a.date || ''));
+      if (dateCmp !== 0) return dateCmp;
+      return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+    });
+
+    let totalExpense = 0;
+    let totalIncome = 0;
+    const categoryTotals = new Map();
+
+    for (const tx of transactions) {
+      if (tx.type === TX_TYPE.income) {
+        totalIncome += tx.amount;
+      } else {
+        totalExpense += tx.amount;
+        categoryTotals.set(tx.category, (categoryTotals.get(tx.category) || 0) + tx.amount);
+      }
+    }
+
+    const expenseBreakdown = Array.from(categoryTotals.entries())
+      .filter(([, amount]) => amount > 0)
+      .sort((a, b) => b[1] - a[1])
+      .map(([category, amount]) => ({
+        category,
+        amount,
+        percentage:
+          totalExpense > 0 ? Math.round((amount / totalExpense) * 1000) / 10 : 0,
+      }));
+
+    return {
+      ...filterSpec,
+      ledger: targetLedger || null,
+      totalExpense,
+      totalIncome,
+      balance: totalIncome - totalExpense,
+      expenseBreakdown,
+      transactions,
+      totalQueueCount: allQueue.length,
+      pendingQueueCount: allQueue.filter((item) => item.syncStatus === SYNC_STATUS.pending).length,
+      pendingDeletesCount: allQueue.filter((item) => item.op === QUEUE_OP.delete).length,
+      failedDeletes: allQueue.filter(
+        (item) => item.op === QUEUE_OP.delete && item.syncStatus === SYNC_STATUS.failed,
+      ),
+    };
+  }
+
+  function getLatestMerchantNoteAmount(merchantName, note) {
+    const cleanMerchant = typeof merchantName === 'string' ? merchantName.trim().slice(0, 60) : '';
+    const cleanNote = typeof note === 'string' ? note.trim().slice(0, 200) : '';
+    if (!cleanMerchant || !cleanNote) return null;
+    let best = null;
+    let bestKey = '';
+    forEachEffectiveTransaction((tx) => {
+      if (String(tx?.merchant || '').trim() !== cleanMerchant) return;
+      const txNote = typeof tx?.note === 'string' ? tx.note.trim().slice(0, 200) : '';
+      if (txNote !== cleanNote) return;
+      const recencyKey = `${String(tx.date || '')}|${tx.createdAt || ''}`;
+      if (best === null || recencyKey > bestKey) {
+        best = Math.max(0, Math.round(Number(tx.amount) || 0));
+        bestKey = recencyKey;
+      }
+    });
+    return best;
+  }
+
+  function getLatestMerchantDefaults(merchantName, { type = '' } = {}) {
+    const cleanMerchant = typeof merchantName === 'string' ? merchantName.trim().slice(0, 60) : '';
+    if (!cleanMerchant) return null;
+    const catalogs = getCatalogs();
+    const wantType = type === TX_TYPE.income ? TX_TYPE.income : type === TX_TYPE.expense ? TX_TYPE.expense : '';
+    let best = null;
+    let bestKey = '';
+    forEachEffectiveTransaction((tx) => {
+      if (String(tx?.merchant || '').trim() !== cleanMerchant) return;
+      const txType = tx.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
+      if (wantType && txType !== wantType) return;
+      const recencyKey = `${String(tx.date || '')}|${tx.createdAt || ''}`;
+      if (best === null || recencyKey > bestKey) {
+        const validCats = txType === TX_TYPE.income ? catalogs.incomeCategories : catalogs.expenseCategories;
+        const cat = validCats.includes(tx.category) ? tx.category : null;
+        const pay = catalogs.paymentMethods.includes(tx.paymentMethod) ? tx.paymentMethod : null;
+        if (cat || pay) {
+          best = { category: cat, paymentMethod: pay, type: txType };
+          bestKey = recencyKey;
+        }
+      }
+    });
+    return best;
+  }
+
+  function saveQuickTemplate(rawTemplate) {
+    if (!isPlainObject(rawTemplate)) return null;
+    const catalogs = getCatalogs();
+    const list = catalogs.quickTemplates.map((t) => ({ ...t }));
+    const idRaw = typeof rawTemplate.id === 'string' ? rawTemplate.id.trim() : '';
+    const existingIdx = idRaw ? list.findIndex((t) => t.id === idRaw) : -1;
+    const id = existingIdx >= 0 ? list[existingIdx].id : idRaw || `tpl_${idGenerator()}`;
+    const [normalized] = sanitizeQuickTemplates([{ ...rawTemplate, id }]);
+    if (!normalized) return null;
+    if (existingIdx >= 0) {
+      list[existingIdx] = normalized;
+    } else {
+      if (list.length >= MAX_QUICK_TEMPLATES) {
+        list.pop();
+      }
+      list.unshift(normalized);
+    }
+    saveCatalogsState({
+      ...catalogs,
+      quickTemplates: list,
+      updatedAt: clock(),
+      dirty: true,
+    });
+    return { ...normalized };
+  }
+
+  function deleteQuickTemplate(id) {
+    const cleanId = typeof id === 'string' ? id.trim() : '';
+    if (!cleanId) return false;
+    const catalogs = getCatalogs();
+    const next = catalogs.quickTemplates.filter((t) => t.id !== cleanId);
+    if (next.length === catalogs.quickTemplates.length) return false;
+    saveCatalogsState({
+      ...catalogs,
+      quickTemplates: next,
+      updatedAt: clock(),
+      dirty: true,
+    });
+    return true;
+  }
+
+  function getAllNoteTagsSummary() {
+    const all = [];
+    forEachEffectiveTransaction((tx) => {
+      if (tx && typeof tx.note === 'string' && tx.note.includes('#')) {
+        all.push(tx);
+      }
+    });
+    return collectNoteTagsSummary(all);
+  }
+
+  function ensureRemoteTransactionCached(tx) {
+    if (!isPlainObject(tx) || !tx.id) return null;
+    const id = String(tx.id).trim();
+    if (!id) return null;
+    const cache = readRemoteCache();
+    const existing = findInRemoteCache(cache, id);
+    if (existing) return { ...existing };
+    try {
+      const valid = validateTransactionFields(tx);
+      const normalized = upsertInRemoteCache(cache, { ...tx, id, ...valid });
+      if (normalized) writeRemoteCache(cache);
+      return normalized ? { ...normalized } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function searchLocalTransactions(options = {}) {
+    const effective = [];
+    forEachEffectiveTransaction((tx) => effective.push(tx));
+    return filterAndSummarizeSearchTransactions(effective, options);
+  }
+
+  function mergeCloudSearchResults(remoteRows, options = {}) {
+    getCatalogs();
+    const pendingRenames = getPendingRenames();
+    const queue = readQueue();
+    const queueById = new Map(queue.map((item) => [item.id, item]));
+    const byId = new Map();
+
+    forEachEffectiveTransaction((tx) => {
+      byId.set(tx.id, tx);
+    });
+
+    const list = Array.isArray(remoteRows) ? remoteRows : [];
+    for (const row of list) {
+      const entry = normalizeRemoteRow(row, pendingRenames);
+      if (!entry) continue;
+      if (queueById.has(entry.id)) continue;
+      if (!byId.has(entry.id)) {
+        byId.set(entry.id, entry);
+      }
+    }
+
+    return filterAndSummarizeSearchTransactions(Array.from(byId.values()), options);
+  }
+
+  function getMonthView(month, ledger = null) {
+    return buildPeriodView({ month }, ledger);
+  }
+
+  function getYearView(year, ledger = null) {
+    return buildPeriodView({ year: String(year || '').slice(0, 4) }, ledger);
+  }
+
+  function getDateRangeView(startDate, endDate, ledger = null) {
+    const normalized = normalizeCustomDateRange(startDate, endDate);
+    return buildPeriodView(
+      { startDate: normalized.startDate, endDate: normalized.endDate },
+      ledger,
+    );
+  }
+
+  return {
+    getConfig,
+    hasValidConfig,
+    saveConfig,
+    clearConfig,
+    getActiveLedger,
+    setActiveLedger,
+    hasLedgerTransactions,
+    getLastPaymentMethod,
+    setLastPaymentMethod,
+    getPrivacyPrefs,
+    setPrivacyPrefs,
+    getCatalogs,
+    addCatalogItem,
+    renameCatalogItem,
+    deleteCatalogItem,
+    reorderCatalogItem,
+    applyRemoteCatalogs,
+    markCatalogsClean,
+    addMerchantHistory,
+    renameMerchantHistory,
+    deleteMerchantHistory,
+    getMerchantSuggestions,
+    addMerchantNoteHistory,
+    renameMerchantNoteHistory,
+    deleteMerchantNoteHistory,
+    getMerchantNoteSuggestions,
+    getLatestMerchantNoteAmount,
+    getRecurringRules,
+    addRecurringRule,
+    updateRecurringRule,
+    toggleRecurringRule,
+    deleteRecurringRule,
+    applyDueRecurringRules,
+    getLedgerBudget,
+    saveLedgerBudget,
+    clearLedgerBudget,
+    syncLedgerBudgetToFutureMonths,
+    ensureRemoteTransactionCached,
+    searchLocalTransactions,
+    mergeCloudSearchResults,
+    getPendingRenames,
+    removePendingRename,
+    getQueue,
+    addTransaction,
+    markSynced,
+    markFailed,
+    retryQueueItem,
+    retryAllFailed,
+    discardQueueItem,
+    restoreQueueItem,
+    queueEditTransaction,
+    queueDeleteTransaction,
+    updateQueueItem,
+    updateRemoteTransaction,
+    deleteRemoteTransaction,
+    applyRemoteMonth,
+    applyRemoteYear,
+    getMonthView,
+    getYearView,
+    getDateRangeView,
+    getLatestMerchantDefaults,
+    getAllNoteTagsSummary,
+    saveQuickTemplate,
+    deleteQuickTemplate,
+  };
+}
+

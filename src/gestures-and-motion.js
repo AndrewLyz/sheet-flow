@@ -349,3 +349,34 @@ export function prefersReducedMotion() {
     window.matchMedia('(prefers-reduced-motion: reduce)').matches
   );
 }
+
+export const HAPTIC_PATTERNS = Object.freeze({
+  light: 10,
+  medium: 16,
+  success: Object.freeze([10, 45, 14]),
+  warning: Object.freeze([18, 35, 18]),
+});
+
+/**
+ * 統一高頻操作觸覺回饋（Android 震動 API，iOS／減少動態模式下安全靜默略過）。
+ */
+export function triggerHaptic(
+  kind = 'light',
+  {
+    navigatorObj = typeof navigator !== 'undefined' ? navigator : null,
+    reducedMotion = prefersReducedMotion(),
+  } = {},
+) {
+  if (reducedMotion || !navigatorObj || typeof navigatorObj.vibrate !== 'function') {
+    return false;
+  }
+  const pattern = Object.prototype.hasOwnProperty.call(HAPTIC_PATTERNS, kind)
+    ? HAPTIC_PATTERNS[kind]
+    : HAPTIC_PATTERNS.light;
+  try {
+    navigatorObj.vibrate(Array.isArray(pattern) ? [...pattern] : pattern);
+    return true;
+  } catch {
+    return false;
+  }
+}

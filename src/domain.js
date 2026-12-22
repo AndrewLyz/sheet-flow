@@ -1,0 +1,1286 @@
+/**
+ * SheetFlow — 領域常數、資料驗證、格式工具、本地儲存與預算／週期純函式模組
+ */
+
+export const MASKED_AMOUNT = '****';
+
+export const EXPENSE_CATEGORIES = Object.freeze([
+  '飲食',
+  '交通',
+  '居住日用',
+  '運動娛樂',
+  '個人打理',
+  '固定與其他',
+]);
+
+export const INCOME_CATEGORIES = Object.freeze([
+  '薪資',
+  '獎金',
+  '投資',
+  '副業',
+  '其他',
+]);
+
+export const PAYMENT_METHODS = Object.freeze([
+  '現金',
+  '信用卡',
+  '數位扣款',
+]);
+
+export const MASTER_LEDGER_NAME = '總帳本';
+export const LEGACY_DAILY_LEDGER_NAME = '日常帳本';
+export const DEFAULT_LEDGER_NAME = MASTER_LEDGER_NAME;
+export const DEFAULT_LEDGERS = Object.freeze([MASTER_LEDGER_NAME]);
+
+export const CATEGORY_ICONS = Object.freeze({
+  飲食: '🍜',
+  交通: '🚇',
+  居住日用: '🏠',
+  運動娛樂: '🎬',
+  個人打理: '🧴',
+  固定與其他: '📦',
+  薪資: '💼',
+  獎金: '🎁',
+  投資: '📈',
+  副業: '💻',
+  其他: '📦',
+});
+
+export const CATEGORY_VISUALS = Object.freeze({
+  飲食: {
+    color: '#DA8E31',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/></svg>',
+  },
+  餐飲: {
+    color: '#DA8E31',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/></svg>',
+  },
+  交通: {
+    color: '#3285D4',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="14" rx="3"/><path d="M4 11h16"/><path d="M8 20l2-3"/><path d="M16 20l-2-3"/><circle cx="8" cy="14" r="1"/><circle cx="16" cy="14" r="1"/></svg>',
+  },
+  居住日用: {
+    color: '#3EC06F',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>',
+  },
+  居家: {
+    color: '#3EC06F',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>',
+  },
+  日用: {
+    color: '#38A5BA',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 10h14l-1.5 9h-11L5 10z"/><path d="M9 10l3-5 3 5"/></svg>',
+  },
+  運動娛樂: {
+    color: '#A256D4',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2a3 3 0 0 0 0 6v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a3 3 0 0 0 0-6z"/></svg>',
+  },
+  娛樂: {
+    color: '#A256D4',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2a3 3 0 0 0 0 6v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a3 3 0 0 0 0-6z"/></svg>',
+  },
+  個人打理: {
+    color: '#DC4768',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 7h12l1 13H5L6 7z"/><path d="M9 7a3 3 0 0 1 6 0"/></svg>',
+  },
+  購物: {
+    color: '#DC4768',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 7h12l1 13H5L6 7z"/><path d="M9 7a3 3 0 0 1 6 0"/></svg>',
+  },
+  醫療: {
+    color: '#D65047',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.5-8.5-9A5 5 0 0 1 12 6a5 5 0 0 1 8.5 5c-1.5 4.5-8.5 9-8.5 9z"/></svg>',
+  },
+  固定與其他: {
+    color: '#80848E',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 10h18"/><path d="M8 15h4"/></svg>',
+  },
+  薪資: {
+    color: '#3EC06F',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="3"/><path d="M16 12.5h5"/></svg>',
+  },
+  獎金: {
+    color: '#DA8E31',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M5 12v8h14v-8"/><path d="M12 8v12"/></svg>',
+  },
+  投資: {
+    color: '#5A58C8',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 17 9 11 13 15 21 7"/><polyline points="15 7 21 7 21 13"/></svg>',
+  },
+  副業: {
+    color: '#38A5BA',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 4 14 12 14 11 22 20 10 12 10 13 2"/></svg>',
+  },
+  其他: {
+    color: '#80848E',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="6" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="18" cy="12" r="2"/></svg>',
+  },
+});
+
+export const CUSTOM_BADGE_PALETTE = Object.freeze([
+  '#3285D4',
+  '#3EC06F',
+  '#DA8E31',
+  '#DC4768',
+  '#A256D4',
+  '#38A5BA',
+  '#5A58C8',
+  '#D65047',
+]);
+
+export function getCategoryVisual(category) {
+  const name = String(category || '其他').trim();
+  if (CATEGORY_VISUALS[name]) return CATEGORY_VISUALS[name];
+  let hash = 0;
+  for (let i = 0; i < name.length; i += 1) {
+    hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+  }
+  const color = CUSTOM_BADGE_PALETTE[hash % CUSTOM_BADGE_PALETTE.length];
+  return {
+    color,
+    svg: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>',
+  };
+}
+
+/**
+ * 依拖曳或按鈕移動陣列項目位置（不變原陣列）。
+ */
+export function reorderListItem(list, fromIndex, toIndex) {
+  if (!Array.isArray(list)) return [];
+  const len = list.length;
+  const from = Math.trunc(Number(fromIndex));
+  const to = Math.trunc(Number(toIndex));
+  if (
+    !Number.isFinite(from) ||
+    !Number.isFinite(to) ||
+    from < 0 ||
+    from >= len ||
+    to < 0 ||
+    to >= len ||
+    from === to
+  ) {
+    return [...list];
+  }
+  const next = [...list];
+  const [moved] = next.splice(from, 1);
+  next.splice(to, 0, moved);
+  return next;
+}
+
+/**
+ * 依拖曳項目目前中心點高度與各列快照範圍，計算流暢拖曳排序之目標索引。
+ */
+export function computeDragTargetIndex({ fromIndex = 0, draggedCenterY = 0, rowRects = [] }) {
+  if (!Array.isArray(rowRects) || rowRects.length === 0) return 0;
+  const maxIdx = rowRects.length - 1;
+  const from = Math.max(0, Math.min(maxIdx, Math.trunc(Number(fromIndex) || 0)));
+  const fromRect = rowRects[from];
+  const fromMid =
+    typeof fromRect.midY === 'number'
+      ? fromRect.midY
+      : (fromRect.top + fromRect.bottom) / 2;
+
+  if (draggedCenterY > fromMid) {
+    let shift = 0;
+    for (let k = from + 1; k <= maxIdx; k += 1) {
+      const mid =
+        typeof rowRects[k].midY === 'number'
+          ? rowRects[k].midY
+          : (rowRects[k].top + rowRects[k].bottom) / 2;
+      if (draggedCenterY > mid) shift += 1;
+    }
+    return Math.min(maxIdx, from + shift);
+  }
+
+  if (draggedCenterY < fromMid) {
+    let shift = 0;
+    for (let k = from - 1; k >= 0; k -= 1) {
+      const mid =
+        typeof rowRects[k].midY === 'number'
+          ? rowRects[k].midY
+          : (rowRects[k].top + rowRects[k].bottom) / 2;
+      if (draggedCenterY < mid) shift += 1;
+    }
+    return Math.max(0, from - shift);
+  }
+
+  return from;
+}
+
+/**
+ * 依支出／收入分類與支付方式篩選交易明細，完整相容歷史與已刪除名稱。
+ */
+export function filterTransactions(transactions, { category = '', paymentMethod = '' } = {}) {
+  const list = Array.isArray(transactions) ? transactions : [];
+  const catFilter = category && category !== '全部分類' ? String(category).trim() : '';
+  const payFilter = paymentMethod && paymentMethod !== '全部支付' ? String(paymentMethod).trim() : '';
+  if (!catFilter && !payFilter) return list;
+  return list.filter((tx) => {
+    if (catFilter && String(tx.category || '') !== catFilter) return false;
+    if (payFilter && String(tx.paymentMethod || '') !== payFilter) return false;
+    return true;
+  });
+}
+
+export const WEEKDAY_LABELS = ['日', '一', '二', '三', '四', '五', '六'];
+
+export function shiftIsoDays(isoDate, deltaDays) {
+  const [y, m, d] = String(isoDate).split('-').map(Number);
+  const dt = new Date(y, m - 1, d + deltaDays);
+  return formatLocalDate(dt);
+}
+
+/**
+ * 將交易明細依交易日期降冪分組，並計算單日收支小計與 iOS 親切日期標籤。
+ */
+export function groupTransactionsByDate(transactions, todayIso = formatLocalDate(new Date())) {
+  const yesterdayIso = shiftIsoDays(todayIso, -1);
+  const sorted = (Array.isArray(transactions) ? transactions : []).slice().sort((a, b) => {
+    const dateCmp = String(b.date || '').localeCompare(String(a.date || ''));
+    if (dateCmp !== 0) return dateCmp;
+    return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+  });
+
+  const groupsMap = new Map();
+  for (const tx of sorted) {
+    const date = String(tx.date || '');
+    if (!groupsMap.has(date)) groupsMap.set(date, []);
+    groupsMap.get(date).push(tx);
+  }
+
+  return Array.from(groupsMap.entries()).map(([date, items]) => {
+    let label = date;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      const [y, m, d] = date.split('-').map(Number);
+      const dt = new Date(y, m - 1, d);
+      const w = WEEKDAY_LABELS[dt.getDay()];
+      const currentYear = String(todayIso || '').slice(0, 4);
+      if (date === todayIso) label = `今天 · ${m}月${d}日（週${w}）`;
+      else if (date === yesterdayIso) label = `昨天 · ${m}月${d}日（週${w}）`;
+      else if (currentYear && String(y) !== currentYear) label = `${y}年${m}月${d}日（週${w}）`;
+      else label = `${m}月${d}日（週${w}）`;
+    }
+
+    let dayExpense = 0;
+    let dayIncome = 0;
+    for (const item of items) {
+      if (item.type === '收入') dayIncome += item.amount;
+      else dayExpense += item.amount;
+    }
+    return { date, label, items, dayExpense, dayIncome };
+  });
+}
+
+/**
+ * 將 Date 物件轉為本地時區的 YYYY-MM-DD 字串，避免 UTC 跨日偏移。
+ */
+export function formatLocalDate(date = new Date()) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+/**
+ * 格式化新台幣整數金額（千分位逗號）。
+ */
+export function formatCurrency(amount) {
+  const n = Number.isFinite(amount) ? Math.trunc(amount) : 0;
+  return n.toLocaleString('en-US');
+}
+
+export function resolveYearMonth(raw) {
+  const m = /^(\d{4})-(\d{2})/.exec(String(raw || '').trim());
+  if (m) {
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    if (y >= 1900 && y <= 2999 && mo >= 1 && mo <= 12) {
+      return `${m[1]}-${m[2]}`;
+    }
+  }
+  return formatLocalDate(new Date()).slice(0, 7);
+}
+
+export function shiftYearMonth(ym, delta) {
+  const safeYm = resolveYearMonth(ym);
+  const [yStr, mStr] = safeYm.split('-');
+  const d = new Date(Number(yStr), Number(mStr) - 1 + delta, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+export const MAX_SKIPPED_RECURRING_IDS = 500;
+
+/**
+ * 取得每年固定規則在指定月份允許的最大日期（2 月允許至 29 日以支援閏年）。
+ */
+export function getMaxDayForRecurringMonth(month) {
+  const safeMonth = Math.max(1, Math.min(12, Math.trunc(Number(month) || 1)));
+  return new Date(2024, safeMonth, 0).getDate();
+}
+
+/**
+ * 計算指定年月之固定扣款日（若為 29–31 日且遇到小月或平年 2 月，自動對齊該月最後一天）。
+ */
+export function resolveMonthlyOccurrenceDate(year, month, dayOfMonth) {
+  const safeYear = Math.max(1900, Math.min(2999, Math.trunc(Number(year) || 2026)));
+  const safeMonth = Math.max(1, Math.min(12, Math.trunc(Number(month) || 1)));
+  const daysInMonth = new Date(safeYear, safeMonth, 0).getDate();
+  const safeDay = Math.max(1, Math.min(daysInMonth, Math.trunc(Number(dayOfMonth) || 1)));
+  return `${safeYear}-${String(safeMonth).padStart(2, '0')}-${String(safeDay).padStart(2, '0')}`;
+}
+
+/**
+ * 列出啟用中固定收支規則於 [startDate, todayIso] 區間內已到期的所有期別與確定性交易 ID。
+ */
+export function computeDueRecurringOccurrences(rule, todayIso = formatLocalDate(new Date())) {
+  if (!rule || rule.enabled === false || !rule.id) return [];
+  const cleanToday = /^\d{4}-\d{2}-\d{2}$/.test(String(todayIso || ''))
+    ? String(todayIso)
+    : formatLocalDate(new Date());
+  const cleanStart = /^\d{4}-\d{2}-\d{2}$/.test(String(rule.startDate || ''))
+    ? String(rule.startDate)
+    : cleanToday;
+  if (cleanStart > cleanToday) return [];
+
+  const occurrences = [];
+  if (rule.frequency === 'yearly') {
+    const startY = Number(cleanStart.slice(0, 4));
+    const endY = Number(cleanToday.slice(0, 4));
+    const monthOfYear = Math.max(1, Math.min(12, Math.trunc(Number(rule.monthOfYear) || 1)));
+    for (let y = startY; y <= endY; y += 1) {
+      const date = resolveMonthlyOccurrenceDate(y, monthOfYear, rule.dayOfMonth || 1);
+      if (date >= cleanStart && date <= cleanToday) {
+        occurrences.push({ id: `rec_${rule.id}_${y}`, date, periodKey: String(y) });
+      }
+    }
+    return occurrences;
+  }
+
+  let y = Number(cleanStart.slice(0, 4));
+  let m = Number(cleanStart.slice(5, 7));
+  const endY = Number(cleanToday.slice(0, 4));
+  const endM = Number(cleanToday.slice(5, 7));
+  while (y < endY || (y === endY && m <= endM)) {
+    const date = resolveMonthlyOccurrenceDate(y, m, rule.dayOfMonth || 1);
+    const periodKey = `${y}-${String(m).padStart(2, '0')}`;
+    if (date >= cleanStart && date <= cleanToday) {
+      occurrences.push({ id: `rec_${rule.id}_${periodKey}`, date, periodKey });
+    }
+    m += 1;
+    if (m > 12) {
+      m = 1;
+      y += 1;
+    }
+  }
+  return occurrences;
+}
+
+/**
+ * 計算固定收支規則下一次預計入帳日期（供設定頁與彈窗預覽）。
+ */
+export function computeNextRecurringOccurrenceDate(
+  rule,
+  referenceDate = formatLocalDate(new Date()),
+) {
+  const cleanRef = /^\d{4}-\d{2}-\d{2}$/.test(String(referenceDate || ''))
+    ? String(referenceDate)
+    : formatLocalDate(new Date());
+  const anchor =
+    /^\d{4}-\d{2}-\d{2}$/.test(String(rule?.startDate || '')) && rule.startDate > cleanRef
+      ? String(rule.startDate)
+      : cleanRef;
+
+  if (rule?.frequency === 'yearly') {
+    const y = Number(anchor.slice(0, 4));
+    const mo = Math.max(1, Math.min(12, Math.trunc(Number(rule.monthOfYear) || 1)));
+    const candidate = resolveMonthlyOccurrenceDate(y, mo, rule.dayOfMonth || 1);
+    return candidate >= anchor
+      ? candidate
+      : resolveMonthlyOccurrenceDate(y + 1, mo, rule.dayOfMonth || 1);
+  }
+
+  const y = Number(anchor.slice(0, 4));
+  const m = Number(anchor.slice(5, 7));
+  const candidate = resolveMonthlyOccurrenceDate(y, m, rule?.dayOfMonth || 1);
+  if (candidate >= anchor) return candidate;
+  const nextM = m === 12 ? 1 : m + 1;
+  const nextY = m === 12 ? y + 1 : y;
+  return resolveMonthlyOccurrenceDate(nextY, nextM, rule?.dayOfMonth || 1);
+}
+
+export function sanitizeRecurringRules(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const result = [];
+  for (const raw of list) {
+    if (!isPlainObject(raw)) continue;
+    const id = typeof raw.id === 'string' ? raw.id.trim().slice(0, 64) : '';
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const frequency = raw.frequency === 'yearly' ? 'yearly' : 'monthly';
+    const monthOfYear = Math.max(1, Math.min(12, Math.trunc(Number(raw.monthOfYear) || 1)));
+    const maxDay = frequency === 'yearly' ? getMaxDayForRecurringMonth(monthOfYear) : 31;
+    const dayOfMonth = Math.max(1, Math.min(maxDay, Math.trunc(Number(raw.dayOfMonth) || 1)));
+    const amount = Math.max(1, Math.round(Number(raw.amount) || 0));
+    const type = raw.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
+    const startDate =
+      typeof raw.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.startDate.trim())
+        ? raw.startDate.trim()
+        : formatLocalDate(new Date());
+    result.push({
+      id,
+      type,
+      amount,
+      category: String(raw.category || (type === TX_TYPE.income ? '薪資' : '固定與其他')).trim().slice(0, 30),
+      paymentMethod: String(raw.paymentMethod || '現金').trim().slice(0, 30),
+      ledger: normalizeLedgerName(raw.ledger),
+      merchant: typeof raw.merchant === 'string' ? raw.merchant.trim().slice(0, 60) : '',
+      note: typeof raw.note === 'string' ? raw.note.trim().slice(0, 200) : '',
+      frequency,
+      monthOfYear,
+      dayOfMonth,
+      startDate,
+      enabled: raw.enabled !== false,
+      createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : '',
+    });
+  }
+  return result;
+}
+
+export function sanitizeBudgetSnapshot(raw) {
+  if (!isPlainObject(raw)) return { monthlyTotal: 0, categories: {} };
+  const monthlyTotal = Math.max(0, Math.round(Number(raw.monthlyTotal) || 0));
+  const categories = {};
+  if (isPlainObject(raw.categories)) {
+    for (const [rawCat, rawAmt] of Object.entries(raw.categories)) {
+      const catName = String(rawCat || '').trim().slice(0, 30);
+      const amt = Math.max(0, Math.round(Number(rawAmt) || 0));
+      if (catName && amt > 0) categories[catName] = amt;
+    }
+  }
+  return { monthlyTotal, categories };
+}
+
+export function hasBudgetSnapshotValues(snap) {
+  return Boolean(
+    snap && (snap.monthlyTotal > 0 || Object.keys(snap.categories || {}).length > 0),
+  );
+}
+
+export function sanitizeBudgetsMap(raw) {
+  if (!isPlainObject(raw)) return {};
+  const result = {};
+  for (const [rawLedger, entry] of Object.entries(raw)) {
+    const ledgerName = String(rawLedger || '').trim().slice(0, 30);
+    if (!ledgerName || !isPlainObject(entry)) continue;
+
+    // Per-month schema: { months: { 'YYYY-MM': snap }, futureDefault: { effectiveFrom, ... } | null }
+    if (isPlainObject(entry.months) || 'futureDefault' in entry) {
+      const months = {};
+      if (isPlainObject(entry.months)) {
+        for (const [mk, mv] of Object.entries(entry.months)) {
+          if (!/^\d{4}-\d{2}$/.test(mk)) continue;
+          months[mk] = sanitizeBudgetSnapshot(mv);
+        }
+      }
+      let futureDefault = null;
+      if (isPlainObject(entry.futureDefault)) {
+        const eff = String(entry.futureDefault.effectiveFrom || '').trim();
+        if (/^\d{4}-\d{2}$/.test(eff)) {
+          const snap = sanitizeBudgetSnapshot(entry.futureDefault);
+          if (hasBudgetSnapshotValues(snap)) {
+            futureDefault = { effectiveFrom: eff, ...snap };
+          }
+        }
+      }
+      if (Object.keys(months).length > 0 || futureDefault) {
+        result[ledgerName] = { months, futureDefault };
+      }
+      continue;
+    }
+
+    // Legacy flat schema migrated to an empty-months entry carrying futureDefault?
+    // Keep it active from '2000-01' until user edits or syncs a specific month.
+    const snap = sanitizeBudgetSnapshot(entry);
+    if (hasBudgetSnapshotValues(snap)) {
+      result[ledgerName] = {
+        months: {},
+        futureDefault: { effectiveFrom: '2000-01', ...snap },
+      };
+    }
+  }
+  return result;
+}
+
+export function cloneBudgetsMap(map) {
+  const out = {};
+  for (const [ledgerName, entry] of Object.entries(map || {})) {
+    const months = {};
+    if (isPlainObject(entry?.months)) {
+      for (const [mk, mv] of Object.entries(entry.months)) {
+        months[mk] = {
+          monthlyTotal: Number(mv?.monthlyTotal) || 0,
+          categories: { ...(mv?.categories || {}) },
+        };
+      }
+    }
+    const fd = entry?.futureDefault;
+    const futureDefault = fd && /^\d{4}-\d{2}$/.test(String(fd.effectiveFrom || ''))
+      ? {
+          effectiveFrom: String(fd.effectiveFrom),
+          monthlyTotal: Number(fd.monthlyTotal) || 0,
+          categories: { ...(fd.categories || {}) },
+        }
+      : null;
+    if (Object.keys(months).length > 0 || futureDefault) {
+      out[ledgerName] = { months, futureDefault };
+    }
+  }
+  return out;
+}
+
+/**
+ * 計算單一支出分類在指定月份交易清單下的剩餘預算狀態（供記帳編輯器即時提示使用）。
+ */
+export function computeCategoryBudgetRemaining({
+  category = '',
+  limit = 0,
+  transactions = [],
+  pendingAmount = 0,
+  excludeTxId = null,
+} = {}) {
+  const cleanLimit = Math.max(0, Math.round(Number(limit) || 0));
+  if (!category || cleanLimit <= 0) return null;
+  let spent = 0;
+  for (const tx of Array.isArray(transactions) ? transactions : []) {
+    if (!tx || tx.type === TX_TYPE.income) continue;
+    if (excludeTxId && tx.id === excludeTxId) continue;
+    if (String(tx.category || '').trim() !== category) continue;
+    spent += Math.max(0, Math.round(Number(tx.amount) || 0));
+  }
+  spent += Math.max(0, Math.round(Number(pendingAmount) || 0));
+  const remaining = cleanLimit - spent;
+  const pct = Math.round((spent / cleanLimit) * 100);
+  return {
+    limit: cleanLimit,
+    spent,
+    remaining,
+    pct,
+    severity: getBudgetSeverity(spent, cleanLimit),
+  };
+}
+
+/**
+ * 格式化記帳編輯器左上角的分類預算提示文案（帶分類名、非本月才加月份、使用 $ 精簡幣別）。
+ */
+export function formatEditorBudgetHint({
+  category = '',
+  txMonth = '',
+  currentMonth = '',
+  remaining = 0,
+  hideExpense = false,
+} = {}) {
+  const cleanCat = String(category || '').trim();
+  if (!cleanCat) return '';
+  const mNum = Number(String(txMonth || '').slice(5, 7));
+  const showMonth = Boolean(txMonth && currentMonth && txMonth !== currentMonth && mNum >= 1 && mNum <= 12);
+  const prefix = showMonth ? `${mNum}月 ${cleanCat}` : cleanCat;
+  if (remaining === 0) return `${prefix} 預算已滿`;
+  const amtStr = hideExpense ? MASKED_AMOUNT : `$${formatCurrency(Math.abs(remaining))}`;
+  return remaining < 0 ? `${prefix} 超支 ${amtStr}` : `${prefix} 剩 ${amtStr}`;
+}
+
+export function getBudgetSeverity(spent, limit) {
+  if (limit <= 0) return 'ok';
+  if (spent >= limit) return 'over';
+  if (spent / limit >= 0.8) return 'warn';
+  return 'ok';
+}
+
+/**
+ * 計算指定帳本與月份的預算執行模型（總預算支援手動設定或自動加總分類預算、80%/100% 警戒、日均可用）。
+ */
+export function computeBudgetModel({
+  month = '',
+  ledger = MASTER_LEDGER_NAME,
+  budgetConfig = null,
+  expenseCategories = EXPENSE_CATEGORIES,
+  transactions = [],
+  todayIso = formatLocalDate(new Date()),
+} = {}) {
+  const cleanToday = /^\d{4}-\d{2}-\d{2}$/.test(String(todayIso || ''))
+    ? String(todayIso)
+    : formatLocalDate(new Date());
+  const cleanMonth = /^\d{4}-\d{2}$/.test(String(month || ''))
+    ? String(month)
+    : cleanToday.slice(0, 7);
+  const explicitTotal = Math.max(0, Math.round(Number(budgetConfig?.monthlyTotal) || 0));
+  const rawCats = isPlainObject(budgetConfig?.categories) ? budgetConfig.categories : {};
+  const catLimits = {};
+  let sumCategoryLimits = 0;
+  for (const [rawCat, rawAmt] of Object.entries(rawCats)) {
+    const catName = String(rawCat || '').trim();
+    const amt = Math.max(0, Math.round(Number(rawAmt) || 0));
+    if (catName && amt > 0) {
+      catLimits[catName] = amt;
+      sumCategoryLimits += amt;
+    }
+  }
+
+  const totalLimit = explicitTotal > 0 ? explicitTotal : sumCategoryLimits;
+  const totalSource = explicitTotal > 0 ? 'explicit' : sumCategoryLimits > 0 ? 'sum' : 'none';
+  const hasBudget = totalLimit > 0;
+
+  let totalSpent = 0;
+  const spentByCategory = new Map();
+  const txByCategory = new Map();
+  for (const tx of Array.isArray(transactions) ? transactions : []) {
+    if (!tx || tx.type === TX_TYPE.income) continue;
+    const amt = Math.max(0, Math.round(Number(tx.amount) || 0));
+    const cat = String(tx.category || '').trim() || '固定與其他';
+    totalSpent += amt;
+    spentByCategory.set(cat, (spentByCategory.get(cat) || 0) + amt);
+    const list = txByCategory.get(cat) || [];
+    list.push(tx);
+    txByCategory.set(cat, list);
+  }
+
+  const remaining = totalLimit - totalSpent;
+  const pct = hasBudget ? Math.round((totalSpent / totalLimit) * 100) : 0;
+  const severity = hasBudget ? getBudgetSeverity(totalSpent, totalLimit) : 'ok';
+
+  const isCurrentMonth = cleanMonth === cleanToday.slice(0, 7);
+  let elapsedDays = 0;
+  let remainingDays = 0;
+  let projectedTotal = 0;
+  let projectedDelta = 0;
+  let projectedSeverity = 'ok';
+  if (isCurrentMonth) {
+    const [y, m] = cleanMonth.split('-').map(Number);
+    const daysInMonth = new Date(y, m, 0).getDate();
+    const todayDay = Math.max(1, Math.min(daysInMonth, Number(cleanToday.slice(8, 10)) || 1));
+    elapsedDays = todayDay;
+    remainingDays = Math.max(1, daysInMonth - todayDay + 1);
+    projectedTotal = totalSpent > 0 ? Math.round((totalSpent / elapsedDays) * daysInMonth) : 0;
+    projectedDelta = hasBudget && projectedTotal > 0 ? projectedTotal - totalLimit : 0;
+    projectedSeverity =
+      hasBudget && projectedTotal > 0 ? getBudgetSeverity(projectedTotal, totalLimit) : 'ok';
+  }
+  const dailyAllowance =
+    isCurrentMonth && hasBudget && remaining > 0 ? Math.floor(remaining / remainingDays) : 0;
+
+  const allCategoryNames = new Set([
+    ...(Array.isArray(expenseCategories) ? expenseCategories : []),
+    ...Object.keys(catLimits),
+    ...spentByCategory.keys(),
+  ]);
+  const categories = [];
+  for (const category of allCategoryNames) {
+    const limit = catLimits[category] || 0;
+    const spent = spentByCategory.get(category) || 0;
+    if (limit <= 0 && spent <= 0) continue;
+    const hasLimit = limit > 0;
+    const catPct = hasLimit ? Math.round((spent / limit) * 100) : 0;
+    categories.push({
+      category,
+      limit,
+      hasLimit,
+      spent,
+      remaining: hasLimit ? limit - spent : 0,
+      pct: catPct,
+      severity: hasLimit ? getBudgetSeverity(spent, limit) : 'ok',
+      transactions: txByCategory.get(category) || [],
+    });
+  }
+  categories.sort((a, b) => {
+    if (a.hasLimit !== b.hasLimit) return a.hasLimit ? -1 : 1;
+    if (a.hasLimit && b.pct !== a.pct) return b.pct - a.pct;
+    return b.spent - a.spent;
+  });
+
+  return {
+    month: cleanMonth,
+    ledger,
+    hasBudget,
+    totalLimit,
+    totalSource,
+    totalSpent,
+    remaining,
+    pct,
+    severity,
+    isCurrentMonth,
+    elapsedDays,
+    remainingDays,
+    dailyAllowance,
+    projectedTotal,
+    projectedDelta,
+    projectedSeverity,
+    categories,
+    budgetedCategoryCount: Object.keys(catLimits).length,
+  };
+}
+
+export function sanitizeSkippedRecurringIds(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const res = [];
+  for (const raw of list) {
+    const clean = typeof raw === 'string' ? raw.trim().slice(0, 120) : '';
+    if (!clean || !clean.startsWith('rec_') || seen.has(clean)) continue;
+    seen.add(clean);
+    res.push(clean);
+  }
+  return res.length > MAX_SKIPPED_RECURRING_IDS
+    ? res.slice(res.length - MAX_SKIPPED_RECURRING_IDS)
+    : res;
+}
+
+/**
+ * 解析日期輸入值；若 iOS Safari 日期選擇器按「重置」清空，自動回復為預設日期。
+ */
+export function resolveDateInput(rawValue, fallbackDate) {
+  if (typeof rawValue === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(rawValue)) {
+    return rawValue;
+  }
+  return fallbackDate;
+}
+
+/**
+ * 將多行備註摺疊為單行預覽文字，便於於精簡列展示。
+ */
+export function formatNotePreview(rawNote) {
+  if (typeof rawNote !== 'string') return '';
+  return rawNote.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * 將 YYYY-MM-DD 格式化為中文日期按鈕標籤（例：2026年12月14日）。
+ */
+export function formatDateDisplayLabel(isoDate) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(isoDate || '').trim());
+  if (!m) return String(isoDate || '');
+  return `${Number(m[1])}年${Number(m[2])}月${Number(m[3])}日`;
+}
+
+/**
+ * 產生指定帳務月份（YYYY-MM）的 6×7 週日為首月曆網格。
+ */
+export function buildCalendarMonthGrid(yearMonth) {
+  const m = /^(\d{4})-(\d{2})$/.exec(String(yearMonth || '').trim());
+  const now = new Date();
+  const year = m ? Number(m[1]) : now.getFullYear();
+  const month = m ? Number(m[2]) : now.getMonth() + 1;
+  const firstDay = new Date(year, month - 1, 1);
+  const startWeekday = firstDay.getDay();
+  const cells = [];
+
+  for (let offset = -startWeekday; offset < 42 - startWeekday; offset += 1) {
+    const d = new Date(year, month - 1, 1 + offset);
+    cells.push({
+      date: formatLocalDate(d),
+      day: d.getDate(),
+      inCurrentMonth: d.getFullYear() === year && d.getMonth() + 1 === month,
+    });
+  }
+
+  return {
+    year,
+    month,
+    label: `${year}年 ${month}月`,
+    cells,
+  };
+}
+
+const MIN_CALENDAR_YEAR = 1900;
+const MAX_CALENDAR_YEAR = 2999;
+
+/**
+ * 產生年分快速選擇清單（由近至遠遞減），並確保目前已選年分永遠包含在內且限制於 [1900, 2999]。
+ */
+export function buildCalendarYearRange(
+  anchorYear = new Date().getFullYear(),
+  { selectedYear = anchorYear, pastYears = 30, futureYears = 5 } = {},
+) {
+  const fallbackYear = new Date().getFullYear();
+  const clampYear = (y) =>
+    Math.max(MIN_CALENDAR_YEAR, Math.min(MAX_CALENDAR_YEAR, Math.trunc(Number(y) || fallbackYear)));
+  const anchor = clampYear(anchorYear);
+  const selected = clampYear(selectedYear);
+  const safePast = Math.max(0, Math.trunc(Number(pastYears) || 0));
+  const safeFuture = Math.max(0, Math.trunc(Number(futureYears) || 0));
+  const maxYear = clampYear(Math.max(anchor + safeFuture, selected));
+  const minYear = clampYear(Math.min(anchor - safePast, selected));
+  const years = [];
+  for (let y = maxYear; y >= minYear; y -= 1) {
+    years.push(y);
+  }
+  return years;
+}
+
+/**
+ * 依指定年或月更新 YYYY-MM；無效值將保留原年／月。
+ */
+export function resolveCalendarYearMonthSelection(
+  currentYearMonth,
+  { year = null, month = null } = {},
+) {
+  const safeYm = resolveYearMonth(currentYearMonth);
+  const [curYearStr, curMonthStr] = safeYm.split('-');
+  let nextYear = Number(curYearStr);
+  let nextMonth = Number(curMonthStr);
+
+  if (year !== null && year !== undefined) {
+    const parsedYear = Math.trunc(Number(year));
+    if (
+      Number.isFinite(parsedYear) &&
+      parsedYear >= MIN_CALENDAR_YEAR &&
+      parsedYear <= MAX_CALENDAR_YEAR
+    ) {
+      nextYear = parsedYear;
+    }
+  }
+  if (month !== null && month !== undefined) {
+    const parsedMonth = Math.trunc(Number(month));
+    if (Number.isFinite(parsedMonth) && parsedMonth >= 1 && parsedMonth <= 12) {
+      nextMonth = parsedMonth;
+    }
+  }
+
+  return `${nextYear}-${String(nextMonth).padStart(2, '0')}`;
+}
+
+/**
+ * 計算年份清單捲動位置：僅在明確置中（如初開彈窗／箭頭切年）時將選中年份置中，
+ * 直接點選清單內年份時保留目前 scrollTop 避免畫面跳動。
+ */
+export function computeYearListScrollTop({
+  centerYear = false,
+  prevScrollTop = 0,
+  itemOffsetTop = 0,
+  itemHeight = 34,
+  containerHeight = 260,
+} = {}) {
+  if (!centerYear) {
+    return Math.max(0, Number(prevScrollTop) || 0);
+  }
+  const offset = Number(itemOffsetTop) || 0;
+  const h = Math.max(1, Number(itemHeight) || 34);
+  const cH = Math.max(1, Number(containerHeight) || 260);
+  return Math.max(0, Math.round(offset - (cH - h) / 2));
+}
+
+export const MERCHANT_FREQ_WINDOW_DAYS = 14;
+
+/**
+ * 計算含參考日在內的近 N 天起始日期（YYYY-MM-DD）。
+ */
+export function computeRollingWindowCutoff(referenceDate, windowDays = MERCHANT_FREQ_WINDOW_DAYS) {
+  const cleanRef =
+    typeof referenceDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(referenceDate)
+      ? referenceDate
+      : formatLocalDate(new Date());
+  const [y, m, d] = cleanRef.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  const daysBack = Math.max(0, Math.trunc(Number(windowDays) || MERCHANT_FREQ_WINDOW_DAYS) - 1);
+  dt.setDate(dt.getDate() - daysBack);
+  return formatLocalDate(dt);
+}
+
+/**
+ * 點選店家快選膠囊時切換選取或取消（已選中再點一次即清空）。
+ */
+export function toggleMerchantChipValue(currentValue, chipName) {
+  const cur = typeof currentValue === 'string' ? currentValue.trim() : '';
+  const target = typeof chipName === 'string' ? chipName.trim() : '';
+  if (!target || cur === target) return '';
+  return target;
+}
+
+/**
+ * 依頂部標頭水平滑動距離決定月份切換方向（左滑進下月 +1，右滑退上月 -1）。
+ */
+export function resolveHeaderMonthSwipe(deltaX, threshold = 36) {
+  const dx = Number(deltaX) || 0;
+  const minDist = Math.max(1, Number(threshold) || 36);
+  if (dx <= -minDist) return 1;
+  if (dx >= minDist) return -1;
+  return 0;
+}
+
+/**
+ * 依滑動距離與速度決定月曆 3 格連續輪播是否切換月份（-1 上月、0 回彈、+1 下月）。
+ */
+export function resolveCalendarSwipeStep({ deltaX = 0, viewportWidth = 300, velocityX = 0 } = {}) {
+  const dx = Number(deltaX) || 0;
+  const vx = Number(velocityX) || 0;
+  const w = Math.max(120, Number(viewportWidth) || 300);
+  const threshold = w * 0.2;
+  if (dx <= -threshold || (vx <= -0.35 && dx <= -12)) return 1;
+  if (dx >= threshold || (vx >= 0.35 && dx >= 12)) return -1;
+  return 0;
+}
+
+export const TX_TYPE = Object.freeze({
+  expense: '支出',
+  income: '收入',
+});
+
+export const SYNC_STATUS = Object.freeze({
+  synced: 'synced',
+  pending: 'pending',
+  failed: 'failed',
+});
+
+export const QUEUE_OP = Object.freeze({
+  create: 'create',
+  update: 'update',
+  delete: 'delete',
+});
+
+/**
+ * 驗證並正規化 BYOC 設定欄位（供 saveConfig 與 testConnection 共用）。
+ */
+export function validateConfigInput(rawConfig) {
+  const validUrl = validateGasUrl(rawConfig?.gasUrl);
+  if (!validUrl) {
+    return {
+      ok: false,
+      error: 'INVALID_URL',
+      message: '請輸入有效的 HTTPS Google Apps Script Web App 網址',
+    };
+  }
+  const cleanToken = typeof rawConfig?.token === 'string' ? rawConfig.token.trim() : '';
+  if (!cleanToken) {
+    return {
+      ok: false,
+      error: 'MISSING_TOKEN',
+      message: '請輸入自訂通關密鑰（Token）',
+    };
+  }
+  return { ok: true, config: { gasUrl: validUrl, token: cleanToken } };
+}
+
+/**
+ * 切換明細頁摘要金額隱私狀態（分別隱藏支出、收入或全部隱藏／顯示）。
+ */
+export function toggleAmountPrivacy(current = {}, target = 'all') {
+  const hideExpense = Boolean(current?.hideExpense);
+  const hideIncome = Boolean(current?.hideIncome);
+  if (target === 'expense') {
+    return { hideExpense: !hideExpense, hideIncome };
+  }
+  if (target === 'income') {
+    return { hideExpense, hideIncome: !hideIncome };
+  }
+  const nextAllHidden = !(hideExpense && hideIncome);
+  return { hideExpense: nextAllHidden, hideIncome: nextAllHidden };
+}
+
+/**
+ * 驗證並正規化記帳紀錄欄位，供新增與編輯共用。
+ */
+export function validateTransactionFields(
+  { date, type, merchant = '', category, amount, paymentMethod, note = '', ledger = '' },
+) {
+  if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    throw new Error('交易日期格式須為 YYYY-MM-DD');
+  }
+  if (type !== TX_TYPE.expense && type !== TX_TYPE.income) {
+    throw new Error('收支類型僅限支出或收入');
+  }
+  const cleanMerchant = typeof merchant === 'string' ? merchant.trim().slice(0, 60) : '';
+  const cleanCategory = typeof category === 'string' ? category.trim().slice(0, 30) : '';
+  if (!cleanCategory) {
+    throw new Error('請選擇支出／收入分類');
+  }
+  if (!Number.isSafeInteger(amount) || amount < 0) {
+    throw new Error('金額必須為大於或等於 0 的新台幣整數');
+  }
+  const cleanPayment = typeof paymentMethod === 'string' ? paymentMethod.trim().slice(0, 30) : '';
+  if (!cleanPayment) {
+    throw new Error('請選擇支付方式');
+  }
+  const cleanLedger = typeof ledger === 'string' ? ledger.trim().slice(0, 30) : '';
+  return {
+    date,
+    type,
+    merchant: cleanMerchant,
+    category: cleanCategory,
+    amount,
+    paymentMethod: cleanPayment,
+    note: typeof note === 'string' ? note.trim() : '',
+    ledger: cleanLedger,
+  };
+}
+
+/**
+ * 驗證 GAS Web App 網址是否為合法的 HTTPS URL。
+ */
+export function validateGasUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return null;
+    return trimmed;
+  } catch {
+    return null;
+  }
+}
+
+
+export const STORAGE_KEYS = Object.freeze({
+  config: 'sheetflow_config',
+  queue: 'sheetflow_queue',
+  remoteCache: 'sheetflow_remote_cache',
+  prefs: 'sheetflow_prefs',
+  catalogs: 'sheetflow_catalogs',
+  merchants: 'sheetflow_merchants',
+  renames: 'sheetflow_renames',
+});
+
+export function sanitizeOptionalList(list, maxLen = 60) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const res = [];
+  for (const raw of list) {
+    const clean = typeof raw === 'string' ? raw.trim().slice(0, maxLen) : '';
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    res.push(clean);
+  }
+  return res;
+}
+
+export function sanitizeMerchantNotesMap(raw) {
+  if (!isPlainObject(raw)) return {};
+  const result = {};
+  for (const [rawMerchant, rawNotes] of Object.entries(raw)) {
+    const merchant = typeof rawMerchant === 'string' ? rawMerchant.trim().slice(0, 60) : '';
+    if (!merchant) continue;
+    const cleaned = sanitizeOptionalList(rawNotes, 200);
+    if (cleaned.length > 0) {
+      result[merchant] = cleaned;
+    }
+  }
+  return result;
+}
+
+export function cloneNotesMap(map) {
+  const res = {};
+  for (const [k, v] of Object.entries(map || {})) {
+    res[k] = [...v];
+  }
+  return res;
+}
+
+/**
+ * 判斷單筆交易是否符合空白分隔之多關鍵字 AND 搜尋條件（比對店家、備註、分類、支付、帳本、日期與金額）。
+ */
+export function matchesTransactionSearch(tx, rawQuery) {
+  if (!tx || typeof rawQuery !== 'string') return false;
+  const tokens = rawQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return false;
+  const amountNum = Math.max(0, Math.round(Number(tx.amount) || 0));
+  const amountPlain = String(amountNum);
+  const amountFormatted = formatCurrency(amountNum).toLowerCase();
+  const haystack = [
+    tx.merchant,
+    tx.note,
+    tx.category,
+    tx.paymentMethod,
+    normalizeLedgerName(tx.ledger),
+    tx.date,
+    tx.type,
+    amountPlain,
+    amountFormatted,
+  ]
+    .map((v) => String(v || '').toLowerCase())
+    .join(' ');
+
+  return tokens.every((tok) => {
+    if (haystack.includes(tok)) return true;
+    const normalizedNum = tok.replace(/^(?:nt\$?|[$＄])/i, '').replace(/[,，\s]/g, '');
+    return /^\d+$/.test(normalizedNum) && amountPlain.includes(normalizedNum);
+  });
+}
+
+/**
+ * 依關鍵字、收支類型與帳本過濾交易清單，降冪排序並計算符合筆數與收支小計。
+ */
+export function filterAndSummarizeSearchTransactions(
+  transactions = [],
+  { query = '', txType = 'all', ledger = MASTER_LEDGER_NAME } = {},
+) {
+  const list = Array.isArray(transactions) ? transactions : [];
+  const safeType = txType === TX_TYPE.expense || txType === TX_TYPE.income ? txType : 'all';
+  const targetLedger = normalizeLedgerName(ledger);
+  const filterByLedger = Boolean(targetLedger && targetLedger !== MASTER_LEDGER_NAME);
+  const matched = [];
+  let totalExpense = 0;
+  let totalIncome = 0;
+
+  for (const tx of list) {
+    if (!tx) continue;
+    const normType = tx.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
+    if (safeType !== 'all' && normType !== safeType) continue;
+    const normLedger = normalizeLedgerName(tx.ledger);
+    if (filterByLedger && normLedger !== targetLedger) continue;
+    if (!matchesTransactionSearch(tx, query)) continue;
+    const amt = Math.max(0, Math.round(Number(tx.amount) || 0));
+    const normalized = { ...tx, type: normType, amount: amt, ledger: normLedger };
+    matched.push(normalized);
+    if (normType === TX_TYPE.income) totalIncome += amt;
+    else totalExpense += amt;
+  }
+
+  matched.sort((a, b) => {
+    const dateCmp = String(b.date || '').localeCompare(String(a.date || ''));
+    if (dateCmp !== 0) return dateCmp;
+    return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+  });
+
+  return {
+    transactions: matched,
+    count: matched.length,
+    totalExpense,
+    totalIncome,
+    balance: totalIncome - totalExpense,
+  };
+}
+
+/**
+ * 將帳本名稱正規化，空白與舊版「日常帳本」統一對應至「總帳本」。
+ */
+export function normalizeLedgerName(rawLedger) {
+  const clean = typeof rawLedger === 'string' ? rawLedger.trim().slice(0, 30) : '';
+  if (!clean || clean === LEGACY_DAILY_LEDGER_NAME) return MASTER_LEDGER_NAME;
+  return clean;
+}
+
+export function sanitizeLedgersList(list) {
+  const result = [MASTER_LEDGER_NAME];
+  const seen = new Set(result);
+  if (!Array.isArray(list)) return result;
+  for (const raw of list) {
+    const clean = normalizeLedgerName(raw);
+    if (seen.has(clean)) continue;
+    seen.add(clean);
+    result.push(clean);
+  }
+  return result;
+}
+export function sanitizeCatalogList(list, fallback) {
+  if (!Array.isArray(list)) return [...fallback];
+  const seen = new Set();
+  const res = [];
+  for (const raw of list) {
+    const clean = typeof raw === 'string' ? raw.trim().slice(0, 30) : '';
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    res.push(clean);
+  }
+  return res.length > 0 ? res : [...fallback];
+}
+
+export function readJson(storage, key, fallback) {
+  try {
+    const raw = storage.getItem(key);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    return parsed === null || parsed === undefined ? fallback : parsed;
+  } catch {
+    return fallback;
+  }
+}
+
+export const MAX_REMOTE_CACHE_MONTHS = 24;
+
+/**
+ * 裁剪雲端月份快取（LRU 保留最新月份與指定保護月份），避免 localStorage 無限膨脹。
+ */
+export function pruneRemoteCache(
+  cache,
+  { maxMonths = MAX_REMOTE_CACHE_MONTHS, keepMonths = [] } = {},
+) {
+  if (!isPlainObject(cache)) return {};
+  const limit = Math.max(0, Math.floor(Number(maxMonths) || 0));
+  const keepSet = new Set(
+    (Array.isArray(keepMonths) ? keepMonths : []).filter((m) => /^\d{4}-\d{2}$/.test(String(m || ''))),
+  );
+  const allMonths = Object.keys(cache)
+    .filter((k) => /^\d{4}-\d{2}$/.test(k))
+    .sort((a, b) => b.localeCompare(a));
+  if (allMonths.length <= limit) return { ...cache };
+
+  const result = {};
+  for (const mk of keepSet) {
+    if (Object.prototype.hasOwnProperty.call(cache, mk)) {
+      result[mk] = cache[mk];
+    }
+  }
+  for (const mk of allMonths) {
+    if (Object.keys(result).length >= limit && !keepSet.has(mk)) break;
+    if (!Object.prototype.hasOwnProperty.call(result, mk)) {
+      result[mk] = cache[mk];
+    }
+  }
+  return result;
+}
+
+export function writeJson(storage, key, value) {
+  const trySet = (val) => {
+    storage.setItem(key, JSON.stringify(val));
+  };
+  try {
+    trySet(value);
+  } catch (err) {
+    const isQuota =
+      err && (err.name === 'QuotaExceededError' || err.name === 'NS_ERROR_DOM_QUOTA_REACHED' || err.code === 22);
+    if (!isQuota) throw err;
+
+    if (key === STORAGE_KEYS.remoteCache && isPlainObject(value)) {
+      for (const fallbackMax of [12, 6, 2, 0]) {
+        try {
+          trySet(pruneRemoteCache(value, { maxMonths: fallbackMax }));
+          return;
+        } catch {
+          // 繼續縮減快取月份重試
+        }
+      }
+      storage.removeItem(STORAGE_KEYS.remoteCache);
+      return;
+    }
+
+    // 寫入關鍵資料（佇列、設定、目錄）遇容量上限時，先淘汰最舊雲端快取再重試
+    const existingCache = readJson(storage, STORAGE_KEYS.remoteCache, null);
+    if (isPlainObject(existingCache)) {
+      for (const fallbackMax of [6, 2, 0]) {
+        try {
+          if (fallbackMax === 0) {
+            storage.removeItem(STORAGE_KEYS.remoteCache);
+          } else {
+            storage.setItem(
+              STORAGE_KEYS.remoteCache,
+              JSON.stringify(pruneRemoteCache(existingCache, { maxMonths: fallbackMax })),
+            );
+          }
+          trySet(value);
+          return;
+        } catch {
+          // 繼續縮減快取重試
+        }
+      }
+    }
+    throw err;
+  }
+}
+
+export function isPlainObject(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * 帳本狀態、BYOC 設定與本機離線佇列管理模組。
+ */

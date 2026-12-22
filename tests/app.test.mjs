@@ -63,6 +63,7 @@ import {
   computeSplashDismissDelay,
   shouldPromptSwUpdate,
   formatLedgerPaceHint,
+  triggerHaptic,
   ANALYTICS_DIM_PALETTE,
   ANALYTICS_UNNAMED_MERCHANT,
   formatCompactCurrency,
@@ -5538,4 +5539,18 @@ test('Slice BG: formatLedgerPaceHint computes daily pace and V4 clamps extreme s
     formatSavingsRateDisplay({ savingsRate: -6323, hideExpense: false, hideIncome: false }),
     { text: '<-999%', cls: 'is-warn', masked: false },
   );
+});
+
+test('Slice BH: triggerHaptic respects patterns, reduced motion, and missing vibrate API', () => {
+  const calls = [];
+  const mockNav = { vibrate(p) { calls.push(p); } };
+  assert.equal(triggerHaptic('light', { navigatorObj: mockNav, reducedMotion: false }), true);
+  assert.equal(triggerHaptic('medium', { navigatorObj: mockNav, reducedMotion: false }), true);
+  assert.equal(triggerHaptic('success', { navigatorObj: mockNav, reducedMotion: false }), true);
+  assert.equal(triggerHaptic('warning', { navigatorObj: mockNav, reducedMotion: false }), true);
+  assert.deepEqual(calls, [10, 16, [10, 45, 14], [18, 35, 18]]);
+
+  assert.equal(triggerHaptic('success', { navigatorObj: mockNav, reducedMotion: true }), false);
+  assert.equal(triggerHaptic('light', { navigatorObj: {}, reducedMotion: false }), false);
+  assert.equal(triggerHaptic('light', { navigatorObj: null, reducedMotion: false }), false);
 });
