@@ -36,6 +36,7 @@ import {
   MAX_MUTATION_BATCH_SIZE,
   sortSyncQueueForDisplay,
   extractNoteTags,
+  stripNoteTags,
   toggleNoteTag,
   collectNoteTagsSummary,
   computeSettingsTabPage,
@@ -5430,4 +5431,13 @@ test('Slice BC: #tag extraction, toggle, cross-category summary, and analytics t
   assert.equal(model.tagSummary[0].tag, '#日本旅遊');
   assert.equal(model.tagSummary[0].total, 2000);
   assert.equal(model.tagSummary[0].percentage, 80);
+});
+
+test('Slice BD: stripNoteTags removes #tag tokens for display while preserving plain text', () => {
+  assert.equal(stripNoteTags('#旅遊'), '');
+  assert.equal(stripNoteTags('  #旅遊  #聚餐  '), '');
+  assert.equal(stripNoteTags('拉麵 #日本旅遊 #聚餐'), '拉麵');
+  assert.equal(stripNoteTags('#公司報帳 高鐵票\n來回 #出差'), '高鐵票\n來回');
+  assert.equal(stripNoteTags('純文字備註'), '純文字備註');
+  assert.equal(stripNoteTags(''), '');
 });

@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.13.2.0';
+export const APP_VERSION = '0.13.2.1';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -5114,6 +5114,21 @@ export function extractNoteTags(note) {
 }
 
 /**
+ * 移除備註文字中的 `#標籤`（供純文字顯示去重使用，不修改原始資料）。
+ */
+export function stripNoteTags(note) {
+  if (typeof note !== 'string' || !note) return '';
+  if (!note.includes('#')) return note.trim();
+  const lines = note.split('\n').map((line) =>
+    line
+      .replace(NOTE_TAG_REGEX, '')
+      .replace(/[ \t]{2,}/g, ' ')
+      .trim(),
+  );
+  return lines.filter((line) => line.length > 0).join('\n');
+}
+
+/**
  * 在備註文字中切換指定 `#標籤`（不存在則尾端追加，已存在則移除）。
  */
 export function toggleNoteTag(note, rawTag) {
@@ -6592,6 +6607,7 @@ function initBrowserApp() {
     editDateLabel: document.getElementById('edit-date-label'),
     editNoteTrigger: document.getElementById('edit-note-trigger'),
     editNotePreview: document.getElementById('edit-note-preview'),
+    editNoteTags: document.getElementById('edit-note-tags'),
     noteModal: document.getElementById('note-modal'),
     noteCancelBtn: document.getElementById('note-cancel-btn'),
     noteDoneBtn: document.getElementById('note-done-btn'),
@@ -6999,8 +7015,11 @@ function initBrowserApp() {
         }
         main.appendChild(titleLine);
         if (tx.note) {
-          main.appendChild(createEl('span', 'tx-note', tx.note));
+          const cleanNote = stripNoteTags(tx.note);
           const tags = extractNoteTags(tx.note);
+          if (cleanNote) {
+            main.appendChild(createEl('span', 'tx-note', cleanNote));
+          }
           if (tags.length > 0) {
             const tagRow = createEl('div', 'tx-tag-row');
             for (const tag of tags.slice(0, 4)) {
@@ -8751,9 +8770,33 @@ function initBrowserApp() {
       els.editDateLabel.textContent = formatDateDisplayLabel(state.sheetDate);
     }
     if (els.editNoteTrigger && els.editNotePreview) {
-      const preview = formatNotePreview(state.sheetNote);
-      els.editNotePreview.textContent = preview || '備註（選填，點此輸入多行說明）';
-      els.editNoteTrigger.classList.toggle('is-placeholder', !preview);
+      const tags = extractNoteTags(state.sheetNote);
+      const cleanPreview = formatNotePreview(stripNoteTags(state.sheetNote));
+      if (cleanPreview) {
+        els.editNotePreview.hidden = false;
+        els.editNotePreview.textContent = cleanPreview;
+      } else if (tags.length > 0) {
+        els.editNotePreview.hidden = true;
+        els.editNotePreview.textContent = '';
+      } else {
+        els.editNotePreview.hidden = false;
+        els.editNotePreview.textContent = '備註（選填，點此輸入多行說明）';
+      }
+      els.editNoteTrigger.classList.toggle('is-placeholder', !cleanPreview && tags.length === 0);
+      if (els.editNoteTags) {
+        els.editNoteTags.replaceChildren();
+        if (tags.length === 0) {
+          els.editNoteTags.hidden = true;
+        } else {
+          els.editNoteTags.hidden = false;
+          for (const tag of tags.slice(0, 3)) {
+            els.editNoteTags.appendChild(createEl('span', 'tx-tag-chip', tag));
+          }
+          if (tags.length > 3) {
+            els.editNoteTags.appendChild(createEl('span', 'tx-tag-chip', `+${tags.length - 3}`));
+          }
+        }
+      }
     }
 
     renderCalcAndBudgetHint();

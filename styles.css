@@ -3385,6 +3385,23 @@ button:active:not(:disabled) {
   background: rgba(50, 173, 230, 0.16);
 }
 
+.edit-note-tags {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.edit-note-tags[hidden] {
+  display: none;
+}
+
+.note-preview-text[hidden] {
+  display: none;
+}
+
 .note-tag-section,
 .search-tag-section {
   display: flex;
