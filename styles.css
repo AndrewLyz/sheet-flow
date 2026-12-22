@@ -397,7 +397,7 @@ button:active:not(:disabled) {
   height: calc(var(--safe-top) + 52px);
   pointer-events: none;
   z-index: 22;
-  opacity: var(--curtain-opacity, 0.65);
+  opacity: var(--curtain-opacity, 0);
   background: var(--topbar-bg);
   border-bottom: 1px solid var(--topbar-border);
   backdrop-filter: saturate(180%) blur(16px);

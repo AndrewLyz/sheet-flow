@@ -3003,7 +3003,7 @@ test('Slice AA: computeHeaderCollapseState drives iOS large-title collapse and t
   assert.equal(atTop.largeOpacity, 1);
   assert.equal(atTop.largeTranslateY, 0);
   assert.equal(atTop.compactOpacity, 0);
-  assert.equal(atTop.curtainOpacity, 0.65);
+  assert.equal(atTop.curtainOpacity, 0);
 
   const mid = computeHeaderCollapseState(26);
   assert.equal(mid.progress, 0.5);
