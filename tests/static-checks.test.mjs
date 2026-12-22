@@ -84,7 +84,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.14.2.0'));
+  assert.ok(html.includes('SheetFlow v0.14.2.1'));
   assert.ok(html.includes('id="edit-save-more-btn"'));
   assert.ok(html.includes('id="budget-sync-future-btn"'));
   assert.ok(html.includes('id="edit-budget-hint"'));
@@ -519,7 +519,7 @@ test('Slice 6: index.html and app.js include cold-start splash screen with theme
   assert.ok(app.includes('sf-splash-revealing'));
 });
 
-test('Slice 6: A3/A4 GAS CacheService, ES modules precache, and SW update banner', () => {
+test('Slice 6: A3/A4 GAS CacheService, ES modules precache, and silent SW update', () => {
   const gs = readText('gas/Code.gs');
   assert.ok(gs.includes('CacheService.getScriptCache'));
   assert.ok(gs.includes('bumpTxCacheVersion_'));
@@ -529,10 +529,7 @@ test('Slice 6: A3/A4 GAS CacheService, ES modules precache, and SW update banner
   assert.ok(gs.includes('clearCachedSettingsCatalogs_'));
 
   const css = readText('styles.css');
-  const swBannerMatch = css.match(/\.sw-update-banner\s*\{([^}]*)\}/);
-  assert.ok(swBannerMatch, '.sw-update-banner rule missing in styles.css');
-  assert.ok(swBannerMatch[1].includes('top: calc(var(--safe-top) + 56px);'));
-  assert.equal(swBannerMatch[1].includes('bottom:'), false, '.sw-update-banner must not overlap bottom .toast-layer');
+  assert.equal(css.includes('.sw-update-banner'), false, 'blocking SW update banner removed in Option B');
 
   const sw = readText('sw.js');
   for (const mod of [
@@ -552,7 +549,12 @@ test('Slice 6: A3/A4 GAS CacheService, ES modules precache, and SW update banner
   assert.equal(installBlock[0].includes('self.skipWaiting()'), false, 'sw.js install must wait for user-triggered SKIP_WAITING');
 
   const html = readText('index.html');
-  assert.ok(html.includes('id="sw-update-banner"'));
+  assert.equal(html.includes('id="sw-update-banner"'), false, 'blocking SW update banner removed in Option B');
+
+  const app = readText('app.js');
+  assert.ok(app.includes('detectAppVersionUpgrade'));
+  assert.ok(app.includes('applyImmediately: false'));
+  assert.ok(app.includes('applyImmediately: true'));
 
   assert.match(css, /@media\s*\(display-mode:\s*standalone\)\s*\{[\s\S]*?height:\s*100vh;/);
   assert.ok(css.includes('.bottom-safe-curtain'));

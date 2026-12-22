@@ -89,7 +89,7 @@ export {
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.14.2.0';
+export const APP_VERSION = '0.14.2.1';
 import {
   MASKED_AMOUNT,
   EXPENSE_CATEGORIES,
@@ -766,13 +766,32 @@ function renderDonutSvg(
 }
 
 /**
- * 判斷 Service Worker 更新是否應顯示非強制更新提示條。
+ * 偵測本次啟動是否剛從舊版本升級（純函式，便於單元測試）。
  */
-export function shouldPromptSwUpdate({ hasWaiting = false, hasController = false } = {}) {
-  return Boolean(hasWaiting && hasController);
+export function detectAppVersionUpgrade(storage, currentVersion) {
+  const key = 'sheetflow_last_version';
+  let prev = '';
+  try {
+    prev = String(storage?.getItem?.(key) || '').trim();
+  } catch {
+    prev = '';
+  }
+  const curr = String(currentVersion || '').trim();
+  try {
+    if (curr && storage?.setItem) {
+      storage.setItem(key, curr);
+    }
+  } catch {
+    // 忽略儲存限制
+  }
+  return {
+    upgraded: Boolean(prev && curr && prev !== curr),
+    prevVersion: prev,
+    currentVersion: curr,
+  };
 }
 
-function initServiceWorker({ onUpdateAvailable = null } = {}) {
+function initServiceWorker() {
   if (!('serviceWorker' in navigator)) {
     return { checkForUpdate: async () => ({ updated: false, unsupported: true }) };
   }
@@ -780,7 +799,6 @@ function initServiceWorker({ onUpdateAvailable = null } = {}) {
   const hadController = Boolean(navigator.serviceWorker.controller);
   let swReloading = false;
   let userRequestedReload = false;
-  let lastNotifiedWaiting = null;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadController || swReloading || !userRequestedReload) return;
     swReloading = true;
@@ -796,42 +814,12 @@ function initServiceWorker({ onUpdateAvailable = null } = {}) {
     return false;
   }
 
-  function notifyWaiting(reg) {
-    if (!shouldPromptSwUpdate({ hasWaiting: Boolean(reg?.waiting), hasController: Boolean(navigator.serviceWorker.controller) })) {
-      return false;
-    }
-    if (typeof onUpdateAvailable === 'function') {
-      if (lastNotifiedWaiting !== reg.waiting) {
-        lastNotifiedWaiting = reg.waiting;
-        onUpdateAvailable(() => activateWaiting(reg, { forceReload: true }));
-      }
-      return true;
-    }
-    return activateWaiting(reg, { forceReload: false });
-  }
-
-  function wireRegistration(reg) {
-    if (!reg) return reg;
-    notifyWaiting(reg);
-    reg.addEventListener('updatefound', () => {
-      const installing = reg.installing;
-      if (!installing) return;
-      installing.addEventListener('statechange', () => {
-        if (installing.state === 'installed' && navigator.serviceWorker.controller) {
-          notifyWaiting(reg);
-        }
-      });
-    });
-    return reg;
-  }
-
   let regPromise = null;
   function ensureRegistered() {
     if (!regPromise) {
       regPromise = navigator.serviceWorker
         .register('./sw.js', { scope: './', updateViaCache: 'none' })
         .then((reg) => {
-          wireRegistration(reg);
           reg.update().catch(() => {});
           return reg;
         })
@@ -846,7 +834,7 @@ function initServiceWorker({ onUpdateAvailable = null } = {}) {
     window.addEventListener('load', () => void ensureRegistered(), { once: true });
   }
 
-  async function checkForUpdate() {
+  async function checkForUpdate({ applyImmediately = false } = {}) {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       return { updated: false, offline: true };
     }
@@ -855,7 +843,9 @@ function initServiceWorker({ onUpdateAvailable = null } = {}) {
       if (!reg) return { updated: false, offline: true };
       await reg.update();
       if (reg.waiting) {
-        activateWaiting(reg, { forceReload: true });
+        if (applyImmediately) {
+          activateWaiting(reg, { forceReload: true });
+        }
         return { updated: true };
       }
       return { updated: Boolean(reg.installing) };
@@ -7780,39 +7770,18 @@ function initBrowserApp() {
     );
   }
 
-  const swUpdateBanner = document.getElementById('sw-update-banner');
-  const swUpdateApplyBtn = document.getElementById('sw-update-apply-btn');
-  const swUpdateDismissBtn = document.getElementById('sw-update-dismiss-btn');
-  let pendingSwApply = null;
-  if (swUpdateApplyBtn) {
-    swUpdateApplyBtn.addEventListener('click', () => {
-      if (swUpdateBanner) swUpdateBanner.hidden = true;
-      if (typeof pendingSwApply === 'function') pendingSwApply();
-    });
-  }
-  if (swUpdateDismissBtn) {
-    swUpdateDismissBtn.addEventListener('click', () => {
-      if (swUpdateBanner) swUpdateBanner.hidden = true;
-    });
-  }
-
-  const swUpdater = initServiceWorker({
-    onUpdateAvailable(applyUpdate) {
-      pendingSwApply = applyUpdate;
-      if (swUpdateBanner) swUpdateBanner.hidden = false;
-    },
-  });
+  const swUpdater = initServiceWorker();
 
   window.addEventListener('online', () => {
     renderAll();
-    void swUpdater.checkForUpdate();
+    void swUpdater.checkForUpdate({ applyImmediately: false });
     void runBackgroundSync();
   });
   window.addEventListener('offline', renderAll);
   window.addEventListener('pagehide', flushPendingDeleteNow);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
-      void swUpdater.checkForUpdate();
+      void swUpdater.checkForUpdate({ applyImmediately: false });
       void runBackgroundSync();
     }
   });
@@ -7823,7 +7792,7 @@ function initBrowserApp() {
       els.checkUpdateBtn.disabled = true;
       els.checkUpdateBtn.textContent = '檢查中…';
       try {
-        const res = await swUpdater.checkForUpdate();
+        const res = await swUpdater.checkForUpdate({ applyImmediately: true });
         if (res.offline) {
           showToast('目前離線或無法檢查更新');
         } else if (res.updated) {
@@ -7864,6 +7833,12 @@ function initBrowserApp() {
   renderAll();
   goToPage(0, { animate: false });
   dismissSplashScreen();
+  const upgradeInfo = detectAppVersionUpgrade(window.localStorage, APP_VERSION);
+  if (upgradeInfo.upgraded) {
+    window.setTimeout(() => {
+      showToast(`已更新至 v${APP_VERSION}`, { duration: 3000 });
+    }, 650);
+  }
   if (lensRenderer && typeof window.requestAnimationFrame === 'function') {
     window.requestAnimationFrame(() => lensRenderer.warmup());
   }

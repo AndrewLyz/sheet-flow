@@ -61,7 +61,7 @@ import {
   computeHeaderCollapseState,
   resolveSplashDecision,
   computeSplashDismissDelay,
-  shouldPromptSwUpdate,
+  detectAppVersionUpgrade,
   formatLedgerPaceHint,
   triggerHaptic,
   ANALYTICS_DIM_PALETTE,
@@ -5476,10 +5476,23 @@ test('Slice BE: resolveSplashDecision shows only on cold start and resolves them
   assert.equal(computeSplashDismissDelay(500), 0);
 });
 
-test('Slice BF: shouldPromptSwUpdate gates non-disruptive SW update banner', () => {
-  assert.equal(shouldPromptSwUpdate({ hasWaiting: false, hasController: true }), false);
-  assert.equal(shouldPromptSwUpdate({ hasWaiting: true, hasController: false }), false);
-  assert.equal(shouldPromptSwUpdate({ hasWaiting: true, hasController: true }), true);
+test('Slice BF: detectAppVersionUpgrade detects upgrades silently without first-launch noise', () => {
+  const storage = createMemoryStorage();
+  assert.deepEqual(detectAppVersionUpgrade(storage, '0.14.2.1'), {
+    upgraded: false,
+    prevVersion: '',
+    currentVersion: '0.14.2.1',
+  });
+  assert.deepEqual(detectAppVersionUpgrade(storage, '0.14.2.1'), {
+    upgraded: false,
+    prevVersion: '0.14.2.1',
+    currentVersion: '0.14.2.1',
+  });
+  assert.deepEqual(detectAppVersionUpgrade(storage, '0.14.3.0'), {
+    upgraded: true,
+    prevVersion: '0.14.2.1',
+    currentVersion: '0.14.3.0',
+  });
 });
 
 test('Slice BG: formatLedgerPaceHint computes daily pace and V4 clamps extreme savings rate', () => {
