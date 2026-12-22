@@ -3,7 +3,7 @@
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.13.4.1';
+export const APP_VERSION = '0.13.4.2';
 export const MASKED_AMOUNT = '****';
 
 export const EXPENSE_CATEGORIES = Object.freeze([
@@ -12732,14 +12732,30 @@ export function resolveSplashDecision({
   };
 }
 
+/**
+ * 計算啟動畫面最短停留補時（避免 SW 快取瞬開時僅閃一幀）。
+ */
+export function computeSplashDismissDelay(elapsedMs = 0, minDwellMs = 240) {
+  const elapsed = Math.max(0, Number(elapsedMs) || 0);
+  const dwell = Math.max(0, Number(minDwellMs) || 0);
+  return Math.max(0, Math.round(dwell - elapsed));
+}
+
 function dismissSplashScreen() {
   if (typeof window !== 'undefined' && window.__sfSplashTimer) {
     window.clearTimeout(window.__sfSplashTimer);
     window.__sfSplashTimer = 0;
   }
+  const root = typeof document !== 'undefined' ? document.documentElement : null;
   const el = typeof document !== 'undefined' ? document.getElementById('sf-splash') : null;
-  if (!el) return;
-  if (document.documentElement.classList.contains('sf-splash-skip')) {
+  if (!el || !root) {
+    if (root) {
+      root.classList.remove('sf-splash-active', 'sf-splash-revealing');
+    }
+    return;
+  }
+  if (root.classList.contains('sf-splash-skip')) {
+    root.classList.remove('sf-splash-active', 'sf-splash-revealing');
     el.remove();
     return;
   }
@@ -12748,16 +12764,35 @@ function dismissSplashScreen() {
     if (removed) return;
     removed = true;
     el.remove();
+    window.setTimeout(() => {
+      root.classList.remove('sf-splash-active', 'sf-splash-revealing');
+    }, 80);
   };
-  el.addEventListener('transitionend', cleanup, { once: true });
+  el.addEventListener('transitionend', (e) => {
+    if (e.target === el && e.propertyName === 'opacity') cleanup();
+  });
   const startLeave = () => {
     el.classList.add('is-leaving');
-    window.setTimeout(cleanup, 560);
+    root.classList.remove('sf-splash-active');
+    root.classList.add('sf-splash-revealing');
+    window.setTimeout(cleanup, 480);
   };
-  if (typeof window.requestAnimationFrame === 'function') {
-    window.requestAnimationFrame(startLeave);
+  const now = (window.performance && typeof window.performance.now === 'function')
+    ? window.performance.now()
+    : Date.now();
+  const startedAt = typeof window.__sfSplashStart === 'number' ? window.__sfSplashStart : now;
+  const delay = computeSplashDismissDelay(now - startedAt, 240);
+  const schedule = () => {
+    if (typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(() => window.requestAnimationFrame(startLeave));
+    } else {
+      startLeave();
+    }
+  };
+  if (delay > 0) {
+    window.setTimeout(schedule, delay);
   } else {
-    startLeave();
+    schedule();
   }
 }
 

@@ -60,6 +60,7 @@ import {
   computeDropletVisualState,
   computeHeaderCollapseState,
   resolveSplashDecision,
+  computeSplashDismissDelay,
   ANALYTICS_DIM_PALETTE,
   ANALYTICS_UNNAMED_MERCHANT,
   formatCompactCurrency,
@@ -5467,4 +5468,7 @@ test('Slice BE: resolveSplashDecision shows only on cold start and resolves them
     search: '?splash=1',
   });
   assert.deepEqual(forced, { show: true, theme: 'dark' });
+  assert.equal(computeSplashDismissDelay(30), 210);
+  assert.equal(computeSplashDismissDelay(240), 0);
+  assert.equal(computeSplashDismissDelay(500), 0);
 });
