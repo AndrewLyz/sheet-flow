@@ -84,7 +84,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.15.4.0'));
+  assert.ok(html.includes('SheetFlow v0.15.5.0'));
   assert.ok(html.includes('id="edit-save-more-btn"'));
   assert.ok(html.includes('id="budget-sync-future-btn"'));
   assert.ok(html.includes('id="edit-budget-hint"'));
@@ -340,8 +340,9 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
     /function bindGlassTabDrag[\s\S]*?pointermove[\s\S]*?if\s*\(\s*!active\s*\)\s*return/,
     'bindGlassTabDrag must guard pointermove with active state to prevent hover dragging',
   );
+  const settingsSource = readText('src/views/settings-view.js');
   assert.match(
-    appSource,
+    settingsSource,
     /function bindSegmentedDrag[\s\S]*?pointermove[\s\S]*?if\s*\(\s*!active\s*\)\s*return/,
     'bindSegmentedDrag must guard pointermove with active state',
   );
@@ -552,6 +553,9 @@ test('Slice 6: A3/A4 GAS CacheService, ES modules precache, and silent SW update
     './src/views/optics-and-gestures.js',
     './src/views/analytics-view.js',
     './src/views/budget-view.js',
+    './src/views/search-view.js',
+    './src/views/settings-view.js',
+    './src/views/editor-view.js',
   ]) {
     assert.ok(sw.includes(mod), `sw.js must precache ${mod}`);
     assert.ok(fs.existsSync(path.join(ROOT, mod.slice(2))), `Missing module ${mod}`);

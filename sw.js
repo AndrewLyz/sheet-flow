@@ -1,4 +1,4 @@
-const APP_VERSION = '0.15.4.0';
+const APP_VERSION = '0.15.5.0';
 const CACHE_NAME = `sheetflow-v${APP_VERSION}`;
 
 const PRECACHE_ASSETS = [
@@ -16,6 +16,9 @@ const PRECACHE_ASSETS = [
   './src/views/optics-and-gestures.js',
   './src/views/analytics-view.js',
   './src/views/budget-view.js',
+  './src/views/search-view.js',
+  './src/views/settings-view.js',
+  './src/views/editor-view.js',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
