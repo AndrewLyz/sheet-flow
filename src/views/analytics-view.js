@@ -19,7 +19,6 @@ export function createAnalyticsView({ state, els, helpers, actions }) {
     getCategoryVisualForUi,
     getAnalyticsDimVisual,
     getAnalyticsViewData,
-    getBillingStartDay,
     formatExpenseAmount,
     formatTxRawAmount,
     formatCustomRangeLabel,
@@ -388,7 +387,6 @@ export function createAnalyticsView({ state, els, helpers, actions }) {
       transactions: currentView.transactions,
       prevTransactions: prevView.transactions,
       todayIso: formatLocalDate(new Date()),
-      billingStartDay: typeof getBillingStartDay === 'function' ? getBillingStartDay() : 1,
     });
 
     const dimLabelMap = { category: '分類', payment: '支付方式', ledger: '帳本' };

@@ -7,9 +7,7 @@ import {
   resolveCategoryColor,
   getCategoryVisual,
   resolveDefaultCreateDate,
-  sanitizeBillingStartDay,
-  resolveBillingCycleRange,
-  resolveBillingMonthForDate,
+  computeLedgerPeriodComparison,
   selectTopBudgetAlertCategories,
   formatTransactionsToCsv,
   resolveBatchSelectionMeta,
@@ -5903,109 +5901,66 @@ test('Slice BM: F7 resolveBatchSelectionMeta and batch store mutations', () => {
   assert.equal(q[0].id, txInc.id);
 });
 
-test('Slice BN: F6 custom billing cycle helpers, store getMonthView, budget, and analytics', () => {
-  // Sanitization bounds 1..28
-  assert.equal(sanitizeBillingStartDay(0), 1);
-  assert.equal(sanitizeBillingStartDay(-5), 1);
-  assert.equal(sanitizeBillingStartDay(1), 1);
-  assert.equal(sanitizeBillingStartDay(25), 25);
-  assert.equal(sanitizeBillingStartDay(31), 28);
-  assert.equal(sanitizeBillingStartDay('bad'), 1);
-
-  // Range calculation (day=1 natural month vs day=25 option A)
-  const nat = resolveBillingCycleRange('2026-12', 1);
-  assert.equal(nat.startDate, '2026-12-01');
-  assert.equal(nat.endDate, '2026-12-31');
-  assert.equal(nat.totalDays, 31);
-  assert.equal(nat.label, '');
-  assert.deepEqual(nat.naturalMonths, ['2026-12']);
-
-  const decCycle = resolveBillingCycleRange('2026-12', 25);
-  assert.equal(decCycle.startDate, '2026-11-25');
-  assert.equal(decCycle.endDate, '2026-12-24');
-  assert.equal(decCycle.totalDays, 30);
-  assert.equal(decCycle.label, '11/25–12/24');
-  assert.deepEqual(decCycle.naturalMonths, ['2026-11', '2026-12']);
-
-  // Year boundary: 2026-01 with start day 25 -> 2025-12-25 ~ 2026-01-24
-  const janCycle = resolveBillingCycleRange('2026-01', 25);
-  assert.equal(janCycle.startDate, '2025-12-25');
-  assert.equal(janCycle.endDate, '2026-01-24');
-  assert.equal(janCycle.totalDays, 31);
-
-  // Date -> billing month attribution
-  assert.equal(resolveBillingMonthForDate('2026-12-24', 25), '2026-12');
-  assert.equal(resolveBillingMonthForDate('2026-12-25', 25), '2027-01');
-  assert.equal(resolveBillingMonthForDate('2026-12-25', 1), '2026-12');
-
-  // Smart default create date respects cycle
-  assert.equal(resolveDefaultCreateDate('2026-12', '2026-12-24', 25), '2026-12-24');
-  assert.equal(resolveDefaultCreateDate('2026-12', '2026-12-25', 25), '2026-12-24');
-  assert.equal(resolveDefaultCreateDate('2027-01', '2026-12-24', 25), '2026-12-25');
-
-  // Store persistence & cross-month getMonthView filtering
+test('Slice BN: P8 store memoization invalidates properly on writes', () => {
   const storage = createMemoryStorage();
   const store = createLedgerStore({ storage });
-  assert.equal(store.getBillingStartDay(), 1);
-  store.setBillingStartDay(25);
-  assert.equal(store.getBillingStartDay(), 25);
-  assert.equal(store.getCatalogs().dirty, true);
 
-  store.addTransaction({ date: '2026-11-24', type: '支出', category: '飲食', amount: 10, paymentMethod: '現金' });
-  store.addTransaction({ date: '2026-11-25', type: '支出', category: '飲食', amount: 100, paymentMethod: '現金' });
-  store.addTransaction({ date: '2026-12-24', type: '支出', category: '飲食', amount: 200, paymentMethod: '現金' });
-  store.addTransaction({ date: '2026-12-25', type: '支出', category: '飲食', amount: 50, paymentMethod: '現金' });
+  store.addTransaction({ date: '2026-12-10', type: '支出', category: '飲食', amount: 100, paymentMethod: '現金' });
+  store.addTransaction({ date: '2026-12-15', type: '支出', category: '飲食', amount: 200, paymentMethod: '現金' });
+  assert.equal(store.getMonthView('2026-12').totalExpense, 300);
 
-  const decView = store.getMonthView('2026-12');
-  assert.equal(decView.totalExpense, 300);
-  assert.equal(decView.transactions.length, 2);
-
-  // Budget & Analytics honor billingStartDay
-  const budget = computeBudgetModel({
-    month: '2026-12',
-    budgetConfig: { monthlyTotal: 3000, categories: {} },
-    transactions: decView.transactions,
-    todayIso: '2026-11-25',
-    billingStartDay: 25,
-  });
-  assert.equal(budget.isCurrentMonth, true);
-  assert.equal(budget.elapsedDays, 1);
-  assert.equal(budget.remainingDays, 30);
-
-  const analytics = computeAnalyticsModel({
-    scope: 'month',
-    periodKey: '2026-12',
-    transactions: decView.transactions,
-    prevTransactions: [],
-    todayIso: '2026-12-24',
-    billingStartDay: 25,
-  });
-  assert.equal(analytics.totalExpense, 300);
-  assert.equal(analytics.timeSeries.buckets.length, 30);
-  assert.equal(analytics.timeSeries.buckets[0].key, '2026-11-25');
-  assert.equal(analytics.timeSeries.buckets[29].key, '2026-12-24');
-
-  // U12: formatLedgerPaceHint honors billingStartDay cycle range
-  const paceStart = formatLedgerPaceHint({
-    hasBudget: true,
-    remaining: 3000,
-    totalExpense: 0,
-    selectedMonth: '2026-12',
-    todayIso: '2026-11-25',
-    billingStartDay: 25,
-  });
-  assert.equal(paceStart, '每日可花 $100');
-  const paceOutside = formatLedgerPaceHint({
-    hasBudget: true,
-    remaining: 3000,
-    totalExpense: 0,
-    selectedMonth: '2026-12',
-    todayIso: '2026-12-25',
-    billingStartDay: 25,
-  });
-  assert.equal(paceOutside, '');
-
-  // P8: store memoization invalidates properly on subsequent writes and external storage mutation
+  // Subsequent write invalidates memoized queue/remoteCache
   store.addTransaction({ date: '2026-12-20', type: '支出', category: '飲食', amount: 45, paymentMethod: '現金' });
   assert.equal(store.getMonthView('2026-12').totalExpense, 345);
+});
+
+test('Slice BO: F9 computeLedgerPeriodComparison same-period and past month', () => {
+  // Current month day 10: compares against only day 1..10 of previous month
+  const samePeriod = computeLedgerPeriodComparison({
+    selectedMonth: '2026-12',
+    currentTransactions: [{ date: '2026-12-05', type: '支出', amount: 300 }],
+    prevTransactions: [
+      { date: '2026-11-08', type: '支出', amount: 400 },
+      { date: '2026-11-20', type: '支出', amount: 9000 }, // excluded by same-period cutoff
+    ],
+    todayIso: '2026-12-10',
+  });
+  assert.equal(samePeriod.hasComparison, true);
+  assert.equal(samePeriod.isSamePeriod, true);
+  assert.equal(samePeriod.deltaPct, -25);
+  assert.equal(samePeriod.trend, 'good');
+  assert.equal(samePeriod.label, '較上期同期 -25%');
+
+  // Past completed month: full month vs full previous month
+  const pastFull = computeLedgerPeriodComparison({
+    selectedMonth: '2026-11',
+    currentTransactions: [{ date: '2026-11-20', type: '支出', amount: 1500 }],
+    prevTransactions: [{ date: '2026-10-28', type: '支出', amount: 1000 }],
+    todayIso: '2026-12-10',
+  });
+  assert.equal(pastFull.hasComparison, true);
+  assert.equal(pastFull.isSamePeriod, false);
+  assert.equal(pastFull.deltaPct, 50);
+  assert.equal(pastFull.trend, 'warn');
+  assert.equal(pastFull.label, '較上期 +50%');
+
+  // No baseline or future month returns hidden
+  assert.equal(
+    computeLedgerPeriodComparison({
+      selectedMonth: '2026-12',
+      currentTransactions: [{ date: '2026-12-05', type: '支出', amount: 300 }],
+      prevTransactions: [],
+      todayIso: '2026-12-10',
+    }).hasComparison,
+    false,
+  );
+  assert.equal(
+    computeLedgerPeriodComparison({
+      selectedMonth: '2027-02',
+      currentTransactions: [],
+      prevTransactions: [{ date: '2027-01-10', type: '支出', amount: 300 }],
+      todayIso: '2026-12-10',
+    }).hasComparison,
+    false,
+  );
 });

@@ -125,9 +125,7 @@ import {
   shiftIsoDays,
   groupTransactionsByDate,
   formatLocalDate,
-  sanitizeBillingStartDay,
-  resolveBillingCycleRange,
-  resolveBillingMonthForDate,
+  computeLedgerPeriodComparison,
   resolveDefaultCreateDate,
   selectTopBudgetAlertCategories,
   formatTransactionsToCsv,
@@ -204,9 +202,7 @@ export {
   filterTransactions,
   groupTransactionsByDate,
   formatLocalDate,
-  sanitizeBillingStartDay,
-  resolveBillingCycleRange,
-  resolveBillingMonthForDate,
+  computeLedgerPeriodComparison,
   resolveDefaultCreateDate,
   selectTopBudgetAlertCategories,
   formatTransactionsToCsv,
@@ -554,10 +550,7 @@ function initBrowserApp() {
     batchSelectedIds: new Set(),
     batchPickerKind: null,
     batchPickerDraftValue: '',
-    selectedMonth: resolveBillingMonthForDate(
-      formatLocalDate(new Date()),
-      store.getBillingStartDay(),
-    ),
+    selectedMonth: formatLocalDate(new Date()).slice(0, 7),
     activeLedger: store.getActiveLedger(),
     ledgerPopoverOpen: false,
     analyticsScope: 'month', // 'month' | 'year' | 'custom'
@@ -672,6 +665,7 @@ function initBrowserApp() {
     ledgerBudgetChevron: document.getElementById('ledger-budget-chevron'),
     ledgerBudgetDrawer: document.getElementById('ledger-budget-drawer'),
     ledgerBudgetFill: document.getElementById('ledger-budget-fill'),
+    ledgerPaceBadge: document.getElementById('ledger-pace-badge'),
     budgetHeroSource: document.getElementById('budget-hero-source'),
     budgetEditBtn: document.getElementById('budget-edit-btn'),
     budgetHeroBody: document.getElementById('budget-hero-body'),
@@ -785,7 +779,6 @@ function initBrowserApp() {
     merchantChips: document.getElementById('merchant-chips'),
     editDateBtn: document.getElementById('edit-date-btn'),
     editDateLabel: document.getElementById('edit-date-label'),
-    editDateQuickBtn: document.getElementById('edit-date-quick-btn'),
     editNoteTrigger: document.getElementById('edit-note-trigger'),
     editNotePreview: document.getElementById('edit-note-preview'),
     editNoteTags: document.getElementById('edit-note-tags'),
@@ -871,12 +864,6 @@ function initBrowserApp() {
     recurringFormError: document.getElementById('recurring-form-error'),
     recurringDeleteBtn: document.getElementById('recurring-delete-btn'),
     checkUpdateBtn: document.getElementById('check-update-btn'),
-    billingDayDecBtn: document.getElementById('billing-day-dec-btn'),
-    billingDayIncBtn: document.getElementById('billing-day-inc-btn'),
-    billingStartDayLabel: document.getElementById('billing-start-day-label'),
-    billingDayPresetBtns: Array.from(document.querySelectorAll('.billing-preset-btn')),
-    billingCyclePreview: document.getElementById('billing-cycle-preview'),
-    billingCycleBadge: document.getElementById('billing-cycle-badge'),
     exportCsvMonthBtn: document.getElementById('export-csv-month-btn'),
     exportCsvYearBtn: document.getElementById('export-csv-year-btn'),
     ledgerBatchToggleBtn: document.getElementById('ledger-batch-toggle-btn'),
@@ -1607,7 +1594,6 @@ function initBrowserApp() {
           getCategoryVisualForUi,
           getAnalyticsDimVisual,
           getAnalyticsViewData,
-          getBillingStartDay: () => store.getBillingStartDay(),
           formatExpenseAmount,
           formatTxRawAmount,
           formatCustomRangeLabel,
@@ -1717,21 +1703,6 @@ function initBrowserApp() {
         : state.activeTab === 'budget'
         ? '預算管理'
         : `共 ${view.transactions.length} 筆`;
-    if (els.billingCycleBadge) {
-      const bDay = store.getBillingStartDay();
-      const showCycleBadge =
-        bDay > 1 &&
-        (state.activeTab === 'ledger' ||
-          state.activeTab === 'budget' ||
-          (state.activeTab === 'analytics' && state.analyticsScope === 'month'));
-      if (showCycleBadge) {
-        const range = resolveBillingCycleRange(state.selectedMonth, bDay);
-        els.billingCycleBadge.textContent = range.label;
-        els.billingCycleBadge.hidden = false;
-      } else {
-        els.billingCycleBadge.hidden = true;
-      }
-    }
     if (els.ledgerBatchToggleBtn) {
       const showBtn = state.activeTab === 'ledger' && view.transactions.length > 0 && !state.batchMode;
       els.ledgerBatchToggleBtn.hidden = !showBtn;
@@ -1750,21 +1721,6 @@ function initBrowserApp() {
     if (els.batchSelectAllBtn) {
       const allSelected = totalIds.length > 0 && selectedCount === totalIds.length;
       els.batchSelectAllBtn.textContent = allSelected ? '取消全選' : '全選';
-    }
-    if (els.billingCycleBadge) {
-      const bDay = store.getBillingStartDay();
-      const showCycleBadge =
-        bDay > 1 &&
-        (state.activeTab === 'ledger' ||
-          state.activeTab === 'budget' ||
-          (state.activeTab === 'analytics' && state.analyticsScope === 'month'));
-      if (showCycleBadge) {
-        const range = resolveBillingCycleRange(state.selectedMonth, bDay);
-        els.billingCycleBadge.textContent = range.label;
-        els.billingCycleBadge.hidden = false;
-      } else {
-        els.billingCycleBadge.hidden = true;
-      }
     }
     if (els.ledgerBatchToggleBtn) {
       els.ledgerBatchToggleBtn.hidden =
@@ -1979,6 +1935,28 @@ function initBrowserApp() {
       els.summaryBalance.textContent = formatBalanceAmount(view.balance);
     }
     els.summaryBalance.classList.toggle('is-negative', !balanceHidden && view.balance < 0);
+
+    if (els.ledgerPaceBadge) {
+      if (state.privacy.hideExpense) {
+        els.ledgerPaceBadge.hidden = true;
+      } else {
+        const prevMonth = shiftYearMonth(state.selectedMonth, -1);
+        const prevView = store.getMonthView(prevMonth, state.activeLedger);
+        const cmp = computeLedgerPeriodComparison({
+          selectedMonth: state.selectedMonth,
+          currentTransactions: view.transactions,
+          prevTransactions: prevView.transactions,
+          todayIso: formatLocalDate(new Date()),
+        });
+        if (cmp.hasComparison) {
+          els.ledgerPaceBadge.hidden = false;
+          els.ledgerPaceBadge.textContent = cmp.label;
+          els.ledgerPaceBadge.className = `ledger-pace-badge tabular is-${cmp.trend}`;
+        } else {
+          els.ledgerPaceBadge.hidden = true;
+        }
+      }
+    }
 
     renderStatusBanner(view);
     updateStatusIndicators();
@@ -2600,10 +2578,6 @@ function initBrowserApp() {
     if (els.editDateLabel) {
       els.editDateLabel.textContent = formatDateDisplayLabel(state.sheetDate);
     }
-    if (els.editDateQuickBtn) {
-      const todayIso = formatLocalDate(new Date());
-      els.editDateQuickBtn.textContent = state.sheetDate === todayIso ? '昨天' : '今天';
-    }
     if (els.editNoteTrigger && els.editNotePreview) {
       const tags = extractNoteTags(state.sheetNote);
       const cleanPreview = formatNotePreview(stripNoteTags(state.sheetNote));
@@ -2650,13 +2624,9 @@ function initBrowserApp() {
       if (state.sheetType !== TX_TYPE.expense || !state.sheetCategory) {
         els.editBudgetHint.hidden = true;
       } else {
-        const bDay = store.getBillingStartDay();
-        const todayIso = formatLocalDate(new Date());
-        const txDateStr = /^\d{4}-\d{2}-\d{2}$/.test(String(state.sheetDate || ''))
-          ? String(state.sheetDate)
-          : todayIso;
-        const todayMonth = resolveBillingMonthForDate(todayIso, bDay);
-        const txMonth = resolveBillingMonthForDate(txDateStr, bDay);
+        const rawTxMonth = String(state.sheetDate || '').slice(0, 7);
+        const todayMonth = formatLocalDate(new Date()).slice(0, 7);
+        const txMonth = /^\d{4}-\d{2}$/.test(rawTxMonth) ? rawTxMonth : todayMonth;
         const excludeTxId = state.editingTx ? state.editingTx.id : '';
         const cacheKey = `${state.sheetLedger}|${txMonth}|${state.sheetCategory}|${excludeTxId}`;
 
@@ -3127,11 +3097,7 @@ function initBrowserApp() {
     state.sheetCategoryTouched = false;
     state.sheetPaymentTouched = false;
     state.editorBudgetBase = null;
-    state.sheetDate = resolveDefaultCreateDate(
-      state.selectedMonth,
-      formatLocalDate(new Date()),
-      store.getBillingStartDay(),
-    );
+    state.sheetDate = resolveDefaultCreateDate(state.selectedMonth, formatLocalDate(new Date()));
     calc.clear();
     presentEditorSheet('', '');
   }
@@ -4397,33 +4363,11 @@ function initBrowserApp() {
     els.recurringModal.hidden = true;
   }
 
-  function syncBillingCycleSettingsUi() {
-    const day = store.getBillingStartDay();
-    if (els.billingStartDayLabel) {
-      els.billingStartDayLabel.textContent = day === 1 ? '1 日（自然月）' : `每月 ${day} 日`;
-    }
-    if (els.billingDayDecBtn) els.billingDayDecBtn.disabled = day <= 1;
-    if (els.billingDayIncBtn) els.billingDayIncBtn.disabled = day >= 28;
-    for (const btn of els.billingDayPresetBtns || []) {
-      const btnDay = Number(btn.dataset.billingDay);
-      btn.classList.toggle('is-active', btnDay === day);
-    }
-    if (els.billingCyclePreview) {
-      if (day === 1) {
-        els.billingCyclePreview.textContent = '目前使用自然月（1 日至月底）；變更後將自動同步至雲端。';
-      } else {
-        const range = resolveBillingCycleRange(state.selectedMonth, day);
-        els.billingCyclePreview.textContent = `例如：${formatMonthPillLabel(state.selectedMonth)} 代表 ${range.label}（自動合併跨月明細）。`;
-      }
-    }
-  }
-
   function renderSettingsSheet() {
     const cfg = store.getConfig();
     els.gasUrlInput.value = cfg.gasUrl;
     els.gasTokenInput.value = cfg.token;
     els.onboardingBanner.hidden = store.hasValidConfig();
-    syncBillingCycleSettingsUi();
     renderCatalogManager();
     renderRecurringManager();
   }
@@ -5280,17 +5224,13 @@ function initBrowserApp() {
           if (yrRes.ok) state.syncedYears.add(y);
           else res = yrRes;
         }
-      } else if (isYearScope) {
-        res = await syncEngine.refreshYear(targetYear);
-        if (res.ok) {
+      } else {
+        res = isYearScope
+          ? await syncEngine.refreshYear(targetYear)
+          : await syncEngine.refreshMonth(state.selectedMonth);
+        if (isYearScope && res.ok) {
           state.syncedYears.add(targetYear);
         }
-      } else {
-        const range = resolveBillingCycleRange(state.selectedMonth, store.getBillingStartDay());
-        const results = await Promise.all(
-          range.naturalMonths.map((mKey) => syncEngine.refreshMonth(mKey)),
-        );
-        res = results.find((r) => !r.ok) || results[0] || { ok: true };
       }
       const created = runRecurringCheck({ showNotification: false });
       if (!els.settingsModal.hidden) renderRecurringManager();
@@ -5797,14 +5737,10 @@ function initBrowserApp() {
   if (els.editDateBtn) {
     els.editDateBtn.addEventListener('click', openDateModal);
   }
-  if (els.editDateQuickBtn) {
-    els.editDateQuickBtn.addEventListener('click', () => {
-      const todayIso = formatLocalDate(new Date());
-      const yesterdayIso = shiftIsoDays(todayIso, -1);
-      state.sheetDate = state.sheetDate === todayIso ? yesterdayIso : todayIso;
-      state.editorBudgetBase = null;
+  if (els.ledgerPaceBadge) {
+    els.ledgerPaceBadge.addEventListener('click', () => {
       triggerHaptic('selection');
-      renderEditorSheet();
+      switchTab('analytics');
     });
   }
   if (els.calMonthToggleBtn) {
@@ -5933,10 +5869,7 @@ function initBrowserApp() {
       } else {
         store.addTransaction(payload);
         store.setLastPaymentMethod(state.sheetPayment);
-        state.selectedMonth = resolveBillingMonthForDate(
-          payload.date,
-          store.getBillingStartDay(),
-        );
+        state.selectedMonth = payload.date.slice(0, 7);
         const targetPrefix =
           payload.ledger && payload.ledger !== state.activeLedger ? `至「${payload.ledger}」` : '';
         triggerHaptic('success');
@@ -7207,36 +7140,7 @@ function initBrowserApp() {
     : [];
 
   function syncThemePickerUi(theme) {
-    function applyBillingStartDayChange(rawDay) {
-    const nextDay = sanitizeBillingStartDay(rawDay);
-    store.setBillingStartDay(nextDay);
-    state.selectedMonth = resolveBillingMonthForDate(formatLocalDate(new Date()), nextDay);
-    syncBillingCycleSettingsUi();
-    renderAll();
-    triggerHaptic('selection');
-    showToast(
-      nextDay === 1 ? '已切換回自然月（1 日起算）' : `已設定每月 ${nextDay} 日為帳單起始日`,
-    );
-    void runBackgroundSync();
-  }
-
-  if (els.billingDayDecBtn) {
-    els.billingDayDecBtn.addEventListener('click', () => {
-      applyBillingStartDayChange(store.getBillingStartDay() - 1);
-    });
-  }
-  if (els.billingDayIncBtn) {
-    els.billingDayIncBtn.addEventListener('click', () => {
-      applyBillingStartDayChange(store.getBillingStartDay() + 1);
-    });
-  }
-  for (const btn of els.billingDayPresetBtns || []) {
-    btn.addEventListener('click', () => {
-      applyBillingStartDayChange(Number(btn.dataset.billingDay));
-    });
-  }
-
-  for (const btn of themeOptionBtns) {
+    for (const btn of themeOptionBtns) {
       const active = btn.dataset.themeValue === theme;
       btn.classList.toggle('is-active', active);
       btn.setAttribute('aria-checked', String(active));
@@ -7283,35 +7187,6 @@ function initBrowserApp() {
       renderCatalogAddVisualPreview();
       paintDroplet();
     }
-  }
-
-  function applyBillingStartDayChange(rawDay) {
-    const nextDay = sanitizeBillingStartDay(rawDay);
-    store.setBillingStartDay(nextDay);
-    state.selectedMonth = resolveBillingMonthForDate(formatLocalDate(new Date()), nextDay);
-    syncBillingCycleSettingsUi();
-    renderAll();
-    triggerHaptic('selection');
-    showToast(
-      nextDay === 1 ? '已切換回自然月（1 日起算）' : `已設定每月 ${nextDay} 日為帳單起始日`,
-    );
-    void runBackgroundSync();
-  }
-
-  if (els.billingDayDecBtn) {
-    els.billingDayDecBtn.addEventListener('click', () => {
-      applyBillingStartDayChange(store.getBillingStartDay() - 1);
-    });
-  }
-  if (els.billingDayIncBtn) {
-    els.billingDayIncBtn.addEventListener('click', () => {
-      applyBillingStartDayChange(store.getBillingStartDay() + 1);
-    });
-  }
-  for (const btn of els.billingDayPresetBtns || []) {
-    btn.addEventListener('click', () => {
-      applyBillingStartDayChange(Number(btn.dataset.billingDay));
-    });
   }
 
   for (const btn of themeOptionBtns) {
@@ -7456,24 +7331,15 @@ export function formatLedgerPaceHint({
   selectedMonth = '',
   todayIso = '',
   hideExpense = false,
-  billingStartDay = 1,
 } = {}) {
   const safeToday = String(todayIso || '').slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(safeToday) || !/^\d{4}-\d{2}$/.test(String(selectedMonth || ''))) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(safeToday) || selectedMonth !== safeToday.slice(0, 7)) {
     return '';
   }
-  const range = resolveBillingCycleRange(selectedMonth, billingStartDay);
-  if (safeToday < range.startDate || safeToday > range.endDate) {
-    return '';
-  }
-  const [sy, sm, sd] = range.startDate.split('-').map(Number);
-  const [ty, tm, td] = safeToday.split('-').map(Number);
-  const daysInMonth = range.totalDays;
-  const elapsedDays = Math.max(
-    1,
-    Math.min(daysInMonth, Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(sy, sm - 1, sd)) / 86400000) + 1),
-  );
-  const remainingDays = Math.max(1, daysInMonth - elapsedDays + 1);
+  const [y, m, d] = safeToday.split('-').map(Number);
+  const daysInMonth = new Date(y, m, 0).getDate();
+  const elapsedDays = Math.max(1, Math.min(daysInMonth, d));
+  const remainingDays = Math.max(1, daysInMonth - d + 1);
   if (hasBudget) {
     if (remaining > 0) {
       const perDay = hideExpense ? MASKED_AMOUNT : `$${formatCurrency(Math.floor(remaining / remainingDays))}`;

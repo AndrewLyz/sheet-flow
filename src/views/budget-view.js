@@ -34,7 +34,6 @@ export function createBudgetView({ store, state, els, helpers, actions }) {
       expenseCategories: catalogs.expenseCategories,
       transactions: view.transactions,
       todayIso: formatLocalDate(new Date()),
-      billingStartDay: store.getBillingStartDay(),
     });
   }
 
@@ -66,7 +65,6 @@ export function createBudgetView({ store, state, els, helpers, actions }) {
       selectedMonth: state.selectedMonth,
       todayIso: formatLocalDate(new Date()),
       hideExpense: state.privacy.hideExpense,
-      billingStartDay: store.getBillingStartDay(),
     });
     if (els.ledgerBudgetLabel) {
       els.ledgerBudgetLabel.textContent = paceHint

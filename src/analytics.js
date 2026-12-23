@@ -183,7 +183,6 @@ export function computeAnalyticsModel({
   transactions = [],
   prevTransactions = [],
   todayIso = formatLocalDateFallback(new Date()),
-  billingStartDay = 1,
 } = {}) {
   const safeScope = scope === 'year' ? 'year' : scope === 'custom' ? 'custom' : 'month';
   const safeType = txType === TX_TYPE_REF.income ? TX_TYPE_REF.income : TX_TYPE_REF.expense;
@@ -233,9 +232,6 @@ export function computeAnalyticsModel({
   const granularity =
     safeScope === 'year' ? 'month' : safeScope === 'custom' ? customRange.granularity : 'day';
 
-  const safeBillingDay = Math.max(1, Math.min(28, Math.floor(Number(billingStartDay) || 1)));
-  let cycleStartDate = '';
-  let cycleEndDate = '';
   let avgDivisor = 1;
   let avgSubtitle = '';
   let monthBucketCount = 30;
@@ -249,28 +245,6 @@ export function computeAnalyticsModel({
   } else if (safeScope === 'custom') {
     avgDivisor = customRange.dayCount;
     avgSubtitle = `共 ${customRange.dayCount} 天`;
-  } else if (safeBillingDay > 1) {
-    const [yNum, mNum] = cleanMonth.split('-').map(Number);
-    const prevY = mNum === 1 ? yNum - 1 : yNum;
-    const prevM = mNum === 1 ? 12 : mNum - 1;
-    cycleStartDate = `${prevY}-${String(prevM).padStart(2, '0')}-${String(safeBillingDay).padStart(2, '0')}`;
-    cycleEndDate = `${cleanMonth}-${String(safeBillingDay - 1).padStart(2, '0')}`;
-    const totalDays =
-      Math.round((parseIsoDateUtc(cycleEndDate) - parseIsoDateUtc(cycleStartDate)) / 86400000) + 1;
-    const isCurrentMonth = cleanToday >= cycleStartDate && cleanToday <= cycleEndDate;
-    const daysElapsed = isCurrentMonth
-      ? Math.max(
-          1,
-          Math.min(
-            totalDays,
-            Math.round((parseIsoDateUtc(cleanToday) - parseIsoDateUtc(cycleStartDate)) / 86400000) +
-              1,
-          ),
-        )
-      : totalDays;
-    monthBucketCount = daysElapsed;
-    avgDivisor = daysElapsed;
-    avgSubtitle = isCurrentMonth ? `已累積 ${daysElapsed} 天` : `共 ${daysElapsed} 天`;
   } else {
     const [yNum, mNum] = cleanMonth.split('-').map(Number);
     const daysInMonth = new Date(yNum, mNum, 0).getDate();
@@ -409,22 +383,6 @@ export function computeAnalyticsModel({
         key,
         num: dNum,
         tick: i === 0 || i % tickStep === 0 ? String(dNum) : '',
-        shortLabel: `${mNum}/${dNum}`,
-        fullLabel: `${mNum}月${dNum}日`,
-        total: agg.total,
-        count: agg.count,
-      });
-    }
-  } else if (safeBillingDay > 1 && cycleStartDate) {
-    for (let i = 0; i < monthBucketCount; i += 1) {
-      const key = shiftIsoDate(cycleStartDate, i);
-      const mNum = Number(key.slice(5, 7));
-      const dNum = Number(key.slice(8, 10));
-      const agg = bucketTotals.get(key) || { total: 0, count: 0 };
-      buckets.push({
-        key,
-        num: dNum,
-        tick: i === 0 || i % 5 === 0 ? String(dNum) : '',
         shortLabel: `${mNum}/${dNum}`,
         fullLabel: `${mNum}月${dNum}日`,
         total: agg.total,

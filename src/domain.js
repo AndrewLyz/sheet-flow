@@ -982,7 +982,6 @@ export function computeBudgetModel({
   expenseCategories = EXPENSE_CATEGORIES,
   transactions = [],
   todayIso = formatLocalDate(new Date()),
-  billingStartDay = 1,
 } = {}) {
   const cleanToday = /^\d{4}-\d{2}-\d{2}$/.test(String(todayIso || ''))
     ? String(todayIso)
@@ -1025,29 +1024,16 @@ export function computeBudgetModel({
   const pct = hasBudget ? Math.round((totalSpent / totalLimit) * 100) : 0;
   const severity = hasBudget ? getBudgetSeverity(totalSpent, totalLimit) : 'ok';
 
-  const cycleRange = resolveBillingCycleRange(cleanMonth, billingStartDay);
-  const isCurrentMonth =
-    sanitizeBillingStartDay(billingStartDay) > 1
-      ? cleanToday >= cycleRange.startDate && cleanToday <= cycleRange.endDate
-      : cleanMonth === cleanToday.slice(0, 7);
+  const isCurrentMonth = cleanMonth === cleanToday.slice(0, 7);
   let elapsedDays = 0;
   let remainingDays = 0;
   let projectedTotal = 0;
   let projectedDelta = 0;
   let projectedSeverity = 'ok';
   if (isCurrentMonth) {
-    const daysInMonth = cycleRange.totalDays;
-    let todayDay;
-    if (sanitizeBillingStartDay(billingStartDay) > 1) {
-      const [sy, sm, sd] = cycleRange.startDate.split('-').map(Number);
-      const [ty, tm, td] = cleanToday.split('-').map(Number);
-      const diff = Math.round(
-        (Date.UTC(ty, tm - 1, td) - Date.UTC(sy, sm - 1, sd)) / 86400000,
-      );
-      todayDay = Math.max(1, Math.min(daysInMonth, diff + 1));
-    } else {
-      todayDay = Math.max(1, Math.min(daysInMonth, Number(cleanToday.slice(8, 10)) || 1));
-    }
+    const [y, m] = cleanMonth.split('-').map(Number);
+    const daysInMonth = new Date(y, m, 0).getDate();
+    const todayDay = Math.max(1, Math.min(daysInMonth, Number(cleanToday.slice(8, 10)) || 1));
     elapsedDays = todayDay;
     remainingDays = Math.max(1, daysInMonth - todayDay + 1);
     projectedTotal = totalSpent > 0 ? Math.round((totalSpent / elapsedDays) * daysInMonth) : 0;
@@ -1671,84 +1657,101 @@ export function isPlainObject(value) {
 }
 
 /**
- * 正規化帳單結帳起始日（1–28，預設 1 為自然月）（F6）。
+ * 計算明細頁「較上月同期 / 較上月」消費節奏對比徽章（F9，自然月）。
  */
-export function sanitizeBillingStartDay(value) {
-  const num = Math.floor(Number(value));
-  if (!Number.isFinite(num) || num < 1) return 1;
-  if (num > 28) return 28;
-  return num;
-}
-
-/**
- * 依帳單起始日計算指定月份（YYYY-MM）對應的實際日期區間（F6，選項 A）。
- * - billingStartDay === 1：自然月 YYYY-MM-01 ~ YYYY-MM-月底
- * - billingStartDay > 1：上月 DD 日 ~ 本月 (DD-1) 日（例如 25 日 → 11/25–12/24 為 12 月）
- */
-export function resolveBillingCycleRange(month, billingStartDay = 1) {
-  const day = sanitizeBillingStartDay(billingStartDay);
-  const cleanMonth = /^\d{4}-\d{2}$/.test(String(month || ''))
-    ? String(month)
-    : formatLocalDate(new Date()).slice(0, 7);
-  if (day === 1) {
-    const [y, m] = cleanMonth.split('-').map(Number);
-    const lastDay = new Date(y, m, 0).getDate();
+export function computeLedgerPeriodComparison({
+  selectedMonth = '',
+  currentTransactions = [],
+  prevTransactions = [],
+  todayIso = formatLocalDate(new Date()),
+} = {}) {
+  const cleanToday = /^\d{4}-\d{2}-\d{2}$/.test(String(todayIso || ''))
+    ? String(todayIso)
+    : formatLocalDate(new Date());
+  const cleanMonth = /^\d{4}-\d{2}$/.test(String(selectedMonth || ''))
+    ? String(selectedMonth)
+    : cleanToday.slice(0, 7);
+  const todayMonth = cleanToday.slice(0, 7);
+  if (cleanMonth > todayMonth) {
     return {
-      startDate: `${cleanMonth}-01`,
-      endDate: `${cleanMonth}-${String(lastDay).padStart(2, '0')}`,
-      totalDays: lastDay,
+      hasComparison: false,
+      deltaPct: null,
+      deltaAmount: 0,
+      isSamePeriod: false,
+      trend: 'neutral',
       label: '',
-      naturalMonths: [cleanMonth],
     };
   }
   const prevMonth = shiftYearMonth(cleanMonth, -1);
-  const startDate = `${prevMonth}-${String(day).padStart(2, '0')}`;
-  const endDate = `${cleanMonth}-${String(day - 1).padStart(2, '0')}`;
-  const [sy, sm, sd] = startDate.split('-').map(Number);
-  const [ey, em, ed] = endDate.split('-').map(Number);
-  const totalDays =
-    Math.round((Date.UTC(ey, em - 1, ed) - Date.UTC(sy, sm - 1, sd)) / 86400000) + 1;
+  const isSamePeriod = cleanMonth === todayMonth;
+
+  let prevCutoffIso = `${prevMonth}-31`;
+  if (isSamePeriod) {
+    const [py, pm] = prevMonth.split('-').map(Number);
+    const prevLastDay = new Date(py, pm, 0).getDate();
+    const todayDay = Math.max(1, Number(cleanToday.slice(8, 10)) || 1);
+    prevCutoffIso = `${prevMonth}-${String(Math.min(todayDay, prevLastDay)).padStart(2, '0')}`;
+  }
+
+  let curExpense = 0;
+  for (const tx of Array.isArray(currentTransactions) ? currentTransactions : []) {
+    if (!tx || tx.type === TX_TYPE.income) continue;
+    curExpense += Math.max(0, Math.round(Number(tx.amount) || 0));
+  }
+  let prevExpense = 0;
+  for (const tx of Array.isArray(prevTransactions) ? prevTransactions : []) {
+    if (!tx || tx.type === TX_TYPE.income) continue;
+    if (isSamePeriod && String(tx.date || '') > prevCutoffIso) continue;
+    prevExpense += Math.max(0, Math.round(Number(tx.amount) || 0));
+  }
+
+  if (prevExpense <= 0) {
+    return {
+      hasComparison: false,
+      deltaPct: null,
+      deltaAmount: 0,
+      isSamePeriod,
+      trend: 'neutral',
+      label: '',
+    };
+  }
+
+  const deltaAmount = curExpense - prevExpense;
+  const deltaPct = Math.round((deltaAmount / prevExpense) * 100);
+  const prefix = isSamePeriod ? '較上期同期' : '較上期';
+  const absPctText = Math.abs(deltaPct) > 999 ? '999%+' : `${Math.abs(deltaPct)}%`;
+  const sign = deltaPct > 0 ? '+' : deltaPct < 0 ? '-' : '';
   return {
-    startDate,
-    endDate,
-    totalDays,
-    label: `${sm}/${sd}–${em}/${ed}`,
-    naturalMonths: [prevMonth, cleanMonth],
+    hasComparison: true,
+    deltaPct,
+    deltaAmount,
+    isSamePeriod,
+    trend: deltaAmount <= 0 ? 'good' : 'warn',
+    label: `${prefix} ${sign}${absPctText}`,
   };
 }
 
 /**
- * 依帳單起始日反推某個日期（YYYY-MM-DD）歸屬哪個帳單月份（YYYY-MM）（F6，選項 A）。
+ * 依目前檢視月份決定新增記帳的預設日期（U8）：
+ * - 本月 → 今天
+ * - 過去月份 → 該月最後一天（方便月底補帳）
+ * - 未來月份 → 該月 1 號
  */
-export function resolveBillingMonthForDate(isoDate, billingStartDay = 1) {
-  const clean = /^\d{4}-\d{2}-\d{2}$/.test(String(isoDate || ''))
-    ? String(isoDate)
-    : formatLocalDate(new Date());
-  const day = sanitizeBillingStartDay(billingStartDay);
-  const ym = clean.slice(0, 7);
-  if (day === 1) return ym;
-  const dom = Number(clean.slice(8, 10)) || 1;
-  return dom >= day ? shiftYearMonth(ym, 1) : ym;
-}
-
-/**
- * 依目前檢視月份與帳單起始日決定新增記帳的預設日期（U8 + F6）：
- * - 今天在該週期區間內 → 今天
- * - 今天晚於該週期結束 → 週期結束日（方便補帳）
- * - 今天早於該週期開始 → 週期開始日
- */
-export function resolveDefaultCreateDate(selectedMonth, todayIso, billingStartDay = 1) {
+export function resolveDefaultCreateDate(selectedMonth, todayIso) {
   const today = /^\d{4}-\d{2}-\d{2}$/.test(String(todayIso || ''))
     ? String(todayIso)
     : formatLocalDate(new Date());
+  const todayMonth = today.slice(0, 7);
   const sel = String(selectedMonth || '').trim();
-  if (!/^\d{4}-\d{2}$/.test(sel)) {
+  if (!/^\d{4}-\d{2}$/.test(sel) || sel === todayMonth) {
     return today;
   }
-  const range = resolveBillingCycleRange(sel, billingStartDay);
-  if (today < range.startDate) return range.startDate;
-  if (today > range.endDate) return range.endDate;
-  return today;
+  if (sel < todayMonth) {
+    const [y, m] = sel.split('-').map(Number);
+    const lastDay = new Date(y, m, 0).getDate();
+    return `${sel}-${String(lastDay).padStart(2, '0')}`;
+  }
+  return `${sel}-01`;
 }
 
 /**
