@@ -255,11 +255,32 @@
       const toggleBtn = document.getElementById('toggle-scale-btn');
       const clockEl = document.getElementById('status-time');
       const previewFrame = document.getElementById('preview-frame');
+      const phoneScreen = document.querySelector('.phone-screen');
       const versionParam = new URLSearchParams(window.location.search).get('v');
       let autoFit = true;
       let scaledOnce = false;
 
+      function syncPreviewStatusBarTheme(theme) {
+        if (!phoneScreen) return;
+        const isLight = theme === 'paper-light';
+        phoneScreen.style.setProperty('--status-fg', isLight ? '#2B2A28' : '#FFFFFF');
+        phoneScreen.style.setProperty(
+          '--indicator-bg',
+          isLight ? 'rgba(43, 42, 40, 0.36)' : 'rgba(255, 255, 255, 0.50)',
+        );
+      }
+
+      window.addEventListener('message', (e) => {
+        if (e?.data?.type === 'sheetflow-theme' && typeof e.data.theme === 'string') {
+          syncPreviewStatusBarTheme(e.data.theme);
+        }
+      });
+
       function revealScaled() {
+        try {
+          const frameTheme = previewFrame?.contentDocument?.documentElement?.dataset?.theme;
+          if (frameTheme) syncPreviewStatusBarTheme(frameTheme);
+        } catch {}
         if (scaledOnce) return;
         scaledOnce = true;
         applyScale();

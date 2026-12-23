@@ -89,7 +89,7 @@ export {
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.15.0.0';
+export const APP_VERSION = '0.15.0.1';
 import {
   MASKED_AMOUNT,
   EXPENSE_CATEGORIES,
@@ -847,6 +847,13 @@ export function detectAppVersionUpgrade(storage, currentVersion) {
   };
 }
 
+export function parseSwAppVersion(swText) {
+  const match = String(swText || '').match(
+    /APP_VERSION\s*=\s*['"]([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)['"]/,
+  );
+  return match ? match[1] : '';
+}
+
 function initServiceWorker() {
   if (!('serviceWorker' in navigator)) {
     return { checkForUpdate: async () => ({ updated: false, unsupported: true }) };
@@ -909,6 +916,43 @@ function initServiceWorker() {
     window.addEventListener('load', () => void ensureRegistered(), { once: true });
   }
 
+  async function waitForInstallingAndActivate(installingWorker, reg, applyImmediately) {
+    if (!installingWorker) return false;
+    if (!applyImmediately) return true;
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (val) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        resolve(val);
+      };
+      const timer = window.setTimeout(() => finish(false), 12000);
+      const onStateChange = () => {
+        if (installingWorker.state === 'installed') {
+          if (reg.waiting) {
+            activateWaiting(reg, { forceReload: true });
+            finish(true);
+          } else {
+            userRequestedReload = true;
+            window.location.reload();
+            finish(true);
+          }
+        } else if (installingWorker.state === 'activated') {
+          if (hadController && !swReloading) {
+            swReloading = true;
+            window.location.reload();
+          }
+          finish(true);
+        } else if (installingWorker.state === 'redundant') {
+          finish(false);
+        }
+      };
+      installingWorker.addEventListener('statechange', onStateChange);
+      onStateChange();
+    });
+  }
+
   async function checkForUpdate({ applyImmediately = false } = {}) {
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       return { updated: false, offline: true };
@@ -923,7 +967,33 @@ function initServiceWorker() {
         }
         return { updated: true };
       }
-      return { updated: Boolean(reg.installing) };
+      if (reg.installing) {
+        const installed = await waitForInstallingAndActivate(
+          reg.installing,
+          reg,
+          applyImmediately,
+        );
+        return { updated: installed };
+      }
+      if (applyImmediately && typeof fetch === 'function') {
+        const res = await fetch(`./sw.js?t=${Date.now()}`, { cache: 'no-store' });
+        if (res && res.ok) {
+          const remoteVer = parseSwAppVersion(await res.text());
+          if (remoteVer && remoteVer !== APP_VERSION) {
+            if (typeof caches !== 'undefined') {
+              const keys = await caches.keys();
+              await Promise.all(
+                keys.filter((k) => k.startsWith('sheetflow-')).map((k) => caches.delete(k)),
+              );
+            }
+            await reg.unregister().catch(() => {});
+            swReloading = true;
+            window.setTimeout(() => window.location.reload(), 180);
+            return { updated: true };
+          }
+        }
+      }
+      return { updated: false };
     } catch {
       return { updated: false, offline: true };
     }
@@ -7550,17 +7620,39 @@ function initBrowserApp() {
     updateCatVisPreview();
 
     const activeTheme = getActiveTheme();
+    const currentVis = getCategoryVisual(
+      catVisTargetName,
+      activeTheme,
+      catVisDraftIcon || catVisDraftColor
+        ? {
+            [catVisTargetName]: {
+              ...(catVisDraftIcon ? { icon: catVisDraftIcon } : {}),
+              ...(catVisDraftColor ? { color: catVisDraftColor } : {}),
+            },
+          }
+        : null,
+    );
+    const effectiveIcon =
+      catVisDraftIcon ||
+      Object.values(CATEGORY_ICON_LIBRARY).find((it) => it.svg === currentVis.svg)?.id ||
+      '';
+    const currentHexUpper = String(currentVis.color || '').toUpperCase();
+    const effectiveColor =
+      catVisDraftColor ||
+      CATEGORY_COLOR_PRESETS.find(
+        (p) => String(resolveCategoryColor(p.id, activeTheme) || '').toUpperCase() === currentHexUpper,
+      )?.id ||
+      '';
+
     catVisColorGrid.replaceChildren();
     for (const preset of CATEGORY_COLOR_PRESETS) {
       const hex = resolveCategoryColor(preset.id, activeTheme);
-      const btn = createEl(
-        'button',
-        `cat-vis-swatch${catVisDraftColor === preset.id ? ' is-selected' : ''}`,
-      );
+      const selected = effectiveColor === preset.id;
+      const btn = createEl('button', `cat-vis-swatch${selected ? ' is-selected' : ''}`);
       btn.type = 'button';
       btn.style.backgroundColor = hex;
       btn.setAttribute('role', 'radio');
-      btn.setAttribute('aria-checked', String(catVisDraftColor === preset.id));
+      btn.setAttribute('aria-checked', String(selected));
       btn.setAttribute('aria-label', preset.label);
       btn.title = preset.label;
       btn.addEventListener('click', () => {
@@ -7605,13 +7697,11 @@ function initBrowserApp() {
 
     catVisIconGrid.replaceChildren();
     for (const item of Object.values(CATEGORY_ICON_LIBRARY)) {
-      const btn = createEl(
-        'button',
-        `cat-vis-icon-btn${catVisDraftIcon === item.id ? ' is-selected' : ''}`,
-      );
+      const selected = effectiveIcon === item.id;
+      const btn = createEl('button', `cat-vis-icon-btn${selected ? ' is-selected' : ''}`);
       btn.type = 'button';
       btn.setAttribute('role', 'radio');
-      btn.setAttribute('aria-checked', String(catVisDraftIcon === item.id));
+      btn.setAttribute('aria-checked', String(selected));
       btn.setAttribute('aria-label', item.label);
       btn.title = item.label;
       btn.innerHTML = item.svg;
@@ -8362,6 +8452,18 @@ function initBrowserApp() {
     }
     for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
       meta.setAttribute('content', bgHex);
+    }
+    const statusBarMeta = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
+    if (statusBarMeta) {
+      statusBarMeta.setAttribute(
+        'content',
+        resolved === 'paper-light' ? 'default' : 'black-translucent',
+      );
+    }
+    if (typeof window !== 'undefined' && window.parent && window.parent !== window) {
+      try {
+        window.parent.postMessage({ type: 'sheetflow-theme', theme: resolved }, '*');
+      } catch {}
     }
     syncThemePickerUi(resolved);
     if (persist) {

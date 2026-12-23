@@ -68,6 +68,7 @@ import {
   resolveSplashDecision,
   computeSplashDismissDelay,
   detectAppVersionUpgrade,
+  parseSwAppVersion,
   formatLedgerPaceHint,
   triggerHaptic,
   ANALYTICS_DIM_PALETTE,
@@ -5630,4 +5631,11 @@ test('Slice BI: custom category icons (42) and colors (12 presets + hex) with re
   assert.deepEqual(store.getCatalogs().categoryVisuals, {
     飲食: { icon: 'wine', color: '6' },
   });
+});
+
+test('Slice BJ: parseSwAppVersion extracts x.xx.x.x version from sw.js content', () => {
+  assert.equal(parseSwAppVersion("const APP_VERSION = '0.15.0.1';"), '0.15.0.1');
+  assert.equal(parseSwAppVersion('const APP_VERSION = "1.02.3.4";'), '1.02.3.4');
+  assert.equal(parseSwAppVersion('const FOO = 1;'), '');
+  assert.equal(parseSwAppVersion(null), '');
 });
