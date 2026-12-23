@@ -353,12 +353,13 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.match(appSource, /safeArea[\s\S]*iphone15pro[\s\S]*preview-iphone15pro/);
   assert.equal(appSource.includes('--lens-hole-svg'), false, 'app.js must not generate per-frame --lens-hole-svg data URIs');
   assert.equal(appSource.includes('lastLensHoleSig'), false, 'app.js must not cache per-frame SVG hole signatures');
+  const opticsSource = readText('src/views/optics-and-gestures.js');
   assert.match(
-    appSource,
+    opticsSource,
     /getContext\('webgl',\s*\{[^}]*preserveDrawingBuffer:\s*true/s,
     'WebGL droplet context must enable preserveDrawingBuffer: true to prevent IOSurface flicker',
   );
-  const renderWebglBlock = appSource.match(
+  const renderWebglBlock = opticsSource.match(
     /function render\(\{ curW, curH, cx, cy, swell \}\)[\s\S]*?if \(lensGL\.mode === 'webgl'\) \{[\s\S]*?return;\s*\}/,
   );
   assert.ok(renderWebglBlock, 'render() must handle WebGL branch explicitly');
@@ -544,6 +545,9 @@ test('Slice 6: A3/A4 GAS CacheService, ES modules precache, and silent SW update
     './src/gestures-and-motion.js',
     './src/tags-and-templates.js',
     './src/analytics.js',
+    './src/views/optics-and-gestures.js',
+    './src/views/analytics-view.js',
+    './src/views/budget-view.js',
   ]) {
     assert.ok(sw.includes(mod), `sw.js must precache ${mod}`);
     assert.ok(fs.existsSync(path.join(ROOT, mod.slice(2))), `Missing module ${mod}`);
