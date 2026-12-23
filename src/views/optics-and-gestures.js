@@ -470,6 +470,7 @@ export function renderDonutSvg(
   onToggleKey,
   resolveColor = null,
   fallbackColorFn = null,
+  animateSweep = true,
 ) {
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const radius = 70;
@@ -490,6 +491,7 @@ export function renderDonutSvg(
 
   let offset = 0;
   const shouldSweep =
+    Boolean(animateSweep) &&
     typeof window !== 'undefined' &&
     typeof window.requestAnimationFrame === 'function' &&
     !(

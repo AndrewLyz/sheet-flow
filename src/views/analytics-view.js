@@ -19,6 +19,7 @@ export function createAnalyticsView({ state, els, helpers, actions }) {
     getCategoryVisualForUi,
     getAnalyticsDimVisual,
     getAnalyticsViewData,
+    getBillingStartDay,
     formatExpenseAmount,
     formatTxRawAmount,
     formatCustomRangeLabel,
@@ -161,9 +162,17 @@ export function createAnalyticsView({ state, els, helpers, actions }) {
       } else if (isCustom && model.customRange) {
         els.analyticsTimeRange.textContent = formatCustomRangeLabel(model.customRange);
       } else {
+        const first = buckets[0];
         const last = buckets[buckets.length - 1];
-        const mm = String(Number(model.periodKey.slice(5, 7))).padStart(2, '0');
-        els.analyticsTimeRange.textContent = `${mm}/01 – ${mm}/${String(last.num).padStart(2, '0')}`;
+        if (
+          /^\d{4}-\d{2}-\d{2}$/.test(first.key) &&
+          /^\d{4}-\d{2}-\d{2}$/.test(last.key)
+        ) {
+          els.analyticsTimeRange.textContent = `${first.key.slice(5, 7)}/${first.key.slice(8, 10)} – ${last.key.slice(5, 7)}/${last.key.slice(8, 10)}`;
+        } else {
+          const mm = String(Number(model.periodKey.slice(5, 7))).padStart(2, '0');
+          els.analyticsTimeRange.textContent = `${mm}/01 – ${mm}/${String(last.num).padStart(2, '0')}`;
+        }
       }
     }
 
@@ -211,7 +220,8 @@ export function createAnalyticsView({ state, els, helpers, actions }) {
     els.analyticsTimeBars.classList.toggle('is-year-mode', isMonthGranularity);
     els.analyticsTimeBars.replaceChildren();
 
-    for (const b of buckets) {
+    for (let i = 0; i < buckets.length; i += 1) {
+      const b = buckets[i];
       const h = b.total > 0 ? Math.max(8, Math.round((b.total / safeMax) * 66)) : 3;
       const isSel = state.analyticsSelectedBucket === b.key;
       const isPeak = Boolean(peakKey && b.key === peakKey);
@@ -224,7 +234,7 @@ export function createAnalyticsView({ state, els, helpers, actions }) {
       col.setAttribute('aria-pressed', String(isSel));
       const rect = createEl('span', 'analytics-bar-rect');
       rect.style.height = `${h}px`;
-      rect.style.setProperty('--bar-idx', String(els.analyticsTimeBars.children.length));
+      rect.style.setProperty('--bar-idx', String(i));
       const tickText = isSel ? b.tick || String(b.num) : b.tick;
       const tick = createEl('span', 'analytics-bar-tick tabular', tickText);
       col.append(rect, tick);
@@ -359,8 +369,11 @@ export function createAnalyticsView({ state, els, helpers, actions }) {
     }
   }
 
-  function renderAnalyticsView({ forceFromZero = false } = {}) {
+  function renderAnalyticsView({ forceFromZero = false, animateCharts = true } = {}) {
     syncAnalyticsSegmentedUi();
+    if (els.analyticsTimeBars) els.analyticsTimeBars.classList.toggle('is-static', !animateCharts);
+    if (els.breakdownList) els.breakdownList.classList.toggle('is-static', !animateCharts);
+    if (els.analyticsTagsList) els.analyticsTagsList.classList.toggle('is-static', !animateCharts);
     const { isYear, isCustom, customRange, selectedYear, currentView, prevView } =
       getAnalyticsViewData();
     const periodKey = isYear ? selectedYear : state.selectedMonth;
@@ -375,6 +388,7 @@ export function createAnalyticsView({ state, els, helpers, actions }) {
       transactions: currentView.transactions,
       prevTransactions: prevView.transactions,
       todayIso: formatLocalDate(new Date()),
+      billingStartDay: typeof getBillingStartDay === 'function' ? getBillingStartDay() : 1,
     });
 
     const dimLabelMap = { category: '分類', payment: '支付方式', ledger: '帳本' };
@@ -399,6 +413,8 @@ export function createAnalyticsView({ state, els, helpers, actions }) {
       state.analyticsSelectedDim,
       onToggleDim,
       resolveSliceColor,
+      null,
+      animateCharts,
     );
 
     const scopeNoun = isYear ? '全年總' : isCustom ? '區間總' : '本月總';

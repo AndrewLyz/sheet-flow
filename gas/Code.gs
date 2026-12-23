@@ -334,6 +334,23 @@ function doGet(e) {
  * - action: 'bulkRename' -> { action: 'bulkRename', token, kind, oldName, newName }（批次更新歷史明細名稱）
  */
 function doPost(e) {
+  const rawBody = e && e.postData && e.postData.contents ? e.postData.contents : '';
+  let payload;
+  try {
+    payload = JSON.parse(rawBody);
+  } catch (_) {
+    return jsonResponse_({
+      ok: false,
+      error: 'INVALID_JSON',
+      message: '請求內容不是有效的 JSON 格式',
+    });
+  }
+
+  const authError = verifyToken_(payload && payload.token);
+  if (authError) {
+    return jsonResponse_(authError);
+  }
+
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(15000)) {
     return jsonResponse_({
@@ -344,23 +361,6 @@ function doPost(e) {
   }
 
   try {
-    const rawBody = e && e.postData && e.postData.contents ? e.postData.contents : '';
-    let payload;
-    try {
-      payload = JSON.parse(rawBody);
-    } catch (_) {
-      return jsonResponse_({
-        ok: false,
-        error: 'INVALID_JSON',
-        message: '請求內容不是有效的 JSON 格式',
-      });
-    }
-
-    const authError = verifyToken_(payload && payload.token);
-    if (authError) {
-      return jsonResponse_(authError);
-    }
-
     const sheet = ensureTransactionsSheet_();
     const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone() || 'Asia/Taipei';
     const syncTime = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd HH:mm:ss');

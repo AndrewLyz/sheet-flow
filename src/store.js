@@ -32,6 +32,8 @@ import {
   sanitizeOptionalList,
   sanitizeMerchantNotesMap,
   sanitizeCategoryVisualsMap,
+  sanitizeBillingStartDay,
+  resolveBillingCycleRange,
   cloneNotesMap,
   filterAndSummarizeSearchTransactions,
   normalizeLedgerName,
@@ -109,6 +111,7 @@ export function createLedgerStore({
         budgets: {},
         quickTemplates: [],
         categoryVisuals: {},
+        billingStartDay: 1,
         updatedAt: '',
         dirty: false,
       };
@@ -129,6 +132,7 @@ export function createLedgerStore({
       budgets: sanitizeBudgetsMap(raw.budgets),
       quickTemplates: sanitizeQuickTemplates(raw.quickTemplates),
       categoryVisuals: sanitizeCategoryVisualsMap(raw.categoryVisuals),
+      billingStartDay: sanitizeBillingStartDay(raw.billingStartDay),
       updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
       dirty: Boolean(raw.dirty),
     };
@@ -151,6 +155,7 @@ export function createLedgerStore({
       budgets: sanitizeBudgetsMap(next.budgets),
       quickTemplates: sanitizeQuickTemplates(next.quickTemplates),
       categoryVisuals: sanitizeCategoryVisualsMap(next.categoryVisuals),
+      billingStartDay: sanitizeBillingStartDay(next.billingStartDay),
       updatedAt: typeof next.updatedAt === 'string' ? next.updatedAt : '',
       dirty: Boolean(next.dirty),
     };
@@ -582,6 +587,10 @@ export function createLedgerStore({
       categoryVisuals: isPlainObject(remote.categoryVisuals)
         ? sanitizeCategoryVisualsMap(remote.categoryVisuals)
         : local.categoryVisuals,
+      billingStartDay:
+        remote.billingStartDay !== undefined
+          ? sanitizeBillingStartDay(remote.billingStartDay)
+          : local.billingStartDay,
       updatedAt: remoteUpdatedAt || local.updatedAt,
       dirty: false,
     };
@@ -1048,21 +1057,62 @@ export function createLedgerStore({
     };
   }
 
+  let cachedQueueRaw = null;
+  let cachedQueueArr = null;
+  let cachedRemoteRaw = null;
+  let cachedRemoteObj = null;
+
   function readQueue() {
+    let rawStr = null;
+    try {
+      rawStr = storage?.getItem?.(STORAGE_KEYS.queue) ?? null;
+    } catch {
+      rawStr = null;
+    }
+    if (rawStr !== null && rawStr === cachedQueueRaw && cachedQueueArr) {
+      return cachedQueueArr.map((item) => ({ ...item }));
+    }
     const raw = readJson(storage, STORAGE_KEYS.queue, []);
-    return Array.isArray(raw) ? raw.map(normalizeQueueItem) : [];
+    const normalized = Array.isArray(raw) ? raw.map(normalizeQueueItem) : [];
+    cachedQueueRaw = rawStr;
+    cachedQueueArr = normalized;
+    return normalized.map((item) => ({ ...item }));
   }
 
   function writeQueue(queue) {
+    cachedQueueRaw = null;
+    cachedQueueArr = null;
     writeJson(storage, STORAGE_KEYS.queue, queue);
   }
 
   function readRemoteCache() {
+    let rawStr = null;
+    try {
+      rawStr = storage?.getItem?.(STORAGE_KEYS.remoteCache) ?? null;
+    } catch {
+      rawStr = null;
+    }
+    if (rawStr !== null && rawStr === cachedRemoteRaw && cachedRemoteObj) {
+      const clone = {};
+      for (const [k, v] of Object.entries(cachedRemoteObj)) {
+        clone[k] = Array.isArray(v) ? v.slice() : v;
+      }
+      return clone;
+    }
     const raw = readJson(storage, STORAGE_KEYS.remoteCache, {});
-    return isPlainObject(raw) ? raw : {};
+    const valid = isPlainObject(raw) ? raw : {};
+    cachedRemoteRaw = rawStr;
+    cachedRemoteObj = valid;
+    const clone = {};
+    for (const [k, v] of Object.entries(valid)) {
+      clone[k] = Array.isArray(v) ? v.slice() : v;
+    }
+    return clone;
   }
 
   function writeRemoteCache(cache, keepMonths = []) {
+    cachedRemoteRaw = null;
+    cachedRemoteObj = null;
     const pruned = pruneRemoteCache(cache, {
       maxMonths: MAX_REMOTE_CACHE_MONTHS,
       keepMonths,
@@ -1918,7 +1968,27 @@ export function createLedgerStore({
     return filterAndSummarizeSearchTransactions(Array.from(byId.values()), options);
   }
 
+  function getBillingStartDay() {
+    return sanitizeBillingStartDay(getCatalogs().billingStartDay);
+  }
+
+  function setBillingStartDay(day) {
+    const clean = sanitizeBillingStartDay(day);
+    const catalogs = getCatalogs();
+    return saveCatalogsState({
+      ...catalogs,
+      billingStartDay: clean,
+      updatedAt: clock(),
+      dirty: true,
+    });
+  }
+
   function getMonthView(month, ledger = null) {
+    const day = getBillingStartDay();
+    if (day > 1) {
+      const range = resolveBillingCycleRange(month, day);
+      return buildPeriodView({ startDate: range.startDate, endDate: range.endDate }, ledger);
+    }
     return buildPeriodView({ month }, ledger);
   }
 
@@ -1986,6 +2056,8 @@ export function createLedgerStore({
     setPrivacyPrefs,
     getTheme,
     setTheme,
+    getBillingStartDay,
+    setBillingStartDay,
     getCatalogs,
     addCatalogItem,
     renameCatalogItem,

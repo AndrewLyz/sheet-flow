@@ -84,7 +84,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.15.3.0'));
+  assert.ok(html.includes('SheetFlow v0.15.4.0'));
   assert.ok(html.includes('id="edit-save-more-btn"'));
   assert.ok(html.includes('id="budget-sync-future-btn"'));
   assert.ok(html.includes('id="edit-budget-hint"'));
@@ -532,6 +532,10 @@ test('Slice 6: A3/A4 GAS CacheService, ES modules precache, and silent SW update
   assert.ok(gs.includes('SETTINGS_CACHE_KEY'));
   assert.ok(gs.includes('readCachedSettingsCatalogs_'));
   assert.ok(gs.includes('clearCachedSettingsCatalogs_'));
+  assert.ok(
+    gs.indexOf('verifyToken_(payload && payload.token)') < gs.indexOf('lock.tryLock(15000)'),
+    'doPost must verifyToken_ before acquiring ScriptLock',
+  );
 
   const css = readText('styles.css');
   assert.equal(css.includes('.sw-update-banner'), false, 'blocking SW update banner removed in Option B');

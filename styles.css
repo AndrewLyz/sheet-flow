@@ -1877,6 +1877,11 @@ button:active:not(:disabled) {
   transform: scaleY(1.04);
 }
 
+.is-static .analytics-bar-rect,
+.is-static .breakdown-fill {
+  animation: none !important;
+}
+
 .analytics-bar-tick {
   font-size: 9px;
   line-height: 1;
@@ -3007,26 +3012,53 @@ button:active:not(:disabled) {
 .meta-bar {
   flex-shrink: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr);
   gap: 6px;
   align-items: center;
   padding: 5px 8px;
   border-radius: 14px;
 }
 
+.meta-date-group {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.date-quick-btn {
+  flex-shrink: 0;
+  height: 34px;
+  padding: 0 8px;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-accent, var(--blue));
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-subtle, transparent);
+  white-space: nowrap;
+  transition: transform 120ms ease-out, opacity 120ms ease-out;
+}
+
+.date-quick-btn:active {
+  transform: scale(0.94);
+  opacity: 0.78;
+}
+
 .date-picker-btn {
-  width: 100%;
+  width: auto;
+  flex: 0 0 auto;
   min-width: 0;
   height: 34px;
-  padding: 0 9px;
+  padding: 0 8px;
   border-radius: 9px;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--text-primary);
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 6px;
+  gap: 5px;
 }
 
 .date-picker-icon {
@@ -3051,7 +3083,7 @@ button:active:not(:disabled) {
   height: 34px;
   padding: 0 9px;
   border-radius: 9px;
-  font-size: 15px;
+  font-size: 14.5px;
   font-weight: 600;
   color: var(--text-primary);
   display: flex;
@@ -5536,8 +5568,8 @@ html[data-theme="glass-flat"] {
   --bg-glass-pill: rgba(32, 32, 36, 0.78);
   --glass-clear-bg: linear-gradient(152deg, rgba(255, 255, 255, 0.15) 0%, rgba(255, 255, 255, 0.04) 52%, rgba(255, 255, 255, 0.09) 100%);
   --glass-island-bg: rgba(255, 255, 255, 0.068);
-  --glass-sheet-bg: linear-gradient(172deg, rgba(28, 28, 34, 0.78) 0%, rgba(16, 16, 22, 0.84) 100%);
-  --glass-popup-bg: linear-gradient(172deg, rgba(30, 30, 36, 0.80) 0%, rgba(16, 16, 22, 0.86) 100%);
+  --glass-sheet-bg: linear-gradient(172deg, rgba(24, 24, 30, 0.86) 0%, rgba(14, 14, 18, 0.92) 100%);
+  --glass-popup-bg: linear-gradient(172deg, rgba(26, 26, 32, 0.88) 0%, rgba(14, 14, 18, 0.94) 100%);
   --glass-popup-shadow: 0 20px 48px rgba(0, 0, 0, 0.50), inset 0 1px 0 rgba(255, 255, 255, 0.24);
   --glass-sheet-top-border: 1px solid rgba(255, 255, 255, 0.22);
   --glass-sheet-shadow: 0 -18px 46px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.24);
@@ -6402,6 +6434,10 @@ html[data-theme="paper-dark"] .quick-tpl-row {
 }
 
 /* ===== V8: Glass Theme Modal & Popover Uniformity ===== */
+html[data-theme="glass-flat"] .sheet-backdrop {
+  background: rgba(4, 4, 8, 0.62);
+}
+
 html[data-theme="glass-flat"] .sheet-panel,
 html[data-theme="glass-flat"] .cat-vis-panel,
 html[data-theme="glass-flat"] .batch-picker-panel {
@@ -6429,6 +6465,72 @@ html[data-theme="glass-flat"] .batch-action-bar {
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
+}
+
+/* ===== F6: Custom Billing Cycle ===== */
+.billing-cycle-badge {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: var(--bg-elevated, var(--bg-tertiary));
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.1));
+  white-space: nowrap;
+}
+
+.billing-cycle-badge[hidden] {
+  display: none;
+}
+
+.billing-day-stepper {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.billing-step-btn {
+  width: 40px;
+  height: 36px;
+  padding: 0;
+  font-size: 18px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.billing-start-day-label {
+  flex: 1;
+  text-align: center;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.billing-day-presets {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.billing-preset-btn {
+  height: 32px;
+  padding: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.billing-preset-btn.is-active {
+  background: var(--color-accent, var(--blue));
+  color: var(--badge-fg, #FAF8F4);
+  border-color: transparent;
 }
 
 .header-batch-btn {
