@@ -278,15 +278,19 @@
                   <button type="button" id="toggle-hide-expense" class="privacy-eye-btn" data-privacy-toggle="expense" aria-label="隱藏支出金額" aria-pressed="false"></button>
                 </div>
                 <strong id="summary-expense" class="hero-metric-val tabular">NT$ 0</strong>
-                <button type="button" id="ledger-budget-strip" class="ledger-budget-strip" hidden aria-label="檢視本月預算">
+                <button type="button" id="ledger-budget-strip" class="ledger-budget-strip" hidden aria-label="檢視本月預算" aria-expanded="false">
                   <span class="ledger-budget-meta">
                     <span id="ledger-budget-label">本月預算</span>
-                    <span id="ledger-budget-text" class="tabular"></span>
+                    <span class="ledger-budget-meta-right">
+                      <span id="ledger-budget-text" class="tabular"></span>
+                      <span id="ledger-budget-chevron" class="ledger-budget-chevron" hidden aria-hidden="true">▾</span>
+                    </span>
                   </span>
                   <span class="budget-progress-track is-thin" aria-hidden="true">
                     <span id="ledger-budget-fill" class="budget-progress-fill is-ok"></span>
                   </span>
                 </button>
+                <div id="ledger-budget-drawer" class="ledger-budget-drawer" hidden></div>
               </div>
               <div class="summary-subpills">
                 <div class="strip-cell lg-glass">
@@ -800,6 +804,7 @@
                     <button type="button" class="segmented-btn catalog-seg-btn" data-catalog-kind="merchants" role="tab" aria-selected="false">店家</button>
                   </div>
                   <form id="catalog-add-form" class="token-row" novalidate>
+                    <button type="button" id="catalog-add-visual-btn" class="catalog-add-visual-btn" hidden aria-label="自訂新分類圖示與顏色" title="自訂圖示與顏色"></button>
                     <input id="catalog-add-input" type="text" maxlength="20" class="text-input" placeholder="輸入新項目名稱…" autocomplete="off">
                     <button type="submit" id="catalog-add-btn" class="ios-secondary-chip">新增</button>
                   </form>
@@ -823,6 +828,17 @@
             </div>
 
             <div class="settings-pane" data-settings-pane="about">
+              <section class="inset-group export-group" aria-label="資料匯出">
+                <div class="settings-row">
+                  <span class="settings-label">資料匯出</span>
+                  <div class="export-btn-grid">
+                    <button type="button" id="export-csv-month-btn" class="ios-secondary-btn export-btn">匯出本月 CSV</button>
+                    <button type="button" id="export-csv-year-btn" class="ios-secondary-btn export-btn">匯出整年 CSV</button>
+                  </div>
+                  <p class="export-footnote">CSV 採 UTF-8 格式可直接以 Excel 開啟；所有帳本、分類、規則與交易明細皆同步備份於你的 Google Sheet。</p>
+                </div>
+              </section>
+
               <section class="inset-group">
                 <div class="settings-row">
                   <span class="settings-label">記帳原則與本機資料</span>
@@ -835,7 +851,7 @@
               </section>
 
               <div class="version-footer">
-                <p id="app-version" class="app-version">SheetFlow v0.15.1.0</p>
+                <p id="app-version" class="app-version">SheetFlow v0.15.2.0</p>
                 <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
               </div>
             </div>

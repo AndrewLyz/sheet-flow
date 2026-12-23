@@ -441,6 +441,12 @@ export function createLedgerStore({
     if (kind === 'paymentMethods' && getPrefs().lastPaymentMethod === oldName) {
       setLastPaymentMethod(nextName);
     }
+    if (kind === 'expenseCategories' && getPrefs().lastExpenseCategory === oldName) {
+      setLastCategory(TX_TYPE.expense, nextName);
+    }
+    if (kind === 'incomeCategories' && getPrefs().lastIncomeCategory === oldName) {
+      setLastCategory(TX_TYPE.income, nextName);
+    }
     if (kind === 'ledgers' && getPrefs().activeLedger === oldName) {
       setActiveLedger(nextName);
     }
@@ -961,6 +967,26 @@ export function createLedgerStore({
     writeJson(storage, STORAGE_KEYS.prefs, { ...prefs, lastPaymentMethod: method });
   }
 
+  function getLastCategory(type) {
+    const isIncome = type === TX_TYPE.income;
+    const prefs = getPrefs();
+    const catalogs = getCatalogs();
+    const list = isIncome ? catalogs.incomeCategories : catalogs.expenseCategories;
+    const saved = isIncome ? prefs.lastIncomeCategory : prefs.lastExpenseCategory;
+    if (saved && list.includes(saved)) return saved;
+    return list[0] || (isIncome ? INCOME_CATEGORIES[0] : EXPENSE_CATEGORIES[0]);
+  }
+
+  function setLastCategory(type, category) {
+    const isIncome = type === TX_TYPE.income;
+    const catalogs = getCatalogs();
+    const list = isIncome ? catalogs.incomeCategories : catalogs.expenseCategories;
+    if (!list.includes(category)) return;
+    const prefs = getPrefs();
+    const key = isIncome ? 'lastIncomeCategory' : 'lastExpenseCategory';
+    writeJson(storage, STORAGE_KEYS.prefs, { ...prefs, [key]: category });
+  }
+
   function normalizeThemeId(value) {
     if (value === 'paper-light' || value === 'paper-dark' || value === 'glass-flat') {
       return value;
@@ -1116,6 +1142,7 @@ export function createLedgerStore({
     writeQueue(queue);
     recordMerchant(valid.merchant, valid.note);
     setLastPaymentMethod(valid.paymentMethod);
+    setLastCategory(valid.type, valid.category);
     return { ...tx };
   }
 
@@ -1953,6 +1980,8 @@ export function createLedgerStore({
     hasLedgerTransactions,
     getLastPaymentMethod,
     setLastPaymentMethod,
+    getLastCategory,
+    setLastCategory,
     getPrivacyPrefs,
     setPrivacyPrefs,
     getTheme,

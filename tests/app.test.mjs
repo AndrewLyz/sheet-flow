@@ -7,6 +7,8 @@ import {
   resolveCategoryColor,
   getCategoryVisual,
   resolveDefaultCreateDate,
+  selectTopBudgetAlertCategories,
+  formatTransactionsToCsv,
 } from '../src/domain.js';
 import {
   EXPENSE_CATEGORIES,
@@ -5726,4 +5728,99 @@ test('Slice BK: U8 resolveDefaultCreateDate and P4 backoff + coalesced follow-up
   assert.equal(fetchCount, 2);
   assert.equal(store.getQueue().length, 0);
   assert.ok(tx1.id && tx2.id);
+});
+
+test('Slice BL: U10 last category, F8 top budget alerts, and F4 CSV export', () => {
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage });
+  const catalogs = store.getCatalogs();
+
+  // U10: defaults fall back to first category of each type
+  assert.equal(store.getLastCategory('支出'), catalogs.expenseCategories[0]);
+  assert.equal(store.getLastCategory('收入'), catalogs.incomeCategories[0]);
+
+  // addTransaction updates expense and income last categories independently
+  const expCat = catalogs.expenseCategories[1] || '交通';
+  const incCat = catalogs.incomeCategories[1] || catalogs.incomeCategories[0];
+  store.addTransaction({
+    date: '2026-12-24',
+    type: '支出',
+    category: expCat,
+    amount: 120,
+    paymentMethod: '現金',
+  });
+  store.addTransaction({
+    date: '2026-12-24',
+    type: '收入',
+    category: incCat,
+    amount: 500,
+    paymentMethod: '轉帳',
+  });
+  assert.equal(store.getLastCategory('支出'), expCat);
+  assert.equal(store.getLastCategory('收入'), incCat);
+
+  // Rename cascades to lastExpenseCategory
+  const renamedExpCat = `${expCat}V2`;
+  store.renameCatalogItem('expenseCategories', expCat, renamedExpCat);
+  assert.equal(store.getLastCategory('支出'), renamedExpCat);
+
+  // Delete falls back to first remaining expense category
+  store.deleteCatalogItem('expenseCategories', renamedExpCat);
+  assert.equal(
+    store.getLastCategory('支出'),
+    store.getCatalogs().expenseCategories[0],
+  );
+
+  // F8: selectTopBudgetAlertCategories filters hasLimit, sorts pct/spent desc, caps at 3
+  const topAlerts = selectTopBudgetAlertCategories(
+    {
+      categories: [
+        { category: '無上限', hasLimit: false, pct: 0, spent: 99999, limit: 0 },
+        { category: 'A', hasLimit: true, pct: 40, spent: 400, limit: 1000 },
+        { category: 'B', hasLimit: true, pct: 110, spent: 1100, limit: 1000 },
+        { category: 'C', hasLimit: true, pct: 85, spent: 1700, limit: 2000 },
+        { category: 'D', hasLimit: true, pct: 85, spent: 2550, limit: 3000 },
+      ],
+    },
+    3,
+  );
+  assert.deepEqual(
+    topAlerts.map((item) => item.category),
+    ['B', 'D', 'C'],
+  );
+  assert.deepEqual(selectTopBudgetAlertCategories(null, 3), []);
+
+  // F4: CSV has UTF-8 BOM, headers, and RFC-4180 escaping
+  const csv = formatTransactionsToCsv([
+    {
+      id: '1',
+      date: '2026-12-23',
+      type: '支出',
+      amount: 150,
+      category: '飲食',
+      paymentMethod: '現金',
+      ledger: '總帳本',
+      merchant: '便當, "老王"',
+      note: '加飯\n加蛋',
+      syncStatus: 'synced',
+    },
+    {
+      id: '2',
+      date: '2026-12-24',
+      type: '收入',
+      amount: 2000,
+      category: '獎金',
+      paymentMethod: '轉帳',
+      ledger: '總帳本',
+      merchant: '公司',
+      note: '',
+      syncStatus: 'pending',
+    },
+  ]);
+  assert.ok(csv.startsWith('\uFEFF'));
+  assert.ok(csv.includes('日期,類型,金額,分類,支付方式,帳本,店家,備註,同步狀態'));
+  assert.ok(csv.includes('"便當, ""老王"""'));
+  assert.ok(csv.includes('"加飯\n加蛋"'));
+  assert.ok(csv.includes('2026-12-24,收入,2000,獎金,轉帳,總帳本,公司,,待同步'));
+  assert.ok(csv.includes('已同步'));
 });

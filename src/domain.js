@@ -1680,5 +1680,70 @@ export function resolveDefaultCreateDate(selectedMonth, todayIso) {
 }
 
 /**
+ * 選出預算使用率最高的 Top N 分類（F8）。
+ * 僅納入有設定預算上限的分類（hasLimit === true）。
+ */
+export function selectTopBudgetAlertCategories(budgetModel, limit = 3) {
+  if (!budgetModel || !Array.isArray(budgetModel.categories)) return [];
+  const cap = Math.max(0, Math.floor(Number(limit) || 0));
+  if (cap === 0) return [];
+  return budgetModel.categories
+    .filter((item) => item && item.hasLimit === true)
+    .slice()
+    .sort((a, b) => {
+      if ((b.pct || 0) !== (a.pct || 0)) return (b.pct || 0) - (a.pct || 0);
+      if ((b.spent || 0) !== (a.spent || 0)) return (b.spent || 0) - (a.spent || 0);
+      return (b.limit || 0) - (a.limit || 0);
+    })
+    .slice(0, cap);
+}
+
+function escapeCsvCell(value) {
+  const str = String(value ?? '');
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+/**
+ * 將交易清單轉為帶 UTF-8 BOM 的 RFC-4180 CSV（F4）。
+ */
+export function formatTransactionsToCsv(transactions) {
+  const header = ['日期', '類型', '金額', '分類', '支付方式', '帳本', '店家', '備註', '同步狀態'];
+  const rows = (Array.isArray(transactions) ? transactions : [])
+    .filter(Boolean)
+    .slice()
+    .sort((a, b) => {
+      const dateCmp = String(b.date || '').localeCompare(String(a.date || ''));
+      if (dateCmp !== 0) return dateCmp;
+      return String(b.id || '').localeCompare(String(a.id || ''));
+    })
+    .map((tx) => {
+      const typeLabel = tx.type === TX_TYPE.income ? '收入' : '支出';
+      const syncLabel =
+        tx.syncStatus === SYNC_STATUS.synced
+          ? '已同步'
+          : tx.syncStatus === SYNC_STATUS.failed
+          ? '同步失敗'
+          : '待同步';
+      return [
+        tx.date || '',
+        typeLabel,
+        Math.round(Number(tx.amount) || 0),
+        tx.category || '',
+        tx.paymentMethod || '',
+        tx.ledger || MASTER_LEDGER_NAME,
+        tx.merchant || '',
+        tx.note || '',
+        syncLabel,
+      ]
+        .map(escapeCsvCell)
+        .join(',');
+    });
+  return `\uFEFF${[header.map(escapeCsvCell).join(','), ...rows].join('\r\n')}`;
+}
+
+/**
  * 帳本狀態、BYOC 設定與本機離線佇列管理模組。
  */

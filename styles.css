@@ -6203,6 +6203,204 @@ html[data-theme="paper-dark"] .quick-tpl-row {
   font-size: 14px;
 }
 
+/* ===== U9: Inline New Category Icon/Color Trigger ===== */
+.catalog-add-visual-btn {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  border-radius: 10px;
+  background: var(--badge-color, var(--blue));
+  color: var(--badge-fg, #FAF8F4);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  transition: transform 120ms ease-out, filter 120ms ease-out;
+}
+
+.catalog-add-visual-btn[hidden] {
+  display: none;
+}
+
+.catalog-add-visual-btn svg {
+  width: 18px;
+  height: 18px;
+}
+
+.catalog-add-visual-btn:active {
+  transform: scale(0.94);
+  filter: brightness(0.94);
+}
+
+/* ===== F8: Expandable Top-3 Budget Alert Drawer ===== */
+.ledger-budget-meta-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.ledger-budget-chevron {
+  display: inline-block;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--text-muted, var(--text-secondary));
+  transition: transform 180ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.ledger-budget-chevron[hidden] {
+  display: none;
+}
+
+.ledger-budget-strip.is-expanded .ledger-budget-chevron {
+  transform: rotate(180deg);
+}
+
+.ledger-budget-drawer {
+  margin-top: 8px;
+  padding: 10px 10px 8px;
+  border-radius: 12px;
+  background: var(--bg-elevated, var(--bg-tertiary));
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.1));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  animation: fadeSlideDown 180ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.ledger-budget-drawer[hidden] {
+  display: none;
+}
+
+@keyframes fadeSlideDown {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ledger-budget-alert-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 4px 2px;
+  text-align: left;
+  border-radius: 8px;
+  transition: transform 120ms ease-out, opacity 120ms ease-out;
+}
+
+.ledger-budget-alert-row:active {
+  transform: scale(0.985);
+  opacity: 0.8;
+}
+
+.ledger-budget-alert-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.ledger-budget-alert-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ledger-budget-alert-badge {
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  border-radius: 6px;
+  background: var(--badge-color, var(--blue));
+  color: var(--badge-fg, #FAF8F4);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ledger-budget-alert-badge svg {
+  width: 13px;
+  height: 13px;
+}
+
+.ledger-budget-alert-name {
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ledger-budget-alert-pct {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.ledger-budget-alert-rem {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.ledger-budget-alert-rem.is-warn {
+  color: var(--color-warning, #f5b942);
+}
+
+.ledger-budget-alert-rem.is-over {
+  color: var(--color-expense, #ff6961);
+}
+
+.ledger-budget-manage-btn {
+  align-self: flex-end;
+  padding: 4px 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--color-accent, var(--blue));
+  border-radius: 6px;
+  transition: transform 120ms ease-out, opacity 120ms ease-out;
+}
+
+.ledger-budget-manage-btn:active {
+  transform: scale(0.96);
+  opacity: 0.78;
+}
+
+/* ===== F4: CSV Export ===== */
+.export-btn-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.export-btn {
+  height: 40px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.export-btn:disabled {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.export-footnote {
+  margin: 8px 0 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-muted, var(--text-secondary));
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

@@ -89,7 +89,7 @@ export {
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.15.1.0';
+export const APP_VERSION = '0.15.2.0';
 import {
   MASKED_AMOUNT,
   EXPENSE_CATEGORIES,
@@ -114,6 +114,8 @@ import {
   groupTransactionsByDate,
   formatLocalDate,
   resolveDefaultCreateDate,
+  selectTopBudgetAlertCategories,
+  formatTransactionsToCsv,
   formatCurrency,
   resolveYearMonth,
   shiftYearMonth,
@@ -187,6 +189,8 @@ export {
   groupTransactionsByDate,
   formatLocalDate,
   resolveDefaultCreateDate,
+  selectTopBudgetAlertCategories,
+  formatTransactionsToCsv,
   formatCurrency,
   resolveYearMonth,
   shiftYearMonth,
@@ -1649,6 +1653,8 @@ function initBrowserApp() {
     currentPage: 0,
     dirtyPages: { ledger: false, analytics: false, budget: false },
     budgetExpandedCat: null,
+    ledgerBudgetExpanded: false,
+    ledgerBudgetHasAlerts: false,
     selectedMonth: formatLocalDate(new Date()).slice(0, 7),
     activeLedger: store.getActiveLedger(),
     ledgerPopoverOpen: false,
@@ -1667,6 +1673,7 @@ function initBrowserApp() {
     syncedYears: new Set(),
     inflightYears: new Set(),
     catalogTab: 'ledgers',
+    pendingNewCategoryVisual: { icon: '', color: '' },
     editingCatalogName: null,
     selectedMerchantForNotes: null,
     editingMerchantNote: null,
@@ -1760,6 +1767,8 @@ function initBrowserApp() {
     ledgerBudgetStrip: document.getElementById('ledger-budget-strip'),
     ledgerBudgetLabel: document.getElementById('ledger-budget-label'),
     ledgerBudgetText: document.getElementById('ledger-budget-text'),
+    ledgerBudgetChevron: document.getElementById('ledger-budget-chevron'),
+    ledgerBudgetDrawer: document.getElementById('ledger-budget-drawer'),
     ledgerBudgetFill: document.getElementById('ledger-budget-fill'),
     budgetHeroSource: document.getElementById('budget-hero-source'),
     budgetEditBtn: document.getElementById('budget-edit-btn'),
@@ -1925,6 +1934,7 @@ function initBrowserApp() {
     catalogSeg: document.getElementById('catalog-seg'),
     catalogSegBtns: Array.from(document.querySelectorAll('.catalog-seg-btn')),
     catalogAddForm: document.getElementById('catalog-add-form'),
+    catalogAddVisualBtn: document.getElementById('catalog-add-visual-btn'),
     catalogAddInput: document.getElementById('catalog-add-input'),
     catalogItemsList: document.getElementById('catalog-items-list'),
     recurringSummaryText: document.getElementById('recurring-summary-text'),
@@ -1958,6 +1968,8 @@ function initBrowserApp() {
     recurringFormError: document.getElementById('recurring-form-error'),
     recurringDeleteBtn: document.getElementById('recurring-delete-btn'),
     checkUpdateBtn: document.getElementById('check-update-btn'),
+    exportCsvMonthBtn: document.getElementById('export-csv-month-btn'),
+    exportCsvYearBtn: document.getElementById('export-csv-year-btn'),
     appVersion: document.getElementById('app-version'),
     confirmModal: document.getElementById('confirm-modal'),
     confirmTitle: document.getElementById('confirm-title'),
@@ -3307,6 +3319,7 @@ function initBrowserApp() {
         closeLedgerPopover();
         if (ledgerName !== state.activeLedger) {
           state.activeLedger = store.setActiveLedger(ledgerName);
+          state.ledgerBudgetExpanded = false;
           resetAnalyticsSelections();
           renderAll({ animateCurrency: true });
         }
@@ -3725,9 +3738,22 @@ function initBrowserApp() {
     const model = getCurrentBudgetModel(view);
     if (!model.hasBudget) {
       els.ledgerBudgetStrip.hidden = true;
+      state.ledgerBudgetExpanded = false;
+      state.ledgerBudgetHasAlerts = false;
+      if (els.ledgerBudgetDrawer) els.ledgerBudgetDrawer.hidden = true;
       return;
     }
     els.ledgerBudgetStrip.hidden = false;
+    const topAlerts = selectTopBudgetAlertCategories(model, 3);
+    state.ledgerBudgetHasAlerts = topAlerts.length > 0;
+    if (!state.ledgerBudgetHasAlerts) {
+      state.ledgerBudgetExpanded = false;
+    }
+    els.ledgerBudgetStrip.classList.toggle('is-expanded', state.ledgerBudgetExpanded);
+    els.ledgerBudgetStrip.setAttribute('aria-expanded', String(state.ledgerBudgetExpanded));
+    if (els.ledgerBudgetChevron) {
+      els.ledgerBudgetChevron.hidden = !state.ledgerBudgetHasAlerts;
+    }
     const paceHint = formatLedgerPaceHint({
       hasBudget: true,
       remaining: model.remaining,
@@ -3759,6 +3785,61 @@ function initBrowserApp() {
       els.ledgerBudgetFill.style.width = `${Math.max(0, Math.min(100, model.pct))}%`;
       if (animate) {
         triggerTransientClass(els.ledgerBudgetFill, 'is-animated', 520);
+      }
+    }
+    if (els.ledgerBudgetDrawer) {
+      if (!state.ledgerBudgetExpanded || topAlerts.length === 0) {
+        els.ledgerBudgetDrawer.hidden = true;
+        els.ledgerBudgetDrawer.replaceChildren();
+      } else {
+        const activeTheme = getActiveTheme();
+        const catVisuals = store.getCatalogs().categoryVisuals;
+        els.ledgerBudgetDrawer.replaceChildren();
+        for (const item of topAlerts) {
+          const row = createEl('button', 'ledger-budget-alert-row');
+          row.type = 'button';
+          row.addEventListener('click', () => switchTab('budget'));
+
+          const head = createEl('div', 'ledger-budget-alert-head');
+          const left = createEl('span', 'ledger-budget-alert-left');
+          const vis = getCategoryVisual(item.category, activeTheme, catVisuals);
+          const badge = createEl('span', 'ledger-budget-alert-badge');
+          badge.style.backgroundColor = vis.color;
+          badge.style.setProperty('--badge-color', vis.color);
+          badge.innerHTML = vis.svg;
+          left.appendChild(badge);
+          left.appendChild(createEl('span', 'ledger-budget-alert-name', item.category));
+          left.appendChild(createEl('span', 'ledger-budget-alert-pct tabular', `${item.pct}%`));
+
+          const remText = state.privacy.hideExpense
+            ? item.remaining < 0
+              ? `超支 ${MASKED_AMOUNT}`
+              : `剩 ${MASKED_AMOUNT}`
+            : item.remaining < 0
+            ? `超支 $${formatCurrency(Math.abs(item.remaining))}`
+            : `剩 $${formatCurrency(item.remaining)}`;
+          const rem = createEl(
+            'span',
+            `ledger-budget-alert-rem tabular${
+              item.severity === 'over' ? ' is-over' : item.severity === 'warn' ? ' is-warn' : ''
+            }`,
+            remText,
+          );
+          head.append(left, rem);
+
+          const track = createEl('span', 'budget-progress-track is-thin');
+          const fill = createEl('span', `budget-progress-fill is-${item.severity}`);
+          fill.style.width = `${Math.max(0, Math.min(100, item.pct))}%`;
+          track.appendChild(fill);
+
+          row.append(head, track);
+          els.ledgerBudgetDrawer.appendChild(row);
+        }
+        const manageBtn = createEl('button', 'ledger-budget-manage-btn', '管理預算 →');
+        manageBtn.type = 'button';
+        manageBtn.addEventListener('click', () => switchTab('budget'));
+        els.ledgerBudgetDrawer.appendChild(manageBtn);
+        els.ledgerBudgetDrawer.hidden = false;
       }
     }
   }
@@ -4142,12 +4223,11 @@ function initBrowserApp() {
   function setEditorType(nextType) {
     const resolved = nextType === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
     if (resolved !== state.sheetType) {
-      const catalogs = store.getCatalogs();
       state.sheetType = resolved;
-      state.sheetCategory =
-        resolved === TX_TYPE.income
-          ? catalogs.incomeCategories[0] || INCOME_CATEGORIES[0]
-          : catalogs.expenseCategories[0] || EXPENSE_CATEGORIES[0];
+      state.sheetCategory = store.getLastCategory(resolved);
+      if (!state.editingTx) {
+        state.sheetCategoryTouched = false;
+      }
     }
     renderEditorSheet();
   }
@@ -4775,7 +4855,7 @@ function initBrowserApp() {
     state.editingTx = null;
     state.sheetLedger = state.activeLedger;
     state.sheetType = TX_TYPE.expense;
-    state.sheetCategory = catalogs.expenseCategories[0] || EXPENSE_CATEGORIES[0];
+    state.sheetCategory = store.getLastCategory(TX_TYPE.expense);
     state.sheetPayment = catalogs.paymentMethods.includes(lastPay)
       ? lastPay
       : catalogs.paymentMethods[0] || PAYMENT_METHODS[0];
@@ -4987,6 +5067,29 @@ function initBrowserApp() {
     }
   }
 
+  function renderCatalogAddVisualPreview() {
+    if (!els.catalogAddVisualBtn) return;
+    const isCatTab =
+      state.catalogTab === 'expenseCategories' || state.catalogTab === 'incomeCategories';
+    els.catalogAddVisualBtn.hidden = !isCatTab;
+    if (!isCatTab) return;
+    const previewName = (els.catalogAddInput?.value || '').trim() || '新分類';
+    const pending = state.pendingNewCategoryVisual || { icon: '', color: '' };
+    const tempVisuals =
+      pending.icon || pending.color
+        ? {
+            [previewName]: {
+              ...(pending.icon ? { icon: pending.icon } : {}),
+              ...(pending.color ? { color: pending.color } : {}),
+            },
+          }
+        : null;
+    const vis = getCategoryVisual(previewName, getActiveTheme(), tempVisuals);
+    els.catalogAddVisualBtn.style.backgroundColor = vis.color;
+    els.catalogAddVisualBtn.style.setProperty('--badge-color', vis.color);
+    els.catalogAddVisualBtn.innerHTML = vis.svg;
+  }
+
   /* ===== Settings Sheet & Custom Catalog Manager ===== */
   function renderCatalogManager() {
     if (!els.catalogSeg || !els.catalogItemsList) return;
@@ -5001,6 +5104,7 @@ function initBrowserApp() {
 
     const isMerchantsTab = state.catalogTab === 'merchants';
     const isLedgersTab = state.catalogTab === 'ledgers';
+    renderCatalogAddVisualPreview();
     els.catalogItemsList.replaceChildren();
     if (isMerchantsTab && state.selectedMerchantForNotes) {
       renderMerchantNotesSubView(state.selectedMerchantForNotes);
@@ -5364,6 +5468,7 @@ function initBrowserApp() {
     const nextTab = CATALOG_TAB_ORDER[idx] || 'ledgers';
     if (state.catalogTab !== nextTab) {
       state.catalogTab = nextTab;
+      state.pendingNewCategoryVisual = { icon: '', color: '' };
       state.editingCatalogName = null;
       state.selectedMerchantForNotes = null;
       state.editingMerchantNote = null;
@@ -6549,6 +6654,7 @@ function initBrowserApp() {
     const prevYear = state.selectedMonth.slice(0, 4);
     const nextYear = String(nextMonth).slice(0, 4);
     state.selectedMonth = nextMonth;
+    state.ledgerBudgetExpanded = false;
     resetAnalyticsSelections();
     renderAll({
       animateDirection: dir,
@@ -7643,6 +7749,7 @@ function initBrowserApp() {
   let catVisTargetName = '';
   let catVisDraftIcon = '';
   let catVisDraftColor = '';
+  let catVisMode = 'edit'; // 'edit' | 'create'
 
   function updateCatVisPreview() {
     if (!catVisPreviewBadge || !catVisTargetName) return;
@@ -7760,10 +7867,14 @@ function initBrowserApp() {
     }
   }
 
-  function openCategoryVisualModal(categoryName) {
+  function openCategoryVisualModal(categoryName, mode = 'edit') {
     if (!catVisModal || !categoryName) return;
+    catVisMode = mode === 'create' ? 'create' : 'edit';
     catVisTargetName = categoryName;
-    const existing = store.getCatalogs().categoryVisuals?.[categoryName] || {};
+    const existing =
+      catVisMode === 'create'
+        ? state.pendingNewCategoryVisual || {}
+        : store.getCatalogs().categoryVisuals?.[categoryName] || {};
     catVisDraftIcon = existing.icon || '';
     catVisDraftColor = existing.color || '';
     renderCategoryVisualModal();
@@ -7774,6 +7885,7 @@ function initBrowserApp() {
     if (!catVisModal) return;
     catVisModal.hidden = true;
     catVisTargetName = '';
+    catVisMode = 'edit';
   }
 
   if (catVisCancelBtn) catVisCancelBtn.addEventListener('click', closeCategoryVisualModal);
@@ -7785,28 +7897,47 @@ function initBrowserApp() {
   if (catVisResetBtn) {
     catVisResetBtn.addEventListener('click', () => {
       if (!catVisTargetName) return;
-      store.resetCategoryVisual(catVisTargetName);
-      closeCategoryVisualModal();
-      renderCatalogManager();
-      renderAll();
-      if (!els.editModal.hidden) renderEditorSheet();
-      showToast('已還原預設圖示與顏色');
-      void runBackgroundSync();
+      catVisDraftIcon = '';
+      catVisDraftColor = '';
+      renderCategoryVisualModal();
     });
   }
   if (catVisSaveBtn) {
     catVisSaveBtn.addEventListener('click', () => {
       if (!catVisTargetName) return;
-      store.setCategoryVisual(catVisTargetName, {
-        icon: catVisDraftIcon,
-        color: catVisDraftColor,
-      });
+      const isDefaultDraft = !catVisDraftIcon && !catVisDraftColor;
+      if (catVisMode === 'create') {
+        state.pendingNewCategoryVisual = {
+          icon: catVisDraftIcon,
+          color: catVisDraftColor,
+        };
+        closeCategoryVisualModal();
+        renderCatalogAddVisualPreview();
+        showToast(
+          isDefaultDraft
+            ? '已選用預設圖示與顏色'
+            : '已套用新分類圖示與顏色，按「新增」儲存',
+        );
+        return;
+      }
       const savedName = catVisTargetName;
+      if (isDefaultDraft) {
+        store.resetCategoryVisual(savedName);
+      } else {
+        store.setCategoryVisual(savedName, {
+          icon: catVisDraftIcon,
+          color: catVisDraftColor,
+        });
+      }
       closeCategoryVisualModal();
       renderCatalogManager();
       renderAll();
       if (!els.editModal.hidden) renderEditorSheet();
-      showToast(`已更新「${savedName}」圖示與顏色`);
+      showToast(
+        isDefaultDraft
+          ? `已還原「${savedName}」預設圖示與顏色`
+          : `已更新「${savedName}」圖示與顏色`,
+      );
       void runBackgroundSync();
     });
   }
@@ -8065,6 +8196,19 @@ function initBrowserApp() {
     });
   }
 
+  if (els.catalogAddVisualBtn) {
+    els.catalogAddVisualBtn.addEventListener('click', () => {
+      const previewName = (els.catalogAddInput?.value || '').trim() || '新分類';
+      openCategoryVisualModal(previewName, 'create');
+    });
+  }
+
+  if (els.catalogAddInput) {
+    els.catalogAddInput.addEventListener('input', () => {
+      renderCatalogAddVisualPreview();
+    });
+  }
+
   if (els.catalogAddForm) {
     els.catalogAddForm.addEventListener('submit', (e) => {
       e.preventDefault();
@@ -8082,7 +8226,15 @@ function initBrowserApp() {
         if (state.catalogTab === 'merchants') {
           store.addMerchantHistory(val);
         } else {
-          store.addCatalogItem(state.catalogTab, val);
+          const trimmed = val.trim();
+          store.addCatalogItem(state.catalogTab, trimmed);
+          if (
+            (state.catalogTab === 'expenseCategories' || state.catalogTab === 'incomeCategories') &&
+            (state.pendingNewCategoryVisual.icon || state.pendingNewCategoryVisual.color)
+          ) {
+            store.setCategoryVisual(trimmed, state.pendingNewCategoryVisual);
+          }
+          state.pendingNewCategoryVisual = { icon: '', color: '' };
         }
         if (els.catalogAddInput) els.catalogAddInput.value = '';
         renderCatalogManager();
@@ -8311,7 +8463,73 @@ function initBrowserApp() {
     );
   }
   if (els.ledgerBudgetStrip) {
-    els.ledgerBudgetStrip.addEventListener('click', () => switchTab('budget'));
+    els.ledgerBudgetStrip.addEventListener('click', () => {
+      if (state.ledgerBudgetHasAlerts) {
+        triggerHaptic('selection');
+        state.ledgerBudgetExpanded = !state.ledgerBudgetExpanded;
+        renderLedgerBudgetStrip(store.getMonthView(state.selectedMonth, state.activeLedger));
+        return;
+      }
+      switchTab('budget');
+    });
+  }
+
+  function triggerFileDownload(filename, content, mimeType) {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  if (els.exportCsvMonthBtn) {
+    els.exportCsvMonthBtn.addEventListener('click', () => {
+      const view = store.getMonthView(state.selectedMonth, state.activeLedger);
+      const txs = view.transactions || [];
+      if (txs.length === 0) {
+        showToast('本月尚無紀錄可匯出');
+        return;
+      }
+      const csv = formatTransactionsToCsv(txs);
+      triggerFileDownload(`SheetFlow-${state.selectedMonth}.csv`, csv, 'text/csv;charset=utf-8;');
+      triggerHaptic('success');
+      showToast(`已匯出本月 ${txs.length} 筆 CSV`);
+    });
+  }
+
+  if (els.exportCsvYearBtn) {
+    els.exportCsvYearBtn.addEventListener('click', async () => {
+      const year = state.selectedMonth.slice(0, 4);
+      const btn = els.exportCsvYearBtn;
+      const prevText = btn.textContent;
+      if (store.hasValidConfig() && !state.syncedYears.has(year)) {
+        btn.disabled = true;
+        btn.textContent = '載入年度中…';
+        try {
+          const yrRes = await syncEngine.refreshYear(year);
+          if (yrRes.ok) state.syncedYears.add(year);
+        } catch {
+          // 離線或失敗時仍以本機快取匯出
+        } finally {
+          btn.disabled = false;
+          btn.textContent = prevText;
+        }
+      }
+      const view = store.getYearView(year, state.activeLedger);
+      const txs = view.transactions || [];
+      if (txs.length === 0) {
+        showToast(`${year} 年尚無紀錄可匯出`);
+        return;
+      }
+      const csv = formatTransactionsToCsv(txs);
+      triggerFileDownload(`SheetFlow-${year}.csv`, csv, 'text/csv;charset=utf-8;');
+      triggerHaptic('success');
+      showToast(`已匯出 ${year} 年 ${txs.length} 筆 CSV`);
+    });
   }
   if (els.budgetEditBtn) {
     els.budgetEditBtn.addEventListener('click', openBudgetModal);
@@ -8524,6 +8742,7 @@ function initBrowserApp() {
     }
     if (rerender) {
       renderAll();
+      renderCatalogAddVisualPreview();
       paintDroplet();
     }
   }
