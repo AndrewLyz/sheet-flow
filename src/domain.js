@@ -128,17 +128,351 @@ export const CUSTOM_BADGE_PALETTE = Object.freeze([
   '#D65047',
 ]);
 
-export function getCategoryVisual(category) {
-  const name = String(category || '其他').trim();
-  if (CATEGORY_VISUALS[name]) return CATEGORY_VISUALS[name];
-  let hash = 0;
-  for (let i = 0; i < name.length; i += 1) {
-    hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+export const MUJI_CATEGORY_COLORS = Object.freeze({
+  飲食: '#B86544',
+  餐飲: '#B86544',
+  交通: '#5A7388',
+  居住日用: '#5E8068',
+  居家: '#5E8068',
+  日用: '#658684',
+  運動娛樂: '#876E88',
+  娛樂: '#876E88',
+  個人打理: '#A66570',
+  購物: '#A66570',
+  醫療: '#B5625A',
+  固定與其他: '#847D74',
+  薪資: '#5E8068',
+  獎金: '#A67332',
+  投資: '#5A7388',
+  副業: '#658684',
+  其他: '#847D74',
+});
+
+export const MUJI_CUSTOM_BADGE_PALETTE = Object.freeze([
+  '#B86544',
+  '#5A7388',
+  '#5E8068',
+  '#658684',
+  '#876E88',
+  '#A66570',
+  '#B5625A',
+  '#847D74',
+]);
+
+export const CATEGORY_ICON_LIBRARY = Object.freeze({
+  // 食 (4)
+  utensils: {
+    id: 'utensils',
+    label: '餐飲',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/></svg>',
+  },
+  coffee: {
+    id: 'coffee',
+    label: '飲品咖啡',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><line x1="6" y1="2" x2="6" y2="4"/><line x1="10" y1="2" x2="10" y2="4"/><line x1="14" y1="2" x2="14" y2="4"/></svg>',
+  },
+  cake: {
+    id: 'cake',
+    label: '甜點下午茶',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-8a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8"/><path d="M4 16s.5-1 2-1 2.5 2 4 2 2.5-2 4-2 2.5 2 4 2 2-1 2-1"/><path d="M2 21h20"/><path d="M7 8v3"/><path d="M12 8v3"/><path d="M17 8v3"/><path d="M7 4h.01"/><path d="M12 4h.01"/><path d="M17 4h.01"/></svg>',
+  },
+  wine: {
+    id: 'wine',
+    label: '聚餐交際',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 22h8"/><path d="M12 15v7"/><path d="M7 2h10l-1 7a4 4 0 0 1-8 0L7 2z"/></svg>',
+  },
+  // 行 (5)
+  bus: {
+    id: 'bus',
+    label: '交通',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="14" rx="3"/><path d="M4 11h16"/><path d="M8 20l2-3"/><path d="M16 20l-2-3"/><circle cx="8" cy="14" r="1"/><circle cx="16" cy="14" r="1"/></svg>',
+  },
+  car: {
+    id: 'car',
+    label: '汽車停車',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 16H9m10 0h3v-3.15a1 1 0 0 0-.84-.99L16 11l-2.7-3.6a1 1 0 0 0-.8-.4H5.24a2 2 0 0 0-1.8 1.1l-.8 1.63A6 6 0 0 0 2 12.42V16h2"/><circle cx="6.5" cy="16.5" r="2.5"/><circle cx="16.5" cy="16.5" r="2.5"/></svg>',
+  },
+  bike: {
+    id: 'bike',
+    label: '機車單車',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="18.5" cy="17.5" r="3.5"/><path d="M15 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm-3 11.5V14l-3-3 4-3 2 3h2"/></svg>',
+  },
+  fuel: {
+    id: 'fuel',
+    label: '油資',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 22V6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16"/><path d="M3 10h12"/><path d="M15 8h2a2 2 0 0 1 2 2v7a1 1 0 0 0 2 0v-5l-3-3"/><line x1="2" y1="22" x2="16" y2="22"/></svg>',
+  },
+  plane: {
+    id: 'plane',
+    label: '旅遊',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.8 19.2L16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg>',
+  },
+  // 住 (5)
+  home: {
+    id: 'home',
+    label: '居家',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg>',
+  },
+  bolt: {
+    id: 'bolt',
+    label: '電費',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 4 14 12 14 11 22 20 10 12 10 13 2"/></svg>',
+  },
+  droplet: {
+    id: 'droplet',
+    label: '水費',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>',
+  },
+  wifi: {
+    id: 'wifi',
+    label: '網路電信',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>',
+  },
+  wrench: {
+    id: 'wrench',
+    label: '修繕保養',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>',
+  },
+  // 購／健 (7)
+  cart: {
+    id: 'cart',
+    label: '超市採買',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="20" r="1.4"/><circle cx="18" cy="20" r="1.4"/><path d="M2 3h3l2.4 11.4a1.5 1.5 0 0 0 1.5 1.2h9.3a1.5 1.5 0 0 0 1.5-1.1L21 7H6"/></svg>',
+  },
+  bag: {
+    id: 'bag',
+    label: '購物',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 7h12l1 13H5L6 7z"/><path d="M9 7a3 3 0 0 1 6 0"/></svg>',
+  },
+  shirt: {
+    id: 'shirt',
+    label: '服飾',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.38 3.46L16 2a4 4 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.47a1 1 0 0 0 .99.84H6v10c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.47a2 2 0 0 0-1.34-2.23z"/></svg>',
+  },
+  sparkles: {
+    id: 'sparkles',
+    label: '美妝保養',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3z"/><path d="M19 3v4"/><path d="M21 5h-4"/></svg>',
+  },
+  heart: {
+    id: 'heart',
+    label: '醫療健康',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.5-8.5-9A5 5 0 0 1 12 6a5 5 0 0 1 8.5 5c-1.5 4.5-8.5 9-8.5 9z"/></svg>',
+  },
+  pill: {
+    id: 'pill',
+    label: '藥品保健',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 20.5l10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7z"/><line x1="8.5" y1="8.5" x2="15.5" y2="15.5"/></svg>',
+  },
+  baby: {
+    id: 'baby',
+    label: '育兒',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="9.5" cy="10.5" r="0.8" fill="currentColor"/><circle cx="14.5" cy="10.5" r="0.8" fill="currentColor"/><path d="M9 15c.8.9 1.9 1.4 3 1.4s2.2-.5 3-1.4"/></svg>',
+  },
+  // 樂／學 (7)
+  dumbbell: {
+    id: 'dumbbell',
+    label: '運動健身',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 6.5v11"/><path d="M17.5 6.5v11"/><path d="M3.5 9.5v5"/><path d="M20.5 9.5v5"/><line x1="6.5" y1="12" x2="17.5" y2="12"/></svg>',
+  },
+  ticket: {
+    id: 'ticket',
+    label: '娛樂票券',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2a3 3 0 0 0 0 6v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a3 3 0 0 0 0-6z"/></svg>',
+  },
+  gamepad: {
+    id: 'gamepad',
+    label: '遊戲',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" y1="12" x2="10" y2="12"/><line x1="8" y1="10" x2="8" y2="14"/><circle cx="15" cy="13" r="0.8" fill="currentColor"/><circle cx="17.5" cy="11" r="0.8" fill="currentColor"/><rect x="2" y="6" width="20" height="12" rx="4"/></svg>',
+  },
+  music: {
+    id: 'music',
+    label: '音樂串流',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>',
+  },
+  paw: {
+    id: 'paw',
+    label: '寵物',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7" cy="9" r="1.8"/><circle cx="11.5" cy="5.5" r="1.8"/><circle cx="16.5" cy="7.5" r="1.8"/><path d="M12 11.5c-3 0-5.5 2.5-5.5 5a2.5 2.5 0 0 0 2.5 2.5c1 0 2-.5 3-.5s2 .5 3 .5a2.5 2.5 0 0 0 2.5-2.5c0-2.5-2.5-5-5.5-5z"/></svg>',
+  },
+  book: {
+    id: 'book',
+    label: '閱讀書籍',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>',
+  },
+  graduation: {
+    id: 'graduation',
+    label: '進修課程',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 10L12 5 2 10l10 5 10-5z"/><path d="M6 12v5c3 2.5 9 2.5 12 0v-5"/></svg>',
+  },
+  // 數／禮 (2)
+  laptop: {
+    id: 'laptop',
+    label: '3C 數位',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><line x1="2" y1="20" x2="22" y2="20"/></svg>',
+  },
+  gift: {
+    id: 'gift',
+    label: '禮物',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M5 12v8h14v-8"/><path d="M12 8v12"/><path d="M12 8H7.5a2.5 2.5 0 0 1 0-5C11 3 12 8 12 8z"/><path d="M12 8h4.5a2.5 2.5 0 0 0 0-5C13 3 12 8 12 8z"/></svg>',
+  },
+  // 財／收 (10)
+  wallet: {
+    id: 'wallet',
+    label: '薪資',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="3"/><path d="M16 12.5h5"/></svg>',
+  },
+  award: {
+    id: 'award',
+    label: '獎金',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="9" r="6"/><path d="M8.5 14L7 22l5-3 5 3-1.5-8"/></svg>',
+  },
+  trend: {
+    id: 'trend',
+    label: '投資',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 17 9 11 13 15 21 7"/><polyline points="15 7 21 7 21 13"/></svg>',
+  },
+  zap: {
+    id: 'zap',
+    label: '副業',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M14.5 9.5c-.5-1-1.5-1.5-2.5-1.5-1.7 0-2.5.9-2.5 2s.8 1.7 2.5 2 2.5.9 2.5 2-1 2-2.5 2c-1.2 0-2.1-.6-2.6-1.5"/><line x1="12" y1="6.5" x2="12" y2="17.5"/></svg>',
+  },
+  card: {
+    id: 'card',
+    label: '信用卡',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2.5"/><line x1="2" y1="10" x2="22" y2="10"/></svg>',
+  },
+  bank: {
+    id: 'bank',
+    label: '銀行轉帳',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10l9-6 9 6"/><line x1="4" y1="10" x2="20" y2="10"/><line x1="6" y1="10" x2="6" y2="18"/><line x1="10" y1="10" x2="10" y2="18"/><line x1="14" y1="10" x2="14" y2="18"/><line x1="18" y1="10" x2="18" y2="18"/><line x1="3" y1="20" x2="21" y2="20"/></svg>',
+  },
+  briefcase: {
+    id: 'briefcase',
+    label: '工作商務',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>',
+  },
+  repeat: {
+    id: 'repeat',
+    label: '訂閱',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="17 2 21 6 17 10"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><polyline points="7 22 3 18 7 14"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>',
+  },
+  piggy: {
+    id: 'piggy',
+    label: '儲蓄',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 5c-1.5 0-2.8 1.4-3 2-3.5-1.5-11-.3-11 5 0 1.8 0 3 2 4.5V20h4v-2h3v2h4v-4c1-.5 1.7-1 2-2h2v-4h-2c0-1-.5-1.5-1-2V5z"/><circle cx="15" cy="11" r="1"/></svg>',
+  },
+  shield: {
+    id: 'shield',
+    label: '保險',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
+  },
+  // 其他 (2)
+  receipt: {
+    id: 'receipt',
+    label: '帳單稅費',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 3h16v18l-3-2-2.5 2L12 19l-2.5 2L7 19l-3 2V3z"/><line x1="8" y1="8" x2="16" y2="8"/><line x1="8" y1="12" x2="14" y2="12"/></svg>',
+  },
+  tag: {
+    id: 'tag',
+    label: '其他標籤',
+    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>',
+  },
+});
+
+export const CATEGORY_COLOR_PRESETS = Object.freeze([
+  Object.freeze({ id: '1', label: '赤陶磚橘', light: '#B86544', dark: '#AD6143', glass: '#DA8E31' }),
+  Object.freeze({ id: '2', label: '霧藍灰', light: '#5A7388', dark: '#587287', glass: '#3285D4' }),
+  Object.freeze({ id: '3', label: '鼠尾草綠', light: '#5E8068', dark: '#5A7D64', glass: '#3EC06F' }),
+  Object.freeze({ id: '4', label: '青灰綠', light: '#658684', dark: '#5F807E', glass: '#38A5BA' }),
+  Object.freeze({ id: '5', label: '藕荷灰紫', light: '#876E88', dark: '#816982', glass: '#A256D4' }),
+  Object.freeze({ id: '6', label: '乾燥玫瑰', light: '#A66570', dark: '#9E606B', glass: '#DC4768' }),
+  Object.freeze({ id: '7', label: '磚紅', light: '#B5625A', dark: '#AD5E56', glass: '#D65047' }),
+  Object.freeze({ id: '8', label: '暖石岩灰', light: '#847D74', dark: '#7D766D', glass: '#80848E' }),
+  Object.freeze({ id: '9', label: '暖赭琥珀', light: '#B58545', dark: '#A87B40', glass: '#E0A030' }),
+  Object.freeze({ id: '10', label: '橄欖苔綠', light: '#7B855B', dark: '#707A52', glass: '#6AB04C' }),
+  Object.freeze({ id: '11', label: '靛藍灰', light: '#636E8A', dark: '#5D6882', glass: '#5A58C8' }),
+  Object.freeze({ id: '12', label: '暖可可棕', light: '#8C6A58', dark: '#826251', glass: '#A47154' }),
+]);
+
+const CATEGORY_COLOR_PRESET_MAP = Object.freeze(
+  Object.fromEntries(CATEGORY_COLOR_PRESETS.map((p) => [p.id, p])),
+);
+
+export function resolveCategoryColor(colorToken, theme = 'glass-flat') {
+  const token = String(colorToken || '').trim();
+  if (!token) return null;
+  const preset = CATEGORY_COLOR_PRESET_MAP[token];
+  if (preset) {
+    if (theme === 'paper-dark') return preset.dark;
+    if (theme === 'paper-light') return preset.light;
+    return preset.glass;
   }
-  const color = CUSTOM_BADGE_PALETTE[hash % CUSTOM_BADGE_PALETTE.length];
+  if (/^#[0-9a-fA-F]{6}$/.test(token)) {
+    return token.toUpperCase();
+  }
+  return null;
+}
+
+export function sanitizeCategoryVisualsMap(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const result = {};
+  let count = 0;
+  for (const [rawKey, entry] of Object.entries(raw)) {
+    if (count >= 80) break;
+    const key = String(rawKey || '').trim().slice(0, 30);
+    if (!key || !entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const clean = {};
+    const iconId = String(entry.icon || '').trim();
+    if (iconId && CATEGORY_ICON_LIBRARY[iconId]) {
+      clean.icon = iconId;
+    }
+    const rawColor = String(entry.color || '').trim();
+    if (CATEGORY_COLOR_PRESET_MAP[rawColor]) {
+      clean.color = rawColor;
+    } else if (/^#[0-9a-fA-F]{6}$/.test(rawColor)) {
+      clean.color = rawColor.toUpperCase();
+    }
+    if (clean.icon || clean.color) {
+      result[key] = clean;
+      count += 1;
+    }
+  }
+  return result;
+}
+
+export function getCategoryVisual(category, theme = 'glass-flat', customVisuals = null) {
+  const name = String(category || '其他').trim();
+  const useMuji = theme === 'paper-light' || theme === 'paper-dark';
+  let base;
+  if (CATEGORY_VISUALS[name]) {
+    base = useMuji
+      ? {
+          color: MUJI_CATEGORY_COLORS[name] || CATEGORY_VISUALS[name].color,
+          svg: CATEGORY_VISUALS[name].svg,
+        }
+      : CATEGORY_VISUALS[name];
+  } else {
+    let hash = 0;
+    for (let i = 0; i < name.length; i += 1) {
+      hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+    }
+    const palette = useMuji ? MUJI_CUSTOM_BADGE_PALETTE : CUSTOM_BADGE_PALETTE;
+    base = {
+      color: palette[hash % palette.length],
+      svg: CATEGORY_ICON_LIBRARY.tag.svg,
+    };
+  }
+  const override = customVisuals && typeof customVisuals === 'object' ? customVisuals[name] : null;
+  if (!override) return base;
+  const customIcon = override.icon && CATEGORY_ICON_LIBRARY[override.icon]
+    ? CATEGORY_ICON_LIBRARY[override.icon].svg
+    : null;
+  const customColor = override.color ? resolveCategoryColor(override.color, theme) : null;
+  if (!customIcon && !customColor) return base;
   return {
-    color,
-    svg: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>',
+    color: customColor || base.color,
+    svg: customIcon || base.svg,
   };
 }
 

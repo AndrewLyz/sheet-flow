@@ -31,6 +31,7 @@ import {
   STORAGE_KEYS,
   sanitizeOptionalList,
   sanitizeMerchantNotesMap,
+  sanitizeCategoryVisualsMap,
   cloneNotesMap,
   filterAndSummarizeSearchTransactions,
   normalizeLedgerName,
@@ -107,6 +108,7 @@ export function createLedgerStore({
         skippedRecurringIds: [],
         budgets: {},
         quickTemplates: [],
+        categoryVisuals: {},
         updatedAt: '',
         dirty: false,
       };
@@ -126,6 +128,7 @@ export function createLedgerStore({
       skippedRecurringIds: sanitizeSkippedRecurringIds(raw.skippedRecurringIds),
       budgets: sanitizeBudgetsMap(raw.budgets),
       quickTemplates: sanitizeQuickTemplates(raw.quickTemplates),
+      categoryVisuals: sanitizeCategoryVisualsMap(raw.categoryVisuals),
       updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
       dirty: Boolean(raw.dirty),
     };
@@ -147,6 +150,7 @@ export function createLedgerStore({
       skippedRecurringIds: sanitizeSkippedRecurringIds(next.skippedRecurringIds),
       budgets: sanitizeBudgetsMap(next.budgets),
       quickTemplates: sanitizeQuickTemplates(next.quickTemplates),
+      categoryVisuals: sanitizeCategoryVisualsMap(next.categoryVisuals),
       updatedAt: typeof next.updatedAt === 'string' ? next.updatedAt : '',
       dirty: Boolean(next.dirty),
     };
@@ -165,6 +169,7 @@ export function createLedgerStore({
       skippedRecurringIds: [...normalized.skippedRecurringIds],
       budgets: cloneBudgetsMap(normalized.budgets),
       quickTemplates: normalized.quickTemplates.map((t) => ({ ...t })),
+      categoryVisuals: { ...normalized.categoryVisuals },
     };
   }
 
@@ -421,6 +426,15 @@ export function createLedgerStore({
       delete nextBudgets[oldName];
       catalogs.budgets = nextBudgets;
     }
+    if (
+      (kind === 'expenseCategories' || kind === 'incomeCategories') &&
+      catalogs.categoryVisuals?.[oldName]
+    ) {
+      const nextVisuals = { ...catalogs.categoryVisuals };
+      nextVisuals[nextName] = nextVisuals[oldName];
+      delete nextVisuals[oldName];
+      catalogs.categoryVisuals = nextVisuals;
+    }
     catalogs.updatedAt = clock();
     catalogs.dirty = true;
     const saved = saveCatalogsState(catalogs);
@@ -471,6 +485,14 @@ export function createLedgerStore({
         }
       }
       catalogs.budgets = nextBudgets;
+    }
+    if (
+      (kind === 'expenseCategories' || kind === 'incomeCategories') &&
+      catalogs.categoryVisuals?.[name]
+    ) {
+      const nextVisuals = { ...catalogs.categoryVisuals };
+      delete nextVisuals[name];
+      catalogs.categoryVisuals = nextVisuals;
     }
     catalogs.updatedAt = clock();
     catalogs.dirty = true;
@@ -551,6 +573,9 @@ export function createLedgerStore({
       quickTemplates: Array.isArray(remote.quickTemplates)
         ? sanitizeQuickTemplates(remote.quickTemplates)
         : local.quickTemplates,
+      categoryVisuals: isPlainObject(remote.categoryVisuals)
+        ? sanitizeCategoryVisualsMap(remote.categoryVisuals)
+        : local.categoryVisuals,
       updatedAt: remoteUpdatedAt || local.updatedAt,
       dirty: false,
     };
@@ -934,6 +959,35 @@ export function createLedgerStore({
     if (!methods.includes(method)) return;
     const prefs = getPrefs();
     writeJson(storage, STORAGE_KEYS.prefs, { ...prefs, lastPaymentMethod: method });
+  }
+
+  function normalizeThemeId(value) {
+    if (value === 'paper-light' || value === 'paper-dark' || value === 'glass-flat') {
+      return value;
+    }
+    if (value === 'light') return 'paper-light';
+    if (value === 'dark') return 'glass-flat';
+    return 'paper-light';
+  }
+
+  function getTheme() {
+    const prefs = getPrefs();
+    if (prefs.theme) return normalizeThemeId(prefs.theme);
+    try {
+      const legacy = storage.getItem('sheetflow_theme');
+      if (legacy) return normalizeThemeId(legacy);
+    } catch {}
+    return 'paper-light';
+  }
+
+  function setTheme(theme) {
+    const resolved = normalizeThemeId(theme);
+    const prefs = getPrefs();
+    writeJson(storage, STORAGE_KEYS.prefs, { ...prefs, theme: resolved });
+    try {
+      storage.setItem('sheetflow_theme', resolved);
+    } catch {}
+    return resolved;
   }
 
   function getPrivacyPrefs() {
@@ -1853,6 +1907,42 @@ export function createLedgerStore({
     );
   }
 
+  function setCategoryVisual(categoryName, { icon = '', color = '' } = {}) {
+    const cleanName = String(categoryName || '').trim().slice(0, 30);
+    if (!cleanName) throw new Error('分類名稱不可為空');
+    const catalogs = getCatalogs();
+    const nextVisuals = { ...catalogs.categoryVisuals };
+    const validated = sanitizeCategoryVisualsMap({
+      [cleanName]: { icon, color },
+    });
+    if (validated[cleanName]) {
+      nextVisuals[cleanName] = validated[cleanName];
+    } else {
+      delete nextVisuals[cleanName];
+    }
+    return saveCatalogsState({
+      ...catalogs,
+      categoryVisuals: nextVisuals,
+      updatedAt: clock(),
+      dirty: true,
+    });
+  }
+
+  function resetCategoryVisual(categoryName) {
+    const cleanName = String(categoryName || '').trim().slice(0, 30);
+    if (!cleanName) return getCatalogs();
+    const catalogs = getCatalogs();
+    if (!catalogs.categoryVisuals?.[cleanName]) return catalogs;
+    const nextVisuals = { ...catalogs.categoryVisuals };
+    delete nextVisuals[cleanName];
+    return saveCatalogsState({
+      ...catalogs,
+      categoryVisuals: nextVisuals,
+      updatedAt: clock(),
+      dirty: true,
+    });
+  }
+
   return {
     getConfig,
     hasValidConfig,
@@ -1865,6 +1955,8 @@ export function createLedgerStore({
     setLastPaymentMethod,
     getPrivacyPrefs,
     setPrivacyPrefs,
+    getTheme,
+    setTheme,
     getCatalogs,
     addCatalogItem,
     renameCatalogItem,
@@ -1918,6 +2010,8 @@ export function createLedgerStore({
     getAllNoteTagsSummary,
     saveQuickTemplate,
     deleteQuickTemplate,
+    setCategoryVisual,
+    resetCategoryVisual,
   };
 }
 

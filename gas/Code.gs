@@ -917,6 +917,30 @@ const SETTINGS_KEYS = {
   budgets: 'budgets',
 };
 
+function sanitizeCategoryVisualsMap_(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const result = {};
+  const keys = Object.keys(raw);
+  for (var i = 0; i < keys.length && Object.keys(result).length < 80; i++) {
+    const key = String(keys[i] || '').trim().slice(0, 30);
+    const entry = raw[keys[i]];
+    if (!key || !entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const clean = {};
+    const iconId = String(entry.icon || '').trim();
+    if (/^[a-z0-9_-]{1,24}$/.test(iconId)) clean.icon = iconId;
+    const rawColor = String(entry.color || '').trim();
+    if (/^(?:[1-9]|1[0-2])$/.test(rawColor)) {
+      clean.color = rawColor;
+    } else if (/^#[0-9a-fA-F]{6}$/.test(rawColor)) {
+      clean.color = rawColor.toUpperCase();
+    }
+    if (clean.icon || clean.color) {
+      result[key] = clean;
+    }
+  }
+  return result;
+}
+
 function readSettingsCatalogs_() {
   const cached = readCachedSettingsCatalogs_();
   if (cached !== undefined) return cached;
@@ -974,6 +998,7 @@ function readSettingsCatalogs_() {
     skippedRecurringIds: sanitizeSkippedRecurringIds_(recurringSource.skippedRecurringIds),
     budgets: sanitizeBudgetsMap_(budgetsSource),
     quickTemplates: sanitizeQuickTemplates_(parsedCatalog.quickTemplates),
+    categoryVisuals: sanitizeCategoryVisualsMap_(parsedCatalog.categoryVisuals),
     updatedAt: String(parsedCatalog.updatedAt || catalogRow.updatedAt || ''),
   };
   writeCachedSettingsCatalogs_(result);
@@ -1047,6 +1072,12 @@ function handleSaveSettings_(payload, syncTime) {
   const quickTemplates = Array.isArray(incoming.quickTemplates)
     ? sanitizeQuickTemplates_(incoming.quickTemplates)
     : sanitizeQuickTemplates_(existing.quickTemplates);
+  const categoryVisuals =
+    incoming.categoryVisuals &&
+    typeof incoming.categoryVisuals === 'object' &&
+    !Array.isArray(incoming.categoryVisuals)
+      ? sanitizeCategoryVisualsMap_(incoming.categoryVisuals)
+      : sanitizeCategoryVisualsMap_(existing.categoryVisuals);
   if (!expenseCategories || !incomeCategories || !paymentMethods) {
     return {
       ok: false,
@@ -1073,6 +1104,7 @@ function handleSaveSettings_(payload, syncTime) {
           merchants: merchants,
           hiddenMerchants: hiddenMerchants,
           quickTemplates: quickTemplates,
+          categoryVisuals: categoryVisuals,
           updatedAt: updatedAt,
         },
       },

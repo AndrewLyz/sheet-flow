@@ -2,6 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  CATEGORY_ICON_LIBRARY,
+  CATEGORY_COLOR_PRESETS,
+  resolveCategoryColor,
+  getCategoryVisual,
+} from '../src/domain.js';
+import {
   EXPENSE_CATEGORIES,
   INCOME_CATEGORIES,
   PAYMENT_METHODS,
@@ -5566,4 +5572,62 @@ test('Slice BH: triggerHaptic respects patterns, reduced motion, and missing vib
   assert.equal(triggerHaptic('success', { navigatorObj: mockNav, reducedMotion: true }), false);
   assert.equal(triggerHaptic('light', { navigatorObj: {}, reducedMotion: false }), false);
   assert.equal(triggerHaptic('light', { navigatorObj: null, reducedMotion: false }), false);
+});
+
+test('Slice BI: custom category icons (42) and colors (12 presets + hex) with rename/delete/sync', () => {
+  assert.equal(Object.keys(CATEGORY_ICON_LIBRARY).length, 42);
+  assert.equal(CATEGORY_COLOR_PRESETS.length, 12);
+  assert.ok(CATEGORY_ICON_LIBRARY.cake && CATEGORY_ICON_LIBRARY.car && CATEGORY_ICON_LIBRARY.bank);
+
+  assert.equal(resolveCategoryColor('3', 'paper-light'), '#5E8068');
+  assert.equal(resolveCategoryColor('3', 'paper-dark'), '#5A7D64');
+  assert.equal(resolveCategoryColor('3', 'glass-flat'), '#3EC06F');
+  assert.equal(resolveCategoryColor('#abc123', 'paper-light'), '#ABC123');
+  assert.equal(resolveCategoryColor('invalid', 'paper-light'), null);
+
+  const customVis = getCategoryVisual('飲食', 'paper-light', {
+    飲食: { icon: 'coffee', color: '3' },
+  });
+  assert.equal(customVis.color, '#5E8068');
+  assert.equal(customVis.svg, CATEGORY_ICON_LIBRARY.coffee.svg);
+
+  const hexVis = getCategoryVisual('飲食', 'paper-dark', {
+    飲食: { icon: 'paw', color: '#886644' },
+  });
+  assert.equal(hexVis.color, '#886644');
+  assert.equal(hexVis.svg, CATEGORY_ICON_LIBRARY.paw.svg);
+
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage });
+
+  store.setCategoryVisual('飲食', { icon: 'coffee', color: '3' });
+  assert.deepEqual(store.getCatalogs().categoryVisuals, {
+    飲食: { icon: 'coffee', color: '3' },
+  });
+
+  store.renameCatalogItem('expenseCategories', '飲食', '外食');
+  assert.deepEqual(store.getCatalogs().categoryVisuals, {
+    外食: { icon: 'coffee', color: '3' },
+  });
+
+  store.deleteCatalogItem('expenseCategories', '外食');
+  assert.deepEqual(store.getCatalogs().categoryVisuals, {});
+
+  store.setCategoryVisual('交通', { icon: 'plane', color: '#4F687D' });
+  store.resetCategoryVisual('交通');
+  assert.deepEqual(store.getCatalogs().categoryVisuals, {});
+
+  store.applyRemoteCatalogs({
+    expenseCategories: [...EXPENSE_CATEGORIES],
+    incomeCategories: [...INCOME_CATEGORIES],
+    paymentMethods: [...PAYMENT_METHODS],
+    categoryVisuals: {
+      飲食: { icon: 'wine', color: '6' },
+      無效: { icon: 'nonexistent', color: 'notacolor' },
+    },
+    updatedAt: '2099-01-01T00:00:00.000Z',
+  });
+  assert.deepEqual(store.getCatalogs().categoryVisuals, {
+    飲食: { icon: 'wine', color: '6' },
+  });
 });

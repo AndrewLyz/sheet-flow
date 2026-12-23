@@ -89,7 +89,7 @@ export {
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.14.3.0';
+export const APP_VERSION = '0.15.0.0';
 import {
   MASKED_AMOUNT,
   EXPENSE_CATEGORIES,
@@ -101,6 +101,9 @@ import {
   DEFAULT_LEDGERS,
   CATEGORY_ICONS,
   CATEGORY_VISUALS,
+  CATEGORY_ICON_LIBRARY,
+  CATEGORY_COLOR_PRESETS,
+  resolveCategoryColor,
   CUSTOM_BADGE_PALETTE,
   getCategoryVisual,
   reorderListItem,
@@ -229,8 +232,40 @@ function createEl(tag, className, text) {
   return el;
 }
 
+const THEME_META_BG = Object.freeze({
+  'paper-light': '#F5F2EB',
+  'paper-dark': '#1A1918',
+  'glass-flat': '#070709',
+});
+
+function normalizeThemeId(value) {
+  if (value === 'paper-light' || value === 'paper-dark' || value === 'glass-flat') {
+    return value;
+  }
+  if (value === 'light') return 'paper-light';
+  if (value === 'dark') return 'glass-flat';
+  return 'paper-light';
+}
+
+function getActiveTheme() {
+  if (typeof document !== 'undefined' && document.documentElement?.dataset?.theme) {
+    return normalizeThemeId(document.documentElement.dataset.theme);
+  }
+  return 'paper-light';
+}
+
+let storeRefForUi = null;
+
+function getCategoryVisualForUi(category) {
+  return getCategoryVisual(
+    category,
+    getActiveTheme(),
+    storeRefForUi?.getCatalogs?.().categoryVisuals || null,
+  );
+}
+
 function createCssCategoryBadgeEl(category) {
-  const vis = getCategoryVisual(category);
+  const vis = getCategoryVisualForUi(category);
   const badge = createEl('span', 'sf-badge');
   badge.style.backgroundColor = vis.color;
   badge.style.setProperty('--badge-color', vis.color);
@@ -752,7 +787,9 @@ function renderDonutSvg(
   breakdown.forEach((item, idx) => {
     const itemKey = item.key ?? item.category;
     const color =
-      typeof resolveColor === 'function' ? resolveColor(item, idx) : getCategoryVisual(itemKey).color;
+      typeof resolveColor === 'function'
+        ? resolveColor(item, idx)
+        : getCategoryVisualForUi(itemKey).color;
     const segLen = (item.amount / totalAmount) * circumference;
     const finalDash = `${Math.max(2, segLen - 2)} ${circumference}`;
     const circle = document.createElementNS(SVG_NS, 'circle');
@@ -916,9 +953,7 @@ function createDropletLensRenderer({
   let srcThemeSig = '';
   let srcImgDataCache = null;
 
-  const isDarkTheme = () =>
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-color-scheme: dark)').matches;
+  const isDarkTheme = () => getActiveTheme() !== 'paper-light';
 
   const getPalette = () => {
     const dark = isDarkTheme();
@@ -1516,6 +1551,7 @@ function initBrowserApp() {
     document.documentElement.classList.add('preview-iphone15pro');
   }
   const store = createLedgerStore({ storage: window.localStorage });
+  storeRefForUi = store;
   const syncEngine = createSyncEngine({ store });
   const calc = createCalculatorKeypad();
   const CATALOG_TAB_ORDER = [
@@ -2243,9 +2279,13 @@ function initBrowserApp() {
   };
 
   function getAnalyticsDimVisual(key, dimension, idx) {
-    if (dimension === 'category') return getCategoryVisual(key);
+    const activeTheme = getActiveTheme();
+    if (dimension === 'category') return getCategoryVisualForUi(key);
+    const useMuji = activeTheme === 'paper-light' || activeTheme === 'paper-dark';
+    const mujiDimPalette = ['#5E748B', '#5F8066', '#B86B43', '#A66370', '#8A6E8C', '#688C8C', '#C28B4E', '#857D73'];
+    const palette = useMuji ? mujiDimPalette : ANALYTICS_DIM_PALETTE;
     return {
-      color: ANALYTICS_DIM_PALETTE[idx % ANALYTICS_DIM_PALETTE.length],
+      color: palette[idx % palette.length],
       svg: ANALYTICS_DIM_SVGS[dimension] || ANALYTICS_DIM_SVGS.payment,
     };
   }
@@ -2704,7 +2744,7 @@ function initBrowserApp() {
 
     const maxTot = Math.max(1, model.topMerchants[0]?.total || 1);
     model.topMerchants.forEach((m, idx) => {
-      const vis = getCategoryVisual(m.category);
+      const vis = getCategoryVisualForUi(m.category);
       const isSel = state.analyticsSelectedMerchant === m.name;
       const row = createEl('button', `breakdown-row${isSel ? ' is-selected' : ''}`);
       row.type = 'button';
@@ -3109,7 +3149,27 @@ function initBrowserApp() {
   function toggleLedgerPopover() {
     if (state.suppressHeaderClick) return;
     state.ledgerPopoverOpen = !state.ledgerPopoverOpen;
-    if (els.ledgerPopover) els.ledgerPopover.hidden = !state.ledgerPopoverOpen;
+    if (els.ledgerPopover) {
+      if (
+        state.ledgerPopoverOpen &&
+        els.topHeader?.classList.contains('is-collapsed') &&
+        els.compactLedgerBtn
+      ) {
+        const headerRect = els.topHeader.getBoundingClientRect();
+        const btnRect = els.compactLedgerBtn.getBoundingClientRect();
+        let leftPx =
+          headerRect.width > 0
+            ? Math.round(btnRect.left - headerRect.left)
+            : els.compactLedgerBtn.offsetLeft || 126;
+        els.ledgerPopover.hidden = false;
+        const popW = els.ledgerPopover.offsetWidth || 196;
+        const maxLeft = Math.max(12, Math.round((headerRect.width || 393) - popW - 12));
+        leftPx = Math.max(12, Math.min(leftPx, maxLeft));
+        els.ledgerPopover.style.setProperty('--compact-popover-left', `${leftPx}px`);
+      } else {
+        els.ledgerPopover.hidden = !state.ledgerPopoverOpen;
+      }
+    }
     setLedgerPopoverExpanded(state.ledgerPopoverOpen);
   }
 
@@ -3333,6 +3393,24 @@ function initBrowserApp() {
       reducedMotion: prefersReducedMotion(),
     });
     const pct = (v.x * 100).toFixed(3);
+
+    if (getActiveTheme() !== 'glass-flat') {
+      if (els.glassTabRest) {
+        els.glassTabRest.style.transform = `translate3d(${pct}%, 0, 0)`;
+        els.glassTabRest.style.opacity = '1';
+      }
+      els.glassTabLens.style.opacity = '0';
+      els.glassTabLens.style.setProperty('--lens-swell', '0');
+      els.glassTabLens.removeAttribute('data-deform');
+      els.glassTabLens.removeAttribute('data-deform-state');
+      if (els.glassTabsBaseItems) els.glassTabsBaseItems.classList.remove('has-lens-cutout');
+      if (els.glassTabsTrack) els.glassTabsTrack.classList.remove('has-lens-cutout');
+      for (const inner of els.tabInners) {
+        inner.style.setProperty('--mag', '1');
+        inner.style.setProperty('--lum', '1');
+      }
+      return;
+    }
 
     if (els.glassTabRest) {
       els.glassTabRest.style.transform = `translate3d(${pct}%, 0, 0)`;
@@ -4237,6 +4315,13 @@ function initBrowserApp() {
     els.appStage.style.transform = '';
     els.appStage.style.borderRadius = '';
     els.appStage.classList.toggle('is-sheet-open', open);
+    if (!open) {
+      els.appStage.scrollLeft = 0;
+      if (els.appStage.parentElement) els.appStage.parentElement.scrollLeft = 0;
+      if (els.pagerViewport) els.pagerViewport.scrollLeft = 0;
+      if (document.documentElement) document.documentElement.scrollLeft = 0;
+      if (document.body) document.body.scrollLeft = 0;
+    }
   }
 
   function interpolateStageDepth(dismissRatio) {
@@ -5082,8 +5167,15 @@ function initBrowserApp() {
           });
           left.appendChild(trigger);
         } else {
-          if (!isLedgersTab && state.catalogTab !== 'paymentMethods') {
-            left.appendChild(createCategoryBadgeEl(name, 22, 6));
+          const isCategoryTab = !isLedgersTab && state.catalogTab !== 'paymentMethods';
+          if (isCategoryTab) {
+            const iconBtn = createEl('button', 'catalog-icon-trigger');
+            iconBtn.type = 'button';
+            iconBtn.setAttribute('aria-label', `自定義 ${name} 圖示與顏色`);
+            iconBtn.title = '自定義圖示與顏色';
+            iconBtn.appendChild(createCategoryBadgeEl(name, 26, 7));
+            iconBtn.addEventListener('click', () => openCategoryVisualModal(name));
+            left.appendChild(iconBtn);
           }
           left.appendChild(createEl('span', 'catalog-item-name', name));
         }
@@ -5092,6 +5184,13 @@ function initBrowserApp() {
           const badge = createEl('span', 'catalog-builtin-badge', '內建彙總');
           actions.appendChild(badge);
         } else {
+          const isCategoryTab = !isMerchantsTab && !isLedgersTab && state.catalogTab !== 'paymentMethods';
+          if (isCategoryTab) {
+            const visBtn = createEl('button', 'catalog-mini-btn', '圖示');
+            visBtn.type = 'button';
+            visBtn.addEventListener('click', () => openCategoryVisualModal(name));
+            actions.appendChild(visBtn);
+          }
           const editBtn = createEl('button', 'catalog-mini-btn', '改名');
           editBtn.type = 'button';
           editBtn.addEventListener('click', () => {
@@ -6874,6 +6973,25 @@ function initBrowserApp() {
       const subParts = [tpl.category, tpl.paymentMethod];
       if (tpl.ledger && tpl.ledger !== MASTER_LEDGER_NAME) subParts.push(tpl.ledger);
       meta.appendChild(createEl('span', 'quick-tpl-sub', subParts.join(' · ')));
+      const noteTags = extractNoteTags(tpl.note);
+      const cleanNote = formatNotePreview(stripNoteTags(tpl.note));
+      if (cleanNote || noteTags.length > 0) {
+        const noteRow = createEl('div', 'quick-tpl-note-row');
+        if (cleanNote) {
+          noteRow.appendChild(createEl('span', 'quick-tpl-note', cleanNote));
+        }
+        if (noteTags.length > 0) {
+          const tagsWrap = createEl('span', 'quick-tpl-tags');
+          for (const tag of noteTags.slice(0, 3)) {
+            tagsWrap.appendChild(createEl('span', 'tx-tag-chip', tag));
+          }
+          if (noteTags.length > 3) {
+            tagsWrap.appendChild(createEl('span', 'tx-tag-chip', `+${noteTags.length - 3}`));
+          }
+          noteRow.appendChild(tagsWrap);
+        }
+        meta.appendChild(noteRow);
+      }
       mainBtn.appendChild(meta);
       const amtText =
         tpl.amount > 0
@@ -7396,6 +7514,166 @@ function initBrowserApp() {
     if (e.target === els.editModal) closeEditSheet();
   });
 
+  /* ===== Category Visual Customizer Modal ===== */
+  const catVisModal = document.getElementById('category-visual-modal');
+  const catVisTitle = document.getElementById('cat-vis-title');
+  const catVisPreviewBadge = document.getElementById('cat-vis-preview-badge');
+  const catVisColorGrid = document.getElementById('cat-vis-color-grid');
+  const catVisIconGrid = document.getElementById('cat-vis-icon-grid');
+  const catVisCancelBtn = document.getElementById('cat-vis-cancel-btn');
+  const catVisResetBtn = document.getElementById('cat-vis-reset-btn');
+  const catVisSaveBtn = document.getElementById('cat-vis-save-btn');
+  let catVisTargetName = '';
+  let catVisDraftIcon = '';
+  let catVisDraftColor = '';
+
+  function updateCatVisPreview() {
+    if (!catVisPreviewBadge || !catVisTargetName) return;
+    const tempVisuals =
+      catVisDraftIcon || catVisDraftColor
+        ? {
+            [catVisTargetName]: {
+              ...(catVisDraftIcon ? { icon: catVisDraftIcon } : {}),
+              ...(catVisDraftColor ? { color: catVisDraftColor } : {}),
+            },
+          }
+        : null;
+    const vis = getCategoryVisual(catVisTargetName, getActiveTheme(), tempVisuals);
+    catVisPreviewBadge.style.backgroundColor = vis.color;
+    catVisPreviewBadge.style.setProperty('--badge-color', vis.color);
+    catVisPreviewBadge.innerHTML = vis.svg;
+  }
+
+  function renderCategoryVisualModal() {
+    if (!catVisColorGrid || !catVisIconGrid || !catVisTargetName) return;
+    if (catVisTitle) catVisTitle.textContent = `自定義「${catVisTargetName}」`;
+    updateCatVisPreview();
+
+    const activeTheme = getActiveTheme();
+    catVisColorGrid.replaceChildren();
+    for (const preset of CATEGORY_COLOR_PRESETS) {
+      const hex = resolveCategoryColor(preset.id, activeTheme);
+      const btn = createEl(
+        'button',
+        `cat-vis-swatch${catVisDraftColor === preset.id ? ' is-selected' : ''}`,
+      );
+      btn.type = 'button';
+      btn.style.backgroundColor = hex;
+      btn.setAttribute('role', 'radio');
+      btn.setAttribute('aria-checked', String(catVisDraftColor === preset.id));
+      btn.setAttribute('aria-label', preset.label);
+      btn.title = preset.label;
+      btn.addEventListener('click', () => {
+        catVisDraftColor = preset.id;
+        renderCategoryVisualModal();
+      });
+      catVisColorGrid.appendChild(btn);
+    }
+
+    const isCustomHex = /^#[0-9a-fA-F]{6}$/.test(catVisDraftColor);
+    const customWrap = createEl(
+      'label',
+      `cat-vis-swatch is-custom${isCustomHex ? ' is-selected' : ''}`,
+    );
+    customWrap.title = '自訂顏色';
+    if (isCustomHex) customWrap.style.backgroundColor = catVisDraftColor;
+    const colorInput = document.createElement('input');
+    colorInput.id = 'cat-vis-custom-color';
+    colorInput.type = 'color';
+    colorInput.setAttribute('aria-label', '自訂顏色');
+    const previewHex = getCategoryVisual(
+      catVisTargetName,
+      activeTheme,
+      catVisDraftColor ? { [catVisTargetName]: { color: catVisDraftColor } } : null,
+    ).color;
+    colorInput.value = /^#[0-9a-fA-F]{6}$/.test(previewHex) ? previewHex : '#5A7388';
+    colorInput.addEventListener('input', () => {
+      catVisDraftColor = colorInput.value.toUpperCase();
+      customWrap.style.backgroundColor = catVisDraftColor;
+      customWrap.classList.add('is-selected');
+      for (const s of catVisColorGrid.querySelectorAll('.cat-vis-swatch:not(.is-custom)')) {
+        s.classList.remove('is-selected');
+        s.setAttribute('aria-checked', 'false');
+      }
+      updateCatVisPreview();
+    });
+    customWrap.appendChild(colorInput);
+    const plusMark = createEl('span', 'cat-vis-custom-plus', '+');
+    plusMark.setAttribute('aria-hidden', 'true');
+    customWrap.appendChild(plusMark);
+    catVisColorGrid.appendChild(customWrap);
+
+    catVisIconGrid.replaceChildren();
+    for (const item of Object.values(CATEGORY_ICON_LIBRARY)) {
+      const btn = createEl(
+        'button',
+        `cat-vis-icon-btn${catVisDraftIcon === item.id ? ' is-selected' : ''}`,
+      );
+      btn.type = 'button';
+      btn.setAttribute('role', 'radio');
+      btn.setAttribute('aria-checked', String(catVisDraftIcon === item.id));
+      btn.setAttribute('aria-label', item.label);
+      btn.title = item.label;
+      btn.innerHTML = item.svg;
+      btn.addEventListener('click', () => {
+        catVisDraftIcon = item.id;
+        renderCategoryVisualModal();
+      });
+      catVisIconGrid.appendChild(btn);
+    }
+  }
+
+  function openCategoryVisualModal(categoryName) {
+    if (!catVisModal || !categoryName) return;
+    catVisTargetName = categoryName;
+    const existing = store.getCatalogs().categoryVisuals?.[categoryName] || {};
+    catVisDraftIcon = existing.icon || '';
+    catVisDraftColor = existing.color || '';
+    renderCategoryVisualModal();
+    catVisModal.hidden = false;
+  }
+
+  function closeCategoryVisualModal() {
+    if (!catVisModal) return;
+    catVisModal.hidden = true;
+    catVisTargetName = '';
+  }
+
+  if (catVisCancelBtn) catVisCancelBtn.addEventListener('click', closeCategoryVisualModal);
+  if (catVisModal) {
+    catVisModal.addEventListener('click', (e) => {
+      if (e.target === catVisModal) closeCategoryVisualModal();
+    });
+  }
+  if (catVisResetBtn) {
+    catVisResetBtn.addEventListener('click', () => {
+      if (!catVisTargetName) return;
+      store.resetCategoryVisual(catVisTargetName);
+      closeCategoryVisualModal();
+      renderCatalogManager();
+      renderAll();
+      if (!els.editModal.hidden) renderEditorSheet();
+      showToast('已還原預設圖示與顏色');
+      void runBackgroundSync();
+    });
+  }
+  if (catVisSaveBtn) {
+    catVisSaveBtn.addEventListener('click', () => {
+      if (!catVisTargetName) return;
+      store.setCategoryVisual(catVisTargetName, {
+        icon: catVisDraftIcon,
+        color: catVisDraftColor,
+      });
+      const savedName = catVisTargetName;
+      closeCategoryVisualModal();
+      renderCatalogManager();
+      renderAll();
+      if (!els.editModal.hidden) renderEditorSheet();
+      showToast(`已更新「${savedName}」圖示與顏色`);
+      void runBackgroundSync();
+    });
+  }
+
   if (els.confirmCancelBtn && els.confirmOkBtn && els.confirmModal) {
     els.confirmCancelBtn.addEventListener('click', () => resolveConfirmDialog(false));
     els.confirmOkBtn.addEventListener('click', () => resolveConfirmDialog(true));
@@ -7407,6 +7685,7 @@ function initBrowserApp() {
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     if (els.confirmModal && !els.confirmModal.hidden) resolveConfirmDialog(false);
+    else if (catVisModal && !catVisModal.hidden) closeCategoryVisualModal();
     else if (els.recurringModal && !els.recurringModal.hidden) closeRecurringModal();
     else if (els.noteModal && !els.noteModal.hidden) closeNoteModal(true);
     else if (els.dateModal && !els.dateModal.hidden) closeDateModal();
@@ -7831,6 +8110,17 @@ function initBrowserApp() {
     onSelect: (idx) => setCatalogTabByIndex(idx),
   });
 
+  let swallowNextOutsideClick = false;
+  let swallowResetTimer = 0;
+
+  function armOutsideClickSwallow() {
+    swallowNextOutsideClick = true;
+    window.clearTimeout(swallowResetTimer);
+    swallowResetTimer = window.setTimeout(() => {
+      swallowNextOutsideClick = false;
+    }, 400);
+  }
+
   document.addEventListener(
     'pointerdown',
     (e) => {
@@ -7839,18 +8129,37 @@ function initBrowserApp() {
         !e.target.closest('#sheet-ledger-dropdown')
       ) {
         closeSheetLedgerMenu();
+        e.preventDefault();
+        e.stopPropagation();
+        armOutsideClickSwallow();
+        return;
       }
       if (
         state.ledgerPopoverOpen &&
         !e.target.closest('.ledger-switcher-wrap, #compact-ledger-btn, #ledger-popover')
       ) {
         closeLedgerPopover();
+        e.preventDefault();
+        e.stopPropagation();
+        armOutsideClickSwallow();
+        return;
       }
       if (!document.querySelector('.tx-swipe-wrap.is-open')) return;
       if (e.target.closest('.tx-delete-underlay') || e.target.closest('.tx-swipe-wrap.is-open')) {
         return;
       }
       closeAllOpenSwipeRows();
+    },
+    true,
+  );
+  document.addEventListener(
+    'click',
+    (e) => {
+      if (!swallowNextOutsideClick) return;
+      swallowNextOutsideClick = false;
+      window.clearTimeout(swallowResetTimer);
+      e.preventDefault();
+      e.stopPropagation();
     },
     true,
   );
@@ -8026,7 +8335,57 @@ function initBrowserApp() {
     }
   }
 
+  const themePickerEl = document.getElementById('theme-picker');
+  const themeOptionBtns = themePickerEl
+    ? Array.from(themePickerEl.querySelectorAll('[data-theme-value]'))
+    : [];
+
+  function syncThemePickerUi(theme) {
+    for (const btn of themeOptionBtns) {
+      const active = btn.dataset.themeValue === theme;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-checked', String(active));
+    }
+  }
+
+  function applyTheme(theme, { persist = true, rerender = true } = {}) {
+    const resolved = normalizeThemeId(theme);
+    const root = document.documentElement;
+    root.dataset.theme = resolved;
+    root.dataset.splashTheme = resolved === 'paper-light' ? 'light' : 'dark';
+    const bgHex = THEME_META_BG[resolved] || THEME_META_BG['paper-light'];
+    root.style.backgroundColor = bgHex;
+    window.__sfActiveTheme = resolved;
+    const splashLogo = document.getElementById('sf-splash-logo');
+    if (splashLogo) {
+      splashLogo.src = `./icons/logo-${resolved}.png`;
+    }
+    for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
+      meta.setAttribute('content', bgHex);
+    }
+    syncThemePickerUi(resolved);
+    if (persist) {
+      store.setTheme(resolved);
+    }
+    if (lensRenderer) {
+      lensRenderer.invalidate();
+      if (resolved === 'glass-flat') lensRenderer.warmup();
+    }
+    if (rerender) {
+      renderAll();
+      paintDroplet();
+    }
+  }
+
+  for (const btn of themeOptionBtns) {
+    btn.addEventListener('click', () => {
+      triggerHaptic('selection');
+      applyTheme(btn.dataset.themeValue, { persist: true, rerender: true });
+    });
+  }
+
   els.appVersion.textContent = `SheetFlow v${APP_VERSION}`;
+  applyTheme(store.getTheme(), { persist: false, rerender: false });
   runRecurringCheck({ showNotification: true });
   renderAll();
   goToPage(0, { animate: false });

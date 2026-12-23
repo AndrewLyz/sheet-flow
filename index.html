@@ -18,21 +18,24 @@
     (function () {
       var theme = '';
       try {
-        theme = localStorage.getItem('sheetflow_theme') || '';
-        if (!theme) {
-          var rawPrefs = localStorage.getItem('sheetflow_prefs') || localStorage.getItem('sheetflow_prefs_v1');
-          if (rawPrefs) {
-            var parsed = JSON.parse(rawPrefs);
-            if (parsed && typeof parsed.theme === 'string') theme = parsed.theme;
-          }
+        var rawPrefs = localStorage.getItem('sheetflow_prefs_v1') || localStorage.getItem('sheetflow_prefs');
+        if (rawPrefs) {
+          var parsed = JSON.parse(rawPrefs);
+          if (parsed && typeof parsed.theme === 'string') theme = parsed.theme;
         }
+        if (!theme) theme = localStorage.getItem('sheetflow_theme') || '';
       } catch (e) {}
-      if (theme !== 'light' && theme !== 'dark') {
-        theme = (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+      if (theme === 'light') theme = 'paper-light';
+      else if (theme === 'dark') theme = 'glass-flat';
+      if (theme !== 'paper-light' && theme !== 'paper-dark' && theme !== 'glass-flat') {
+        theme = 'paper-light';
       }
       var root = document.documentElement;
-      root.dataset.splashTheme = theme;
-      root.style.backgroundColor = theme === 'dark' ? '#070709' : '#F2F2F7';
+      root.dataset.theme = theme;
+      root.dataset.splashTheme = theme === 'paper-light' ? 'light' : 'dark';
+      var bgMap = { 'paper-light': '#F5F2EB', 'paper-dark': '#1A1918', 'glass-flat': '#070709' };
+      root.style.backgroundColor = bgMap[theme];
+      window.__sfActiveTheme = theme;
 
       var forceSplash = false;
       try {
@@ -75,22 +78,27 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      background:
-        radial-gradient(64% 46% at 14% 8%, rgba(235, 238, 245, 0.14), transparent 72%),
-        radial-gradient(54% 44% at 88% 16%, rgba(190, 196, 206, 0.10), transparent 72%),
-        #070709;
-      color: #FFFFFF;
+      background: #F5F2EB;
+      color: #2B2A28;
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang TC", sans-serif;
       opacity: 1;
       transition: opacity 380ms cubic-bezier(0.32, 0.72, 0, 1);
       will-change: opacity;
     }
-    html[data-splash-theme="light"] .sf-splash {
+    html[data-theme="paper-light"] .sf-splash {
+      background: #F5F2EB;
+      color: #2B2A28;
+    }
+    html[data-theme="paper-dark"] .sf-splash {
+      background: #1A1918;
+      color: #EAE6DF;
+    }
+    html[data-theme="glass-flat"] .sf-splash {
       background:
-        radial-gradient(64% 48% at 16% 10%, rgba(255, 255, 255, 0.56), transparent 72%),
-        radial-gradient(56% 44% at 88% 18%, rgba(205, 210, 224, 0.36), transparent 72%),
-        #F2F2F7;
-      color: #141B36;
+        radial-gradient(64% 46% at 14% 8%, rgba(235, 238, 245, 0.14), transparent 72%),
+        radial-gradient(54% 44% at 88% 16%, rgba(190, 196, 206, 0.10), transparent 72%),
+        #070709;
+      color: #FFFFFF;
     }
     html.sf-splash-skip .sf-splash {
       display: none !important;
@@ -127,20 +135,26 @@
         transform 420ms cubic-bezier(0.32, 0.72, 0, 1);
     }
     .sf-splash-mark {
-      width: 68px;
-      height: 68px;
-      border-radius: 19px;
+      width: 84px;
+      height: 84px;
+      border-radius: 20px;
       display: flex;
       align-items: center;
       justify-content: center;
-      background: linear-gradient(145deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.05));
-      border: 1px solid rgba(255, 255, 255, 0.18);
-      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.36);
+      overflow: hidden;
+      box-shadow: 0 14px 32px rgba(44, 40, 36, 0.14);
     }
-    html[data-splash-theme="light"] .sf-splash-mark {
-      background: linear-gradient(145deg, rgba(255, 255, 255, 0.92), rgba(235, 240, 248, 0.78));
-      border: 1px solid rgba(46, 56, 118, 0.12);
-      box-shadow: 0 14px 32px rgba(46, 56, 118, 0.14);
+    html[data-theme="paper-dark"] .sf-splash-mark {
+      box-shadow: 0 18px 38px rgba(0, 0, 0, 0.44);
+    }
+    html[data-theme="glass-flat"] .sf-splash-mark {
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.48);
+    }
+    .sf-splash-logo {
+      display: block;
+      width: 84px;
+      height: 84px;
+      object-fit: cover;
     }
     .sf-splash-title {
       font-size: 19px;
@@ -166,15 +180,18 @@
   <div id="sf-splash" class="sf-splash" aria-hidden="true">
     <div class="sf-splash-inner">
       <div class="sf-splash-mark">
-        <svg width="34" height="34" viewBox="0 0 34 34" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-          <rect x="4" y="6" width="26" height="5" rx="2.5" fill="currentColor" opacity="0.92"/>
-          <rect x="4" y="14.5" width="18" height="5" rx="2.5" fill="currentColor" opacity="0.62"/>
-          <rect x="4" y="23" width="12" height="5" rx="2.5" fill="#10B981"/>
-          <circle cx="26.5" cy="25.5" r="3.5" fill="#0A84FF"/>
-        </svg>
+        <img id="sf-splash-logo" class="sf-splash-logo" src="./icons/logo-paper-light.png" width="84" height="84" alt="">
       </div>
       <span class="sf-splash-title">SheetFlow</span>
     </div>
+    <script>
+      (function () {
+        var img = document.getElementById('sf-splash-logo');
+        if (!img) return;
+        var t = window.__sfActiveTheme || document.documentElement.dataset.theme || 'paper-light';
+        img.src = './icons/logo-' + t + '.png';
+      })();
+    </script>
   </div>
   <div id="app" class="app-shell">
     <!-- 黑曜石絲綢銀灰流動背景（Obsidian Titanium-Silver Silk） -->
@@ -692,6 +709,32 @@
         <div id="settings-pager-viewport" class="settings-pager-viewport">
           <div id="settings-pager-track" class="settings-pager-track" data-page="0">
             <div class="settings-pane" data-settings-pane="connection">
+              <section class="inset-group theme-picker-group" aria-label="外觀風格">
+                <div class="settings-row">
+                  <span class="settings-label">外觀風格</span>
+                  <div id="theme-picker" class="theme-picker" role="radiogroup" aria-label="選擇外觀風格">
+                    <button type="button" class="theme-option-btn is-active" data-theme-value="paper-light" role="radio" aria-checked="true">
+                      <span class="theme-swatch is-paper-light" aria-hidden="true">
+                        <img src="./icons/logo-paper-light.png" width="28" height="28" alt="">
+                      </span>
+                      <span class="theme-option-label">Light</span>
+                    </button>
+                    <button type="button" class="theme-option-btn" data-theme-value="paper-dark" role="radio" aria-checked="false">
+                      <span class="theme-swatch is-paper-dark" aria-hidden="true">
+                        <img src="./icons/logo-paper-dark.png" width="28" height="28" alt="">
+                      </span>
+                      <span class="theme-option-label">Dark</span>
+                    </button>
+                    <button type="button" class="theme-option-btn" data-theme-value="glass-flat" role="radio" aria-checked="false">
+                      <span class="theme-swatch is-glass-flat" aria-hidden="true">
+                        <img src="./icons/logo-glass-flat.png" width="28" height="28" alt="">
+                      </span>
+                      <span class="theme-option-label">Glass</span>
+                    </button>
+                  </div>
+                </div>
+              </section>
+
               <div id="onboarding-banner" class="onboarding-banner" hidden>
                 <strong>尚未設定 Google Apps Script 連線</strong>
                 <p>請貼上你的 GAS Web App 網址與自訂通關密鑰。關閉設定後仍可點擊右下角「＋」先離線暫存記帳。</p>
@@ -792,7 +835,7 @@
               </section>
 
               <div class="version-footer">
-                <p id="app-version" class="app-version">SheetFlow v0.14.3.0</p>
+                <p id="app-version" class="app-version">SheetFlow v0.15.0.0</p>
                 <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
               </div>
             </div>
@@ -976,6 +1019,37 @@
         <div class="cal-footer">
           <button type="button" id="cal-today-btn" class="cal-footer-btn">今天</button>
           <button type="button" id="cal-done-btn" class="cal-footer-btn is-bold">完成</button>
+        </div>
+      </section>
+    </div>
+
+    <!-- 分類自定義圖示與顏色彈窗 -->
+    <div id="category-visual-modal" class="sheet-backdrop cat-vis-backdrop" role="dialog" aria-modal="true" aria-labelledby="cat-vis-title" hidden>
+      <section class="cat-vis-panel lg-glass">
+        <div class="cat-vis-header">
+          <div class="cat-vis-preview-wrap">
+            <span id="cat-vis-preview-badge" class="sf-badge cat-vis-preview-badge" aria-hidden="true"></span>
+            <div class="cat-vis-title-group">
+              <h3 id="cat-vis-title" class="cat-vis-title">自定義分類</h3>
+              <span class="cat-vis-subtitle">選擇圖示與護眼代表色</span>
+            </div>
+          </div>
+          <button type="button" id="cat-vis-cancel-btn" class="cat-vis-close-btn" aria-label="關閉">✕</button>
+        </div>
+
+        <div class="cat-vis-section">
+          <span class="cat-vis-section-label">代表色</span>
+          <div id="cat-vis-color-grid" class="cat-vis-color-grid" role="radiogroup" aria-label="選擇代表色"></div>
+        </div>
+
+        <div class="cat-vis-section">
+          <span class="cat-vis-section-label">圖示（42 款）</span>
+          <div id="cat-vis-icon-grid" class="cat-vis-icon-grid" role="radiogroup" aria-label="選擇圖示"></div>
+        </div>
+
+        <div class="cat-vis-footer">
+          <button type="button" id="cat-vis-reset-btn" class="ios-secondary-btn cat-vis-btn">還原預設</button>
+          <button type="button" id="cat-vis-save-btn" class="ios-primary-btn cat-vis-btn">套用</button>
         </div>
       </section>
     </div>

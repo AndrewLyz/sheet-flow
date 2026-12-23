@@ -1,4 +1,4 @@
-const APP_VERSION = '0.14.3.0';
+const APP_VERSION = '0.15.0.0';
 const CACHE_NAME = `sheetflow-v${APP_VERSION}`;
 
 const PRECACHE_ASSETS = [
@@ -16,6 +16,9 @@ const PRECACHE_ASSETS = [
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
+  './icons/logo-paper-light.png',
+  './icons/logo-paper-dark.png',
+  './icons/logo-glass-flat.png',
 ];
 
 self.addEventListener('install', (event) => {
