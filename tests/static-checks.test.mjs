@@ -84,7 +84,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.15.2.0'));
+  assert.ok(html.includes('SheetFlow v0.15.3.0'));
   assert.ok(html.includes('id="edit-save-more-btn"'));
   assert.ok(html.includes('id="budget-sync-future-btn"'));
   assert.ok(html.includes('id="edit-budget-hint"'));
@@ -523,7 +523,11 @@ test('Slice 6: A3/A4 GAS CacheService, ES modules precache, and silent SW update
   const gs = readText('gas/Code.gs');
   assert.ok(gs.includes('CacheService.getScriptCache'));
   assert.ok(gs.includes('bumpTxCacheVersion_'));
-  assert.ok(gs.includes('TX_CACHE_MAX_BYTES'));
+  assert.ok(gs.includes('TX_CACHE_CHUNK_BYTES'));
+  assert.ok(gs.includes('putChunkedCache_'));
+  assert.ok(gs.includes('getChunkedCache_'));
+  assert.ok(gs.includes('cache.putAll'));
+  assert.ok(gs.includes('cache.getAll'));
   assert.ok(gs.includes('SETTINGS_CACHE_KEY'));
   assert.ok(gs.includes('readCachedSettingsCatalogs_'));
   assert.ok(gs.includes('clearCachedSettingsCatalogs_'));

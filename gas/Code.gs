@@ -18,11 +18,98 @@ const API_TOKEN = 'REPLACE_WITH_YOUR_SECRET_TOKEN';
 const TX_CACHE_VER_KEY = 'sf_tx_ver';
 const SETTINGS_CACHE_KEY = 'sf_settings_v1';
 const TX_CACHE_TTL_SECONDS = 300;
-const TX_CACHE_MAX_BYTES = 95000;
+const TX_CACHE_CHUNK_BYTES = 85000;
+const TX_CACHE_MAX_CHUNKS = 12;
+
+function getUtf8ByteLength_(str) {
+  return Utilities.newBlob(String(str || '')).getBytes().length;
+}
+
+function splitUtf8Chunks_(str, maxBytes) {
+  const chunks = [];
+  let idx = 0;
+  const len = str.length;
+  // 以保守字元步長切分並以實際 UTF-8 位元組長度微調，確保每片 <= maxBytes
+  let approxChars = Math.max(1000, Math.floor(maxBytes / 3));
+  while (idx < len) {
+    let end = Math.min(len, idx + approxChars);
+    let part = str.slice(idx, end);
+    let bytes = getUtf8ByteLength_(part);
+    while (bytes > maxBytes && end > idx + 1) {
+      const shrink = Math.max(1, Math.floor((end - idx) * (maxBytes / bytes) * 0.9));
+      end = idx + shrink;
+      part = str.slice(idx, end);
+      bytes = getUtf8ByteLength_(part);
+    }
+    if (bytes === 0 && end === idx) {
+      end = idx + 1;
+      part = str.slice(idx, end);
+    }
+    chunks.push(part);
+    idx = end;
+    if (chunks.length > TX_CACHE_MAX_CHUNKS) return null;
+  }
+  return chunks;
+}
+
+function putChunkedCache_(cache, key, json, ttlSeconds) {
+  const totalBytes = getUtf8ByteLength_(json);
+  if (totalBytes <= TX_CACHE_CHUNK_BYTES) {
+    cache.put(key, json, ttlSeconds);
+    return;
+  }
+  const chunks = splitUtf8Chunks_(json, TX_CACHE_CHUNK_BYTES);
+  if (!chunks || chunks.length === 0 || chunks.length > TX_CACHE_MAX_CHUNKS) return;
+  const payload = {};
+  payload[key] = JSON.stringify({ __sfChunked: 1, n: chunks.length });
+  for (let i = 0; i < chunks.length; i += 1) {
+    payload[key + '_c' + i] = chunks[i];
+  }
+  cache.putAll(payload, ttlSeconds);
+}
+
+function getChunkedCache_(cache, key) {
+  const raw = cache.get(key);
+  if (!raw) return null;
+  if (raw.indexOf('{"__sfChunked":1,') !== 0) return raw;
+  const meta = JSON.parse(raw);
+  const count = meta && Number(meta.n) > 0 ? Math.floor(Number(meta.n)) : 0;
+  if (!count || count > TX_CACHE_MAX_CHUNKS) return null;
+  const chunkKeys = [];
+  for (let i = 0; i < count; i += 1) {
+    chunkKeys.push(key + '_c' + i);
+  }
+  const map = cache.getAll(chunkKeys);
+  if (!map) return null;
+  const parts = [];
+  for (let i = 0; i < count; i += 1) {
+    const piece = map[chunkKeys[i]];
+    if (typeof piece !== 'string') return null;
+    parts.push(piece);
+  }
+  return parts.join('');
+}
+
+function removeChunkedCache_(cache, key) {
+  const raw = cache.get(key);
+  if (raw && raw.indexOf('{"__sfChunked":1,') === 0) {
+    try {
+      const meta = JSON.parse(raw);
+      const count = meta && Number(meta.n) > 0 ? Math.floor(Number(meta.n)) : 0;
+      const keys = [key];
+      for (let i = 0; i < count && i < TX_CACHE_MAX_CHUNKS; i += 1) {
+        keys.push(key + '_c' + i);
+      }
+      cache.removeAll(keys);
+      return;
+    } catch (_) {}
+  }
+  cache.remove(key);
+}
 
 function readCachedSettingsCatalogs_() {
   try {
-    const raw = CacheService.getScriptCache().get(SETTINGS_CACHE_KEY);
+    const raw = getChunkedCache_(CacheService.getScriptCache(), SETTINGS_CACHE_KEY);
     if (!raw) return undefined;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || !('found' in parsed)) return undefined;
@@ -35,14 +122,13 @@ function readCachedSettingsCatalogs_() {
 function writeCachedSettingsCatalogs_(catalogs) {
   try {
     const json = JSON.stringify({ found: catalogs !== null, data: catalogs });
-    if (json.length > TX_CACHE_MAX_BYTES) return;
-    CacheService.getScriptCache().put(SETTINGS_CACHE_KEY, json, TX_CACHE_TTL_SECONDS);
+    putChunkedCache_(CacheService.getScriptCache(), SETTINGS_CACHE_KEY, json, TX_CACHE_TTL_SECONDS);
   } catch (_) {}
 }
 
 function clearCachedSettingsCatalogs_() {
   try {
-    CacheService.getScriptCache().remove(SETTINGS_CACHE_KEY);
+    removeChunkedCache_(CacheService.getScriptCache(), SETTINGS_CACHE_KEY);
   } catch (_) {}
 }
 
@@ -71,7 +157,7 @@ function readCachedTransactionsByPrefix_(datePrefix) {
   try {
     const ver = getTxCacheVersion_();
     if (!ver) return null;
-    const raw = CacheService.getScriptCache().get('sf_tx_' + ver + '_' + datePrefix);
+    const raw = getChunkedCache_(CacheService.getScriptCache(), 'sf_tx_' + ver + '_' + datePrefix);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : null;
@@ -85,8 +171,12 @@ function writeCachedTransactionsByPrefix_(datePrefix, list) {
     const ver = getTxCacheVersion_();
     if (!ver || !Array.isArray(list)) return;
     const json = JSON.stringify(list);
-    if (json.length > TX_CACHE_MAX_BYTES) return;
-    CacheService.getScriptCache().put('sf_tx_' + ver + '_' + datePrefix, json, TX_CACHE_TTL_SECONDS);
+    putChunkedCache_(
+      CacheService.getScriptCache(),
+      'sf_tx_' + ver + '_' + datePrefix,
+      json,
+      TX_CACHE_TTL_SECONDS,
+    );
   } catch (_) {}
 }
 

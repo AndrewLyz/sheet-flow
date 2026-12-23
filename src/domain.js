@@ -1745,5 +1745,35 @@ export function formatTransactionsToCsv(transactions) {
 }
 
 /**
+ * 解析明細多選批次操作的選取狀態（F7）：
+ * - 僅當所有已選項目皆為「支出」或皆為「收入」時允許批次改分類。
+ */
+export function resolveBatchSelectionMeta(transactions, selectedIds) {
+  const idSet =
+    selectedIds instanceof Set
+      ? selectedIds
+      : new Set(Array.isArray(selectedIds) ? selectedIds : []);
+  if (idSet.size === 0 || !Array.isArray(transactions) || transactions.length === 0) {
+    return { count: 0, items: [], types: [], uniformType: null, canChangeCategory: false };
+  }
+  const items = transactions.filter((tx) => tx && idSet.has(tx.id));
+  if (items.length === 0) {
+    return { count: 0, items: [], types: [], uniformType: null, canChangeCategory: false };
+  }
+  const typeSet = new Set(
+    items.map((tx) => (tx.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense)),
+  );
+  const types = Array.from(typeSet);
+  const uniformType = types.length === 1 ? types[0] : null;
+  return {
+    count: items.length,
+    items,
+    types,
+    uniformType,
+    canChangeCategory: uniformType !== null,
+  };
+}
+
+/**
  * 帳本狀態、BYOC 設定與本機離線佇列管理模組。
  */

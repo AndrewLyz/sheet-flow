@@ -89,7 +89,7 @@ export {
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.15.2.0';
+export const APP_VERSION = '0.15.3.0';
 import {
   MASKED_AMOUNT,
   EXPENSE_CATEGORIES,
@@ -116,6 +116,7 @@ import {
   resolveDefaultCreateDate,
   selectTopBudgetAlertCategories,
   formatTransactionsToCsv,
+  resolveBatchSelectionMeta,
   formatCurrency,
   resolveYearMonth,
   shiftYearMonth,
@@ -191,6 +192,7 @@ export {
   resolveDefaultCreateDate,
   selectTopBudgetAlertCategories,
   formatTransactionsToCsv,
+  resolveBatchSelectionMeta,
   formatCurrency,
   resolveYearMonth,
   shiftYearMonth,
@@ -1655,6 +1657,10 @@ function initBrowserApp() {
     budgetExpandedCat: null,
     ledgerBudgetExpanded: false,
     ledgerBudgetHasAlerts: false,
+    batchMode: false,
+    batchSelectedIds: new Set(),
+    batchPickerKind: null,
+    batchPickerDraftValue: '',
     selectedMonth: formatLocalDate(new Date()).slice(0, 7),
     activeLedger: store.getActiveLedger(),
     ledgerPopoverOpen: false,
@@ -1970,6 +1976,20 @@ function initBrowserApp() {
     checkUpdateBtn: document.getElementById('check-update-btn'),
     exportCsvMonthBtn: document.getElementById('export-csv-month-btn'),
     exportCsvYearBtn: document.getElementById('export-csv-year-btn'),
+    ledgerBatchToggleBtn: document.getElementById('ledger-batch-toggle-btn'),
+    bottomDock: document.querySelector('.bottom-dock'),
+    batchActionBar: document.getElementById('batch-action-bar'),
+    batchSelectAllBtn: document.getElementById('batch-select-all-btn'),
+    batchCountLabel: document.getElementById('batch-count-label'),
+    batchCategoryBtn: document.getElementById('batch-category-btn'),
+    batchLedgerBtn: document.getElementById('batch-ledger-btn'),
+    batchDeleteBtn: document.getElementById('batch-delete-btn'),
+    batchDoneBtn: document.getElementById('batch-done-btn'),
+    batchPickerModal: document.getElementById('batch-picker-modal'),
+    batchPickerTitle: document.getElementById('batch-picker-title'),
+    batchPickerList: document.getElementById('batch-picker-list'),
+    batchPickerCancelBtn: document.getElementById('batch-picker-cancel-btn'),
+    batchPickerApplyBtn: document.getElementById('batch-picker-apply-btn'),
     appVersion: document.getElementById('app-version'),
     confirmModal: document.getElementById('confirm-modal'),
     confirmTitle: document.getElementById('confirm-title'),
@@ -2210,7 +2230,7 @@ function initBrowserApp() {
     transactions,
     emptyMessage,
     animateStagger = false,
-    { showLedgerBadge = false, onJumpMonth = null } = {},
+    { showLedgerBadge = false, onJumpMonth = null, enableBatchSelect = false } = {},
   ) {
     container.replaceChildren();
     const groups = groupTransactionsByDate(transactions, formatLocalDate(new Date()));
@@ -2290,7 +2310,14 @@ function initBrowserApp() {
         );
         actions.append(dupBtn, delBtn);
 
-        const fg = createEl('div', 'tx-row-fg');
+        const isBatchRow = enableBatchSelect && state.batchMode;
+        const isBatchSelected = isBatchRow && state.batchSelectedIds.has(tx.id);
+        const fg = createEl('div', `tx-row-fg${isBatchSelected ? ' is-batch-selected' : ''}`);
+        if (isBatchRow) {
+          const check = createEl('span', `tx-batch-check${isBatchSelected ? ' is-checked' : ''}`);
+          check.setAttribute('aria-hidden', 'true');
+          fg.appendChild(check);
+        }
         fg.appendChild(createCategoryBadgeEl(tx.category, 36, 10));
 
         const main = createEl('div', 'tx-main');
@@ -2344,6 +2371,24 @@ function initBrowserApp() {
         fg.appendChild(right);
 
         fg.addEventListener('click', () => {
+          if (fg.dataset.justLongPressed) {
+            delete fg.dataset.justLongPressed;
+            return;
+          }
+          if (isBatchRow) {
+            triggerHaptic('selection');
+            if (state.batchSelectedIds.has(tx.id)) {
+              state.batchSelectedIds.delete(tx.id);
+            } else {
+              state.batchSelectedIds.add(tx.id);
+            }
+            const checked = state.batchSelectedIds.has(tx.id);
+            fg.classList.toggle('is-batch-selected', checked);
+            const checkEl = fg.querySelector('.tx-batch-check');
+            if (checkEl) checkEl.classList.toggle('is-checked', checked);
+            updateBatchActionBar();
+            return;
+          }
           if (fg.dataset.justSwiped) return;
           if (wrap.classList.contains('is-open')) {
             closeAllOpenSwipeRows();
@@ -2351,7 +2396,42 @@ function initBrowserApp() {
           }
           openEditSheet(tx);
         });
-        bindSwipeRow(wrap, fg);
+        if (!isBatchRow) {
+          bindSwipeRow(wrap, fg);
+          if (enableBatchSelect) {
+            let lpTimer = null;
+            let lpStartX = 0;
+            let lpStartY = 0;
+            const cancelLp = () => {
+              if (lpTimer) {
+                window.clearTimeout(lpTimer);
+                lpTimer = null;
+              }
+            };
+            fg.addEventListener('pointerdown', (e) => {
+              if (e.button !== 0 && e.pointerType === 'mouse') return;
+              lpStartX = e.clientX;
+              lpStartY = e.clientY;
+              cancelLp();
+              lpTimer = window.setTimeout(() => {
+                lpTimer = null;
+                if (wrap.classList.contains('is-open')) return;
+                fg.dataset.justLongPressed = '1';
+                triggerHaptic('selection');
+                enterBatchMode(tx.id);
+              }, 450);
+            });
+            fg.addEventListener('pointermove', (e) => {
+              if (!lpTimer) return;
+              if (Math.hypot(e.clientX - lpStartX, e.clientY - lpStartY) > 10) {
+                cancelLp();
+              }
+            });
+            fg.addEventListener('pointerup', cancelLp);
+            fg.addEventListener('pointercancel', cancelLp);
+            fg.addEventListener('pointerleave', cancelLp);
+          }
+        }
 
         wrap.append(actions, fg);
         card.appendChild(wrap);
@@ -3223,6 +3303,58 @@ function initBrowserApp() {
         : state.activeTab === 'budget'
         ? '預算管理'
         : `共 ${view.transactions.length} 筆`;
+    if (els.ledgerBatchToggleBtn) {
+      const showBtn = state.activeTab === 'ledger' && view.transactions.length > 0 && !state.batchMode;
+      els.ledgerBatchToggleBtn.hidden = !showBtn;
+      els.ledgerBatchToggleBtn.textContent = '多選';
+    }
+  }
+
+  function updateBatchActionBar() {
+    if (!els.batchActionBar) return;
+    const view = store.getMonthView(state.selectedMonth, state.activeLedger);
+    const totalIds = view.transactions.map((t) => t.id);
+    const selectedCount = totalIds.filter((id) => state.batchSelectedIds.has(id)).length;
+    if (els.batchCountLabel) {
+      els.batchCountLabel.textContent = `已選 ${selectedCount} 筆`;
+    }
+    if (els.batchSelectAllBtn) {
+      const allSelected = totalIds.length > 0 && selectedCount === totalIds.length;
+      els.batchSelectAllBtn.textContent = allSelected ? '取消全選' : '全選';
+    }
+    if (els.ledgerBatchToggleBtn) {
+      els.ledgerBatchToggleBtn.hidden =
+        state.activeTab !== 'ledger' || totalIds.length === 0 || state.batchMode;
+    }
+  }
+
+  function closeBatchPickerModal() {
+    if (!els.batchPickerModal) return;
+    els.batchPickerModal.hidden = true;
+    state.batchPickerKind = null;
+    state.batchPickerDraftValue = '';
+    if (els.batchPickerApplyBtn) els.batchPickerApplyBtn.disabled = true;
+  }
+
+  function enterBatchMode(initialTxId = null) {
+    closeAllOpenSwipeRows();
+    closeLedgerPopover();
+    state.batchMode = true;
+    state.batchSelectedIds = new Set(initialTxId ? [initialTxId] : []);
+    if (els.bottomDock) els.bottomDock.classList.add('is-batch-mode');
+    if (els.batchActionBar) els.batchActionBar.hidden = false;
+    updateBatchActionBar();
+    renderAll();
+  }
+
+  function exitBatchMode() {
+    if (!state.batchMode && state.batchSelectedIds.size === 0) return;
+    state.batchMode = false;
+    state.batchSelectedIds.clear();
+    closeBatchPickerModal();
+    if (els.bottomDock) els.bottomDock.classList.remove('is-batch-mode');
+    if (els.batchActionBar) els.batchActionBar.hidden = true;
+    renderAll();
   }
 
   function setLedgerPopoverExpanded(expanded) {
@@ -3320,6 +3452,7 @@ function initBrowserApp() {
         if (ledgerName !== state.activeLedger) {
           state.activeLedger = store.setActiveLedger(ledgerName);
           state.ledgerBudgetExpanded = false;
+          exitBatchMode();
           resetAnalyticsSelections();
           renderAll({ animateCurrency: true });
         }
@@ -3350,6 +3483,7 @@ function initBrowserApp() {
         view.transactions,
         '此月份尚無明細，點右下角「＋」開始記一筆',
         false,
+        { enableBatchSelect: true },
       );
     }
     if (needAnalytics) {
@@ -3414,6 +3548,7 @@ function initBrowserApp() {
         view.transactions,
         '此月份尚無明細，點右下角「＋」開始記一筆',
         animateDirection !== 0,
+        { enableBatchSelect: true },
       );
       state.dirtyPages.analytics = true;
       state.dirtyPages.budget = true;
@@ -3635,6 +3770,9 @@ function initBrowserApp() {
     const prevPage = state.currentPage;
     state.currentPage = target;
     state.activeTab = MAIN_TABS[target] || 'ledger';
+    if (state.activeTab !== 'ledger' && state.batchMode) {
+      exitBatchMode();
+    }
     flushDirtyPages(state.activeTab);
     if (els.glassTabs) {
       els.glassTabs.dataset.active = String(target);
@@ -6561,6 +6699,7 @@ function initBrowserApp() {
     let rowFg = null;
 
     els.pagerViewport.addEventListener('pointerdown', (e) => {
+      if (state.batchMode) return;
       if (e.button !== 0 && e.pointerType === 'mouse') return;
       if (
         e.target.closest(
@@ -6655,6 +6794,7 @@ function initBrowserApp() {
     const nextYear = String(nextMonth).slice(0, 4);
     state.selectedMonth = nextMonth;
     state.ledgerBudgetExpanded = false;
+    exitBatchMode();
     resetAnalyticsSelections();
     renderAll({
       animateDirection: dir,
@@ -8529,6 +8669,205 @@ function initBrowserApp() {
       triggerFileDownload(`SheetFlow-${year}.csv`, csv, 'text/csv;charset=utf-8;');
       triggerHaptic('success');
       showToast(`已匯出 ${year} 年 ${txs.length} 筆 CSV`);
+    });
+  }
+
+  /* ===== F7: Batch Action Bar & Picker Modal ===== */
+  if (els.ledgerBatchToggleBtn) {
+    els.ledgerBatchToggleBtn.addEventListener('click', () => {
+      triggerHaptic('selection');
+      if (state.batchMode) {
+        exitBatchMode();
+      } else {
+        enterBatchMode();
+      }
+    });
+  }
+
+  if (els.batchDoneBtn) {
+    els.batchDoneBtn.addEventListener('click', () => {
+      triggerHaptic('selection');
+      exitBatchMode();
+    });
+  }
+
+  if (els.batchSelectAllBtn) {
+    els.batchSelectAllBtn.addEventListener('click', () => {
+      const view = store.getMonthView(state.selectedMonth, state.activeLedger);
+      const ids = view.transactions.map((t) => t.id);
+      const allSelected = ids.length > 0 && ids.every((id) => state.batchSelectedIds.has(id));
+      state.batchSelectedIds = allSelected ? new Set() : new Set(ids);
+      triggerHaptic('selection');
+      updateBatchActionBar();
+      renderAll();
+    });
+  }
+
+  function openBatchPickerModal(kind, uniformType = TX_TYPE.expense) {
+    if (!els.batchPickerModal || !els.batchPickerList) return;
+    state.batchPickerKind = kind;
+    state.batchPickerDraftValue = '';
+    if (els.batchPickerApplyBtn) els.batchPickerApplyBtn.disabled = true;
+    const catalogs = store.getCatalogs();
+    els.batchPickerList.replaceChildren();
+    const selectDraft = (val, btnEl) => {
+      state.batchPickerDraftValue = val;
+      for (const el of els.batchPickerList.querySelectorAll('.batch-picker-item')) {
+        el.classList.toggle('is-selected', el === btnEl);
+      }
+      if (els.batchPickerApplyBtn) els.batchPickerApplyBtn.disabled = false;
+      triggerHaptic('selection');
+    };
+    if (kind === 'category') {
+      if (els.batchPickerTitle) {
+        els.batchPickerTitle.textContent =
+          uniformType === TX_TYPE.income ? '批次變更收入分類' : '批次變更支出分類';
+      }
+      const list =
+        uniformType === TX_TYPE.income ? catalogs.incomeCategories : catalogs.expenseCategories;
+      for (const cat of list) {
+        const btn = createEl('button', 'batch-picker-item');
+        btn.type = 'button';
+        btn.appendChild(createCategoryBadgeEl(cat, 26, 7));
+        btn.appendChild(createEl('span', '', cat));
+        btn.addEventListener('click', () => selectDraft(cat, btn));
+        els.batchPickerList.appendChild(btn);
+      }
+    } else if (kind === 'ledger') {
+      if (els.batchPickerTitle) els.batchPickerTitle.textContent = '批次移動至帳本';
+      for (const ledgerName of catalogs.ledgers) {
+        const btn = createEl('button', 'batch-picker-item');
+        btn.type = 'button';
+        btn.appendChild(createEl('span', '', ledgerName));
+        btn.addEventListener('click', () => selectDraft(ledgerName, btn));
+        els.batchPickerList.appendChild(btn);
+      }
+    }
+    els.batchPickerModal.hidden = false;
+  }
+
+  if (els.batchPickerApplyBtn) {
+    els.batchPickerApplyBtn.addEventListener('click', () => {
+      const kind = state.batchPickerKind;
+      const targetVal = state.batchPickerDraftValue;
+      if (!kind || !targetVal) return;
+      const view = store.getMonthView(state.selectedMonth, state.activeLedger);
+      const meta = resolveBatchSelectionMeta(view.transactions, state.batchSelectedIds);
+      if (meta.count === 0) {
+        closeBatchPickerModal();
+        return;
+      }
+      for (const tx of meta.items) {
+        if (tx.syncStatus === SYNC_STATUS.synced) {
+          store.ensureRemoteTransactionCached(tx);
+        }
+        store.queueEditTransaction(tx.id, {
+          date: tx.date,
+          type: tx.type,
+          merchant: tx.merchant || '',
+          category: kind === 'category' ? targetVal : tx.category,
+          amount: tx.amount,
+          paymentMethod: tx.paymentMethod,
+          note: tx.note || '',
+          ledger:
+            kind === 'ledger'
+              ? targetVal
+              : tx.ledger
+              ? normalizeLedgerName(tx.ledger)
+              : state.activeLedger,
+        });
+      }
+      closeBatchPickerModal();
+      const refreshed = store.getMonthView(state.selectedMonth, state.activeLedger);
+      const remainingIds = new Set(refreshed.transactions.map((t) => t.id));
+      state.batchSelectedIds = new Set(
+        Array.from(state.batchSelectedIds).filter((id) => remainingIds.has(id)),
+      );
+      if (refreshed.transactions.length === 0) {
+        exitBatchMode();
+      } else {
+        updateBatchActionBar();
+        renderAll();
+      }
+      triggerHaptic('success');
+      showToast(
+        kind === 'category'
+          ? `已將 ${meta.count} 筆分類改為「${targetVal}」`
+          : `已將 ${meta.count} 筆移至「${targetVal}」`,
+      );
+      void runBackgroundSync();
+    });
+  }
+
+  if (els.batchPickerCancelBtn) {
+    els.batchPickerCancelBtn.addEventListener('click', closeBatchPickerModal);
+  }
+  if (els.batchPickerModal) {
+    els.batchPickerModal.addEventListener('click', (e) => {
+      if (e.target === els.batchPickerModal) closeBatchPickerModal();
+    });
+  }
+
+  if (els.batchCategoryBtn) {
+    els.batchCategoryBtn.addEventListener('click', () => {
+      const view = store.getMonthView(state.selectedMonth, state.activeLedger);
+      const meta = resolveBatchSelectionMeta(view.transactions, state.batchSelectedIds);
+      if (meta.count === 0) {
+        showToast('請先勾選紀錄');
+        return;
+      }
+      if (!meta.canChangeCategory) {
+        showToast('請僅勾選同類型（全支出或全收入）再批次改分類');
+        return;
+      }
+      openBatchPickerModal('category', meta.uniformType);
+    });
+  }
+
+  if (els.batchLedgerBtn) {
+    els.batchLedgerBtn.addEventListener('click', () => {
+      const view = store.getMonthView(state.selectedMonth, state.activeLedger);
+      const meta = resolveBatchSelectionMeta(view.transactions, state.batchSelectedIds);
+      if (meta.count === 0) {
+        showToast('請先勾選紀錄');
+        return;
+      }
+      openBatchPickerModal('ledger');
+    });
+  }
+
+  if (els.batchDeleteBtn) {
+    els.batchDeleteBtn.addEventListener('click', async () => {
+      const view = store.getMonthView(state.selectedMonth, state.activeLedger);
+      const meta = resolveBatchSelectionMeta(view.transactions, state.batchSelectedIds);
+      if (meta.count === 0) {
+        showToast('請先勾選紀錄');
+        return;
+      }
+      const confirmed = await openConfirmDialog({
+        title: '批次刪除紀錄？',
+        message: `確定刪除已選的 ${meta.count} 筆紀錄嗎？`,
+        confirmLabel: '刪除',
+        danger: true,
+      });
+      if (!confirmed) return;
+      for (const tx of meta.items) {
+        if (tx.syncStatus === SYNC_STATUS.synced) {
+          store.ensureRemoteTransactionCached(tx);
+        }
+        store.queueDeleteTransaction(tx.id);
+      }
+      state.batchSelectedIds.clear();
+      const refreshed = store.getMonthView(state.selectedMonth, state.activeLedger);
+      if (refreshed.transactions.length === 0) {
+        exitBatchMode();
+      } else {
+        updateBatchActionBar();
+        renderAll();
+      }
+      triggerHaptic('success');
+      showToast(`已刪除 ${meta.count} 筆紀錄`);
+      void runBackgroundSync();
     });
   }
   if (els.budgetEditBtn) {

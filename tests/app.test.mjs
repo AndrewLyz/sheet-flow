@@ -9,6 +9,7 @@ import {
   resolveDefaultCreateDate,
   selectTopBudgetAlertCategories,
   formatTransactionsToCsv,
+  resolveBatchSelectionMeta,
 } from '../src/domain.js';
 import {
   EXPENSE_CATEGORIES,
@@ -5823,4 +5824,78 @@ test('Slice BL: U10 last category, F8 top budget alerts, and F4 CSV export', () 
   assert.ok(csv.includes('"加飯\n加蛋"'));
   assert.ok(csv.includes('2026-12-24,收入,2000,獎金,轉帳,總帳本,公司,,待同步'));
   assert.ok(csv.includes('已同步'));
+});
+
+test('Slice BM: F7 resolveBatchSelectionMeta and batch store mutations', () => {
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage });
+
+  const txExp1 = store.addTransaction({
+    date: '2026-12-24',
+    type: '支出',
+    category: '飲食',
+    amount: 100,
+    paymentMethod: '現金',
+    ledger: '總帳本',
+  });
+  const txExp2 = store.addTransaction({
+    date: '2026-12-23',
+    type: '支出',
+    category: '交通',
+    amount: 60,
+    paymentMethod: '現金',
+    ledger: '總帳本',
+  });
+  const txInc = store.addTransaction({
+    date: '2026-12-22',
+    type: '收入',
+    category: '薪資',
+    amount: 1000,
+    paymentMethod: '轉帳',
+    ledger: '總帳本',
+  });
+  const list = [txExp1, txExp2, txInc];
+
+  // Empty selection
+  assert.deepEqual(resolveBatchSelectionMeta(list, new Set()), {
+    count: 0,
+    items: [],
+    types: [],
+    uniformType: null,
+    canChangeCategory: false,
+  });
+
+  // Uniform expense selection
+  const expMeta = resolveBatchSelectionMeta(list, new Set([txExp1.id, txExp2.id]));
+  assert.equal(expMeta.count, 2);
+  assert.equal(expMeta.uniformType, '支出');
+  assert.equal(expMeta.canChangeCategory, true);
+
+  // Uniform income selection
+  const incMeta = resolveBatchSelectionMeta(list, [txInc.id]);
+  assert.equal(incMeta.count, 1);
+  assert.equal(incMeta.uniformType, '收入');
+  assert.equal(incMeta.canChangeCategory, true);
+
+  // Mixed selection blocks batch category change
+  const mixedMeta = resolveBatchSelectionMeta(list, new Set([txExp1.id, txInc.id]));
+  assert.equal(mixedMeta.count, 2);
+  assert.equal(mixedMeta.uniformType, null);
+  assert.equal(mixedMeta.canChangeCategory, false);
+
+  // Batch edit category & ledger + batch delete coalesce cleanly in queue
+  for (const tx of expMeta.items) {
+    store.queueEditTransaction(tx.id, { ...tx, category: '居住日用', ledger: '總帳本' });
+  }
+  let q = store.getQueue();
+  assert.equal(q.length, 3);
+  assert.equal(q.find((x) => x.id === txExp1.id).category, '居住日用');
+  assert.equal(q.find((x) => x.id === txExp2.id).category, '居住日用');
+
+  store.queueDeleteTransaction(txExp1.id);
+  store.queueDeleteTransaction(txExp2.id);
+  q = store.getQueue();
+  // Queued create items deleted before syncing are cleanly dropped from queue
+  assert.equal(q.length, 1);
+  assert.equal(q[0].id, txInc.id);
 });
