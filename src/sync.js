@@ -30,6 +30,8 @@ export function createSyncEngine({
   timeoutMs = 15000,
 }) {
   let inflightSync = null;
+  let followUpRequested = false;
+  const MAX_FOLLOWUP_PASSES = 4;
 
   async function fetchWithTimeout(url, options) {
     if (typeof AbortController === 'undefined' || !timeoutMs || timeoutMs <= 0) {
@@ -403,88 +405,124 @@ export function createSyncEngine({
   }
 
   function syncPending() {
-    if (inflightSync) return inflightSync;
+    if (inflightSync) {
+      followUpRequested = true;
+      return inflightSync;
+    }
 
     inflightSync = (async () => {
-      const pending = store.getQueue().filter((item) => item.syncStatus === SYNC_STATUS.pending);
-      const pendingRenames = store.getPendingRenames();
-      const catalogsDirty = store.getCatalogs().dirty;
-      if (pending.length === 0 && pendingRenames.length === 0 && !catalogsDirty) {
-        return { ok: true, syncedCount: 0, skipped: true };
-      }
-      if (!isOnline()) {
-        return { ok: false, offline: true, skipped: true, message: '目前離線，已暫存待同步佇列' };
-      }
-      if (!store.hasValidConfig()) {
-        return { ok: false, unconfigured: true, skipped: true, message: '尚未設定連線資訊，已暫存待同步佇列' };
-      }
+      let totalSyncedCount = 0;
+      let anySkipped = true;
 
-      const creates = pending.filter((item) => item.op === QUEUE_OP.create);
-      const updates = pending.filter((item) => item.op === QUEUE_OP.update);
-      const deletes = pending.filter((item) => item.op === QUEUE_OP.delete);
+      for (let pass = 0; pass < MAX_FOLLOWUP_PASSES; pass += 1) {
+        followUpRequested = false;
+        const pending = store.getQueue().filter((item) => item.syncStatus === SYNC_STATUS.pending);
+        const pendingRenames = store.getPendingRenames();
+        const catalogsDirty = store.getCatalogs().dirty;
+        if (pending.length === 0 && pendingRenames.length === 0 && !catalogsDirty) {
+          if (pass === 0) return { ok: true, syncedCount: 0, skipped: true };
+          break;
+        }
+        anySkipped = false;
+        if (!isOnline()) {
+          return {
+            ok: false,
+            offline: true,
+            skipped: pass === 0,
+            syncedCount: totalSyncedCount,
+            message: '目前離線，已暫存待同步佇列',
+          };
+        }
+        if (!store.hasValidConfig()) {
+          return {
+            ok: false,
+            unconfigured: true,
+            skipped: pass === 0,
+            syncedCount: totalSyncedCount,
+            message: '尚未設定連線資訊，已暫存待同步佇列',
+          };
+        }
 
-      let syncedCount = 0;
-      let firstFailure = null;
+        const creates = pending.filter((item) => item.op === QUEUE_OP.create);
+        const updates = pending.filter((item) => item.op === QUEUE_OP.update);
+        const deletes = pending.filter((item) => item.op === QUEUE_OP.delete);
 
-      // 先於 create/update 補傳既有的批次更名，避免更名後再以舊名稱記的新交易被誤改
-      if (store.getPendingRenames().length > 0) {
-        const renameRes = await syncPendingRenames();
-        if (!renameRes.ok && !renameRes.skipped) {
-          if (renameRes.offline) {
-            return { ...renameRes, syncedCount };
+        let syncedCount = 0;
+        let firstFailure = null;
+
+        // 先於 create/update 補傳既有的批次更名，避免更名後再以舊名稱記的新交易被誤改
+        if (store.getPendingRenames().length > 0) {
+          const renameRes = await syncPendingRenames();
+          if (!renameRes.ok && !renameRes.skipped) {
+            if (renameRes.offline) {
+              return { ...renameRes, syncedCount: totalSyncedCount + syncedCount };
+            }
+            if (!firstFailure) firstFailure = renameRes;
           }
-          if (!firstFailure) firstFailure = renameRes;
         }
-      }
 
-      const createRes = await flushCreateBatch(creates);
-      syncedCount += createRes.syncedCount || 0;
-      if (!createRes.ok) {
-        if (createRes.offline) {
-          return { ...createRes, syncedCount };
-        }
-        if (!firstFailure) firstFailure = createRes;
-      }
-
-      const mutRes = await flushMutationBatch(updates, deletes);
-      syncedCount += mutRes.syncedCount || 0;
-      if (!mutRes.ok) {
-        if (mutRes.offline) {
-          return { ...mutRes, syncedCount };
-        }
-        if (!firstFailure) firstFailure = mutRes;
-      }
-
-      // 交易上傳期間若有併發新增的更名請求，補送剩餘 pendingRenames
-      if (!firstFailure && store.getPendingRenames().length > 0) {
-        const trailingRenameRes = await syncPendingRenames();
-        if (!trailingRenameRes.ok && !trailingRenameRes.skipped) {
-          if (trailingRenameRes.offline) {
-            return { ...trailingRenameRes, syncedCount };
+        const createRes = await flushCreateBatch(creates);
+        syncedCount += createRes.syncedCount || 0;
+        if (!createRes.ok) {
+          if (createRes.offline) {
+            return { ...createRes, syncedCount: totalSyncedCount + syncedCount };
           }
-          firstFailure = trailingRenameRes;
+          if (!firstFailure) firstFailure = createRes;
         }
-      }
 
-      if (store.getCatalogs().dirty && store.getPendingRenames().length === 0) {
-        const settingsRes = await syncSettings();
-        if (!settingsRes.ok && !settingsRes.skipped) {
-          if (settingsRes.offline) {
-            return { ...settingsRes, syncedCount };
+        const mutRes = await flushMutationBatch(updates, deletes);
+        syncedCount += mutRes.syncedCount || 0;
+        if (!mutRes.ok) {
+          if (mutRes.offline) {
+            return { ...mutRes, syncedCount: totalSyncedCount + syncedCount };
           }
-          if (!firstFailure) firstFailure = settingsRes;
+          if (!firstFailure) firstFailure = mutRes;
+        }
+
+        // 交易上傳期間若有併發新增的更名請求，補送剩餘 pendingRenames
+        if (!firstFailure && store.getPendingRenames().length > 0) {
+          const trailingRenameRes = await syncPendingRenames();
+          if (!trailingRenameRes.ok && !trailingRenameRes.skipped) {
+            if (trailingRenameRes.offline) {
+              return { ...trailingRenameRes, syncedCount: totalSyncedCount + syncedCount };
+            }
+            firstFailure = trailingRenameRes;
+          }
+        }
+
+        if (store.getCatalogs().dirty && store.getPendingRenames().length === 0) {
+          const settingsRes = await syncSettings();
+          if (!settingsRes.ok && !settingsRes.skipped) {
+            if (settingsRes.offline) {
+              return { ...settingsRes, syncedCount: totalSyncedCount + syncedCount };
+            }
+            if (!firstFailure) firstFailure = settingsRes;
+          }
+        }
+
+        totalSyncedCount += syncedCount;
+
+        if (firstFailure) {
+          return {
+            ok: false,
+            error: firstFailure.error,
+            message: firstFailure.message,
+            syncedCount: totalSyncedCount,
+          };
+        }
+
+        const hasMorePending =
+          store.getQueue().some((item) => item.syncStatus === SYNC_STATUS.pending) ||
+          store.getPendingRenames().length > 0 ||
+          store.getCatalogs().dirty;
+        if (!followUpRequested || !hasMorePending) {
+          break;
         }
       }
 
-      if (firstFailure) {
-        return {
-          ok: false,
-          error: firstFailure.error,
-          message: firstFailure.message,
-          syncedCount,
-        };
-      }
-      return { ok: true, syncedCount };
+      return anySkipped
+        ? { ok: true, syncedCount: 0, skipped: true }
+        : { ok: true, syncedCount: totalSyncedCount };
     })();
 
     inflightSync.finally(() => {

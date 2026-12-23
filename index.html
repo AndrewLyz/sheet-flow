@@ -33,7 +33,7 @@
       var root = document.documentElement;
       root.dataset.theme = theme;
       root.dataset.splashTheme = theme === 'paper-light' ? 'light' : 'dark';
-      var bgMap = { 'paper-light': '#F5F2EB', 'paper-dark': '#1A1918', 'glass-flat': '#070709' };
+      var bgMap = { 'paper-light': '#F5F2EB', 'paper-dark': '#161719', 'glass-flat': '#070709' };
       root.style.backgroundColor = bgMap[theme];
       window.__sfActiveTheme = theme;
 
@@ -90,8 +90,8 @@
       color: #2B2A28;
     }
     html[data-theme="paper-dark"] .sf-splash {
-      background: #1A1918;
-      color: #EAE6DF;
+      background: #161719;
+      color: #F0F2F5;
     }
     html[data-theme="glass-flat"] .sf-splash {
       background:
@@ -835,7 +835,7 @@
               </section>
 
               <div class="version-footer">
-                <p id="app-version" class="app-version">SheetFlow v0.15.0.1</p>
+                <p id="app-version" class="app-version">SheetFlow v0.15.1.0</p>
                 <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
               </div>
             </div>

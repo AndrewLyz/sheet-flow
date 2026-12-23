@@ -5725,96 +5725,96 @@ html[data-theme="paper-light"] {
   --shadow-fab: 0 10px 24px rgba(79, 104, 125, 0.26);
 }
 
-/* ===== Theme 2: Paper Dark (Eye-Care Warm Charcoal MUJI Matte) ===== */
+/* ===== Theme 2: Dark (Crisp Neutral Charcoal Matte — Zero Yellow Cast) ===== */
 html[data-theme="paper-dark"] {
   color-scheme: dark;
 
   /* 基礎層 (Base) */
-  --bg-canvas: #1A1918;
-  --bg-card: #252422;
-  --bg-elevated: #312F2C;
-  --border-subtle: rgba(234, 230, 223, 0.12);
+  --bg-canvas: #161719;
+  --bg-card: #202225;
+  --bg-elevated: #2B2E33;
+  --border-subtle: rgba(240, 242, 245, 0.12);
 
   /* 文字層 (Text) */
-  --text-primary: #EAE6DF;
-  --text-secondary: #9A958C;
-  --text-muted: #7C776F;
-  --badge-fg: #F2EFE9;
+  --text-primary: #F0F2F5;
+  --text-secondary: #9CA3AF;
+  --text-muted: #7B8290;
+  --badge-fg: #F5F7FA;
 
-  /* 語意層 (Semantic — WCAG AA on #252422, desaturated) */
-  --color-expense: #D47A63;
-  --color-income: #7FA68A;
-  --color-accent: #84A3BD;
-  --color-warning: #CFA05E;
-  --color-expense-tint: rgba(212, 122, 99, 0.18);
-  --color-income-tint: rgba(127, 166, 138, 0.18);
-  --color-accent-tint: rgba(132, 163, 189, 0.18);
-  --color-warning-tint: rgba(207, 160, 94, 0.18);
+  /* 語意層 (Semantic — Crisp +15~20% Saturation, WCAG AA on #202225) */
+  --color-expense: #E06C58;
+  --color-income: #4CC38A;
+  --color-accent: #5EA4D9;
+  --color-warning: #E5A84B;
+  --color-expense-tint: rgba(224, 108, 88, 0.18);
+  --color-income-tint: rgba(76, 195, 138, 0.18);
+  --color-accent-tint: rgba(94, 164, 217, 0.20);
+  --color-warning-tint: rgba(229, 168, 75, 0.18);
 
-  /* 護眼分類預設色盤（深色低眩光大地色，預留自定義 Icon 與顏色擴充） */
-  --cat-color-1: #AD6143; /* 赤陶磚橘 — 飲食 */
-  --cat-color-2: #587287; /* 霧藍灰 — 交通 / 投資 */
-  --cat-color-3: #5A7D64; /* 鼠尾草綠 — 居住日用 / 薪資 */
-  --cat-color-4: #5F807E; /* 青灰綠 — 日用 / 副業 */
-  --cat-color-5: #816982; /* 藕荷灰紫 — 運動娛樂 */
-  --cat-color-6: #9E606B; /* 乾燥玫瑰 — 個人打理 / 購物 */
-  --cat-color-7: #AD5E56; /* 磚紅 — 醫療 */
-  --cat-color-8: #7D766D; /* 暖石岩灰 — 固定與其他 */
+  /* 分類預設色盤（中性深色清亮色票） */
+  --cat-color-1: #D67248; /* 珊瑚磚橘 — 飲食 */
+  --cat-color-2: #4E8DC4; /* 清朗霧藍 — 交通 / 投資 */
+  --cat-color-3: #4FB37C; /* 清透翠綠 — 居住日用 / 薪資 */
+  --cat-color-4: #4BA8A8; /* 湖水青綠 — 日用 / 副業 */
+  --cat-color-5: #9E6EC9; /* 柔和紫丁香 — 運動娛樂 */
+  --cat-color-6: #D45D79; /* 薔薇粉紅 — 個人打理 / 購物 */
+  --cat-color-7: #D95F59; /* 磚紅 — 醫療 */
+  --cat-color-8: #848C99; /* 冷石岩灰 — 固定與其他 */
 
   /* 舊變數別名映射（保留既有版面相容性） */
   --bg-grouped: var(--bg-canvas);
   --bg-surface: var(--bg-card);
   --bg-swipe-cover: var(--bg-card);
   --bg-tertiary: var(--bg-elevated);
-  --bg-glass: rgba(37, 36, 34, 0.94);
-  --bg-glass-pill: rgba(39, 38, 35, 0.96);
+  --bg-glass: rgba(32, 34, 37, 0.94);
+  --bg-glass-pill: rgba(36, 38, 42, 0.96);
   --glass-clear-bg: var(--bg-card);
   --glass-island-bg: var(--bg-card);
-  --glass-sheet-bg: #201F1D;
-  --glass-popup-bg: #282724;
-  --glass-popup-shadow: 0 20px 44px rgba(0, 0, 0, 0.44), 0 0 0 1px var(--border-subtle);
+  --glass-sheet-bg: #1B1D20;
+  --glass-popup-bg: #232529;
+  --glass-popup-shadow: 0 20px 44px rgba(0, 0, 0, 0.46), 0 0 0 1px var(--border-subtle);
   --glass-sheet-top-border: 1px solid var(--border-subtle);
-  --glass-sheet-shadow: 0 -16px 38px rgba(0, 0, 0, 0.40);
-  --sheet-grabber-bg: rgba(234, 230, 223, 0.24);
-  --glass-swipe-active-bg: #2E2D2A;
-  --glass-swipe-active-shadow: 0 6px 16px rgba(0, 0, 0, 0.26), inset 0 0 0 1px var(--border-subtle);
+  --glass-sheet-shadow: 0 -16px 38px rgba(0, 0, 0, 0.42);
+  --sheet-grabber-bg: rgba(240, 242, 245, 0.24);
+  --glass-swipe-active-bg: #292C31;
+  --glass-swipe-active-shadow: 0 6px 16px rgba(0, 0, 0, 0.28), inset 0 0 0 1px var(--border-subtle);
   --merchant-active-fg: var(--color-accent);
-  --input-tray-bg: #161514;
+  --input-tray-bg: #121315;
   --input-tray-border: var(--border-subtle);
   --input-tray-shadow: none;
-  --input-focus-shadow: 0 0 0 2px rgba(132, 163, 189, 0.24);
-  --seg-track-bg: #151413;
+  --input-focus-shadow: 0 0 0 2px rgba(94, 164, 217, 0.26);
+  --seg-track-bg: #131417;
   --seg-track-shadow: inset 0 0 0 1px var(--border-subtle);
   --seg-thumb-bg: var(--bg-elevated);
-  --seg-thumb-drag-bg: #3A3834;
-  --seg-thumb-shadow: 0 2px 6px rgba(0, 0, 0, 0.26);
-  --seg-thumb-drag-shadow: 0 4px 10px rgba(0, 0, 0, 0.32);
+  --seg-thumb-drag-bg: #353940;
+  --seg-thumb-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+  --seg-thumb-drag-shadow: 0 4px 10px rgba(0, 0, 0, 0.34);
   --sheet-pill-bg: var(--bg-elevated);
   --sheet-pill-border: var(--border-subtle);
   --sheet-pill-shadow: none;
-  --sheet-pill-primary-bg: #4F687D;
-  --sheet-pill-primary-border: #5E788E;
-  --sheet-pill-primary-shadow: 0 4px 12px rgba(0, 0, 0, 0.26);
+  --sheet-pill-primary-bg: #4B8EC2;
+  --sheet-pill-primary-border: #5C9FD2;
+  --sheet-pill-primary-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
   --glass-specular: transparent;
   --glass-edge: var(--border-subtle);
   --glass-border: var(--border-subtle);
   --rim-specular: transparent;
   --rim-mid: var(--border-subtle);
   --rim-bounce: var(--border-subtle);
-  --tab-track-bg: rgba(37, 36, 34, 0.94);
+  --tab-track-bg: rgba(32, 34, 37, 0.94);
   --tab-rest-bg: var(--bg-elevated);
   --tab-inactive-fg: var(--text-secondary);
   --tab-active-fg: var(--text-primary);
   --ambient-top: none;
   --ambient-bottom: none;
-  --status-fade-top: rgba(26, 25, 24, 0.94);
-  --status-fade-mid: rgba(26, 25, 24, 0.78);
-  --topbar-bg: rgba(26, 25, 24, 0.90);
-  --topbar-border: rgba(234, 230, 223, 0.09);
+  --status-fade-top: rgba(22, 23, 25, 0.94);
+  --status-fade-mid: rgba(22, 23, 25, 0.78);
+  --topbar-bg: rgba(22, 23, 25, 0.90);
+  --topbar-border: rgba(240, 242, 245, 0.09);
   --wave-opacity: 0;
-  --grain-opacity: 0.022;
+  --grain-opacity: 0.018;
   --text-tertiary: var(--text-muted);
-  --separator: rgba(234, 230, 223, 0.09);
+  --separator: rgba(240, 242, 245, 0.09);
   --blue: var(--color-accent);
   --blue-tint: var(--color-accent-tint);
   --green: var(--color-income);
@@ -5823,20 +5823,20 @@ html[data-theme="paper-dark"] {
   --red-tint: var(--color-expense-tint);
   --orange: var(--color-warning);
   --orange-tint: var(--color-warning-tint);
-  --calc-num-bg: #2B2A27;
+  --calc-num-bg: #26292E;
   --calc-num-fg: var(--text-primary);
-  --calc-func-bg: #3A3834;
+  --calc-func-bg: #353941;
   --calc-func-fg: var(--text-primary);
-  --calc-op-bg: #AD6143;
+  --calc-op-bg: #D67248;
   --calc-op-fg: var(--badge-fg);
   --calc-key-border: var(--border-subtle);
-  --calc-key-shadow: 0 2px 5px rgba(0, 0, 0, 0.20);
-  --calc-func-border: rgba(234, 230, 223, 0.16);
-  --calc-op-border: #BA6D4E;
-  --calc-op-shadow: 0 4px 10px rgba(0, 0, 0, 0.26);
-  --shadow-glass: 0 10px 26px rgba(0, 0, 0, 0.32);
-  --shadow-card: 0 4px 16px rgba(0, 0, 0, 0.18);
-  --shadow-fab: 0 10px 24px rgba(0, 0, 0, 0.40);
+  --calc-key-shadow: 0 2px 5px rgba(0, 0, 0, 0.22);
+  --calc-func-border: rgba(240, 242, 245, 0.16);
+  --calc-op-border: #E07D53;
+  --calc-op-shadow: 0 4px 10px rgba(0, 0, 0, 0.28);
+  --shadow-glass: 0 10px 26px rgba(0, 0, 0, 0.34);
+  --shadow-card: 0 4px 16px rgba(0, 0, 0, 0.20);
+  --shadow-fab: 0 10px 24px rgba(0, 0, 0, 0.42);
 }
 
 /* Shared Matte Overrides for Paper Light & Paper Dark */

@@ -89,7 +89,7 @@ export {
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.15.0.1';
+export const APP_VERSION = '0.15.1.0';
 import {
   MASKED_AMOUNT,
   EXPENSE_CATEGORIES,
@@ -113,6 +113,7 @@ import {
   shiftIsoDays,
   groupTransactionsByDate,
   formatLocalDate,
+  resolveDefaultCreateDate,
   formatCurrency,
   resolveYearMonth,
   shiftYearMonth,
@@ -185,6 +186,7 @@ export {
   filterTransactions,
   groupTransactionsByDate,
   formatLocalDate,
+  resolveDefaultCreateDate,
   formatCurrency,
   resolveYearMonth,
   shiftYearMonth,
@@ -234,7 +236,7 @@ function createEl(tag, className, text) {
 
 const THEME_META_BG = Object.freeze({
   'paper-light': '#F5F2EB',
-  'paper-dark': '#1A1918',
+  'paper-dark': '#161719',
   'glass-flat': '#070709',
 });
 
@@ -845,6 +847,12 @@ export function detectAppVersionUpgrade(storage, currentVersion) {
     prevVersion: prev,
     currentVersion: curr,
   };
+}
+
+export function computeBackoffDelayMs(attempt, schedule = [5000, 15000, 45000]) {
+  const idx = Math.floor(Number(attempt));
+  if (!Number.isFinite(idx) || idx < 0 || idx >= schedule.length) return null;
+  return schedule[idx];
 }
 
 export function parseSwAppVersion(swText) {
@@ -2352,8 +2360,9 @@ function initBrowserApp() {
     const activeTheme = getActiveTheme();
     if (dimension === 'category') return getCategoryVisualForUi(key);
     const useMuji = activeTheme === 'paper-light' || activeTheme === 'paper-dark';
-    const mujiDimPalette = ['#5E748B', '#5F8066', '#B86B43', '#A66370', '#8A6E8C', '#688C8C', '#C28B4E', '#857D73'];
-    const palette = useMuji ? mujiDimPalette : ANALYTICS_DIM_PALETTE;
+    const lightDimPalette = ['#5A7388', '#5E8068', '#B86544', '#A66570', '#876E88', '#658684', '#B58545', '#847D74'];
+    const darkDimPalette = ['#4E8DC4', '#4FB37C', '#D67248', '#D45D79', '#9E6EC9', '#4BA8A8', '#DBA044', '#848C99'];
+    const palette = activeTheme === 'paper-dark' ? darkDimPalette : useMuji ? lightDimPalette : ANALYTICS_DIM_PALETTE;
     return {
       color: palette[idx % palette.length],
       svg: ANALYTICS_DIM_SVGS[dimension] || ANALYTICS_DIM_SVGS.payment,
@@ -4773,7 +4782,7 @@ function initBrowserApp() {
     state.sheetCategoryTouched = false;
     state.sheetPaymentTouched = false;
     state.editorBudgetBase = null;
-    state.sheetDate = formatLocalDate(new Date());
+    state.sheetDate = resolveDefaultCreateDate(state.selectedMonth, formatLocalDate(new Date()));
     calc.clear();
     presentEditorSheet('', '');
   }
@@ -6807,8 +6816,45 @@ function initBrowserApp() {
   }
 
   /* ===== Sync ===== */
-  async function runBackgroundSync() {
+  let bgRetryAttempt = 0;
+  let bgRetryTimer = 0;
+
+  function cancelBgRetry() {
+    if (bgRetryTimer) {
+      window.clearTimeout(bgRetryTimer);
+      bgRetryTimer = 0;
+    }
+  }
+
+  async function runBackgroundSync({ isAutoRetry = false } = {}) {
+    if (!isAutoRetry) {
+      cancelBgRetry();
+    }
     const result = await syncEngine.syncPending();
+    if (result.ok) {
+      bgRetryAttempt = 0;
+      cancelBgRetry();
+    } else if (
+      result.offline &&
+      !['UNAUTHORIZED', 'OUTDATED_GAS'].includes(result.error) &&
+      navigator.onLine !== false
+    ) {
+      const hasWork =
+        store.getQueue().some((item) => item.syncStatus === SYNC_STATUS.pending) ||
+        store.getPendingRenames().length > 0 ||
+        store.getCatalogs().dirty;
+      if (hasWork) {
+        const delay = computeBackoffDelayMs(bgRetryAttempt);
+        if (delay !== null) {
+          bgRetryAttempt += 1;
+          cancelBgRetry();
+          bgRetryTimer = window.setTimeout(() => {
+            bgRetryTimer = 0;
+            void runBackgroundSync({ isAutoRetry: true });
+          }, delay);
+        }
+      }
+    }
     renderAll();
     return result;
   }
@@ -7491,6 +7537,7 @@ function initBrowserApp() {
       if (els.editMerchant) els.editMerchant.value = '';
       state.sheetNote = '';
       if (els.editNote) els.editNote.value = '';
+      state.editorBudgetBase = null;
       els.editError.hidden = true;
       renderAll();
       renderEditorSheet();
@@ -8370,6 +8417,8 @@ function initBrowserApp() {
   const swUpdater = initServiceWorker();
 
   window.addEventListener('online', () => {
+    bgRetryAttempt = 0;
+    cancelBgRetry();
     renderAll();
     void swUpdater.checkForUpdate({ applyImmediately: false });
     void runBackgroundSync();

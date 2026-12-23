@@ -380,19 +380,50 @@ export const CATEGORY_ICON_LIBRARY = Object.freeze({
   },
 });
 
+export const DARK_MUJI_CATEGORY_COLORS = Object.freeze({
+  飲食: '#D67248',
+  餐飲: '#D67248',
+  交通: '#4E8DC4',
+  居住日用: '#4FB37C',
+  居家: '#4FB37C',
+  日用: '#4BA8A8',
+  運動娛樂: '#9E6EC9',
+  娛樂: '#9E6EC9',
+  個人打理: '#D45D79',
+  購物: '#D45D79',
+  醫療: '#D95F59',
+  固定與其他: '#848C99',
+  薪資: '#4FB37C',
+  獎金: '#DBA044',
+  投資: '#4E8DC4',
+  副業: '#4BA8A8',
+  其他: '#848C99',
+});
+
+export const DARK_MUJI_CUSTOM_BADGE_PALETTE = Object.freeze([
+  '#D67248',
+  '#4E8DC4',
+  '#4FB37C',
+  '#4BA8A8',
+  '#9E6EC9',
+  '#D45D79',
+  '#D95F59',
+  '#848C99',
+]);
+
 export const CATEGORY_COLOR_PRESETS = Object.freeze([
-  Object.freeze({ id: '1', label: '赤陶磚橘', light: '#B86544', dark: '#AD6143', glass: '#DA8E31' }),
-  Object.freeze({ id: '2', label: '霧藍灰', light: '#5A7388', dark: '#587287', glass: '#3285D4' }),
-  Object.freeze({ id: '3', label: '鼠尾草綠', light: '#5E8068', dark: '#5A7D64', glass: '#3EC06F' }),
-  Object.freeze({ id: '4', label: '青灰綠', light: '#658684', dark: '#5F807E', glass: '#38A5BA' }),
-  Object.freeze({ id: '5', label: '藕荷灰紫', light: '#876E88', dark: '#816982', glass: '#A256D4' }),
-  Object.freeze({ id: '6', label: '乾燥玫瑰', light: '#A66570', dark: '#9E606B', glass: '#DC4768' }),
-  Object.freeze({ id: '7', label: '磚紅', light: '#B5625A', dark: '#AD5E56', glass: '#D65047' }),
-  Object.freeze({ id: '8', label: '暖石岩灰', light: '#847D74', dark: '#7D766D', glass: '#80848E' }),
-  Object.freeze({ id: '9', label: '暖赭琥珀', light: '#B58545', dark: '#A87B40', glass: '#E0A030' }),
-  Object.freeze({ id: '10', label: '橄欖苔綠', light: '#7B855B', dark: '#707A52', glass: '#6AB04C' }),
-  Object.freeze({ id: '11', label: '靛藍灰', light: '#636E8A', dark: '#5D6882', glass: '#5A58C8' }),
-  Object.freeze({ id: '12', label: '暖可可棕', light: '#8C6A58', dark: '#826251', glass: '#A47154' }),
+  Object.freeze({ id: '1', label: '赤陶磚橘', light: '#B86544', dark: '#D67248', glass: '#DA8E31' }),
+  Object.freeze({ id: '2', label: '霧藍灰', light: '#5A7388', dark: '#4E8DC4', glass: '#3285D4' }),
+  Object.freeze({ id: '3', label: '鼠尾草綠', light: '#5E8068', dark: '#4FB37C', glass: '#3EC06F' }),
+  Object.freeze({ id: '4', label: '青灰綠', light: '#658684', dark: '#4BA8A8', glass: '#38A5BA' }),
+  Object.freeze({ id: '5', label: '藕荷灰紫', light: '#876E88', dark: '#9E6EC9', glass: '#A256D4' }),
+  Object.freeze({ id: '6', label: '乾燥玫瑰', light: '#A66570', dark: '#D45D79', glass: '#DC4768' }),
+  Object.freeze({ id: '7', label: '磚紅', light: '#B5625A', dark: '#D95F59', glass: '#D65047' }),
+  Object.freeze({ id: '8', label: '暖石岩灰', light: '#847D74', dark: '#848C99', glass: '#80848E' }),
+  Object.freeze({ id: '9', label: '暖赭琥珀', light: '#B58545', dark: '#DBA044', glass: '#E0A030' }),
+  Object.freeze({ id: '10', label: '橄欖苔綠', light: '#7B855B', dark: '#7FB35C', glass: '#6AB04C' }),
+  Object.freeze({ id: '11', label: '靛藍灰', light: '#636E8A', dark: '#6B7ED1', glass: '#5A58C8' }),
+  Object.freeze({ id: '12', label: '暖可可棕', light: '#8C6A58', dark: '#B37C5E', glass: '#A47154' }),
 ]);
 
 const CATEGORY_COLOR_PRESET_MAP = Object.freeze(
@@ -443,10 +474,16 @@ export function sanitizeCategoryVisualsMap(raw) {
 
 export function getCategoryVisual(category, theme = 'glass-flat', customVisuals = null) {
   const name = String(category || '其他').trim();
-  const useMuji = theme === 'paper-light' || theme === 'paper-dark';
+  const isLight = theme === 'paper-light';
+  const isDark = theme === 'paper-dark';
   let base;
   if (CATEGORY_VISUALS[name]) {
-    base = useMuji
+    base = isDark
+      ? {
+          color: DARK_MUJI_CATEGORY_COLORS[name] || CATEGORY_VISUALS[name].color,
+          svg: CATEGORY_VISUALS[name].svg,
+        }
+      : isLight
       ? {
           color: MUJI_CATEGORY_COLORS[name] || CATEGORY_VISUALS[name].color,
           svg: CATEGORY_VISUALS[name].svg,
@@ -457,7 +494,11 @@ export function getCategoryVisual(category, theme = 'glass-flat', customVisuals 
     for (let i = 0; i < name.length; i += 1) {
       hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
     }
-    const palette = useMuji ? MUJI_CUSTOM_BADGE_PALETTE : CUSTOM_BADGE_PALETTE;
+    const palette = isDark
+      ? DARK_MUJI_CUSTOM_BADGE_PALETTE
+      : isLight
+      ? MUJI_CUSTOM_BADGE_PALETTE
+      : CUSTOM_BADGE_PALETTE;
     base = {
       color: palette[hash % palette.length],
       svg: CATEGORY_ICON_LIBRARY.tag.svg,
@@ -1612,7 +1653,30 @@ export function writeJson(storage, key, value) {
 }
 
 export function isPlainObject(value) {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return typeof value === 'object' && value !== null && Array.isArray(value) === false;
+}
+
+/**
+ * 依目前檢視月份決定新增記帳的預設日期（U8）：
+ * - 本月 → 今天
+ * - 過去月份 → 該月最後一天（方便月底補帳）
+ * - 未來月份 → 該月 1 號
+ */
+export function resolveDefaultCreateDate(selectedMonth, todayIso) {
+  const today = /^\d{4}-\d{2}-\d{2}$/.test(String(todayIso || ''))
+    ? String(todayIso)
+    : formatLocalDate(new Date());
+  const todayMonth = today.slice(0, 7);
+  const sel = String(selectedMonth || '').trim();
+  if (!/^\d{4}-\d{2}$/.test(sel) || sel === todayMonth) {
+    return today;
+  }
+  if (sel < todayMonth) {
+    const [y, m] = sel.split('-').map(Number);
+    const lastDay = new Date(y, m, 0).getDate();
+    return `${sel}-${String(lastDay).padStart(2, '0')}`;
+  }
+  return `${sel}-01`;
 }
 
 /**

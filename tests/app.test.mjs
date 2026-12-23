@@ -6,6 +6,7 @@ import {
   CATEGORY_COLOR_PRESETS,
   resolveCategoryColor,
   getCategoryVisual,
+  resolveDefaultCreateDate,
 } from '../src/domain.js';
 import {
   EXPENSE_CATEGORIES,
@@ -69,6 +70,7 @@ import {
   computeSplashDismissDelay,
   detectAppVersionUpgrade,
   parseSwAppVersion,
+  computeBackoffDelayMs,
   formatLedgerPaceHint,
   triggerHaptic,
   ANALYTICS_DIM_PALETTE,
@@ -5581,7 +5583,7 @@ test('Slice BI: custom category icons (42) and colors (12 presets + hex) with re
   assert.ok(CATEGORY_ICON_LIBRARY.cake && CATEGORY_ICON_LIBRARY.car && CATEGORY_ICON_LIBRARY.bank);
 
   assert.equal(resolveCategoryColor('3', 'paper-light'), '#5E8068');
-  assert.equal(resolveCategoryColor('3', 'paper-dark'), '#5A7D64');
+  assert.equal(resolveCategoryColor('3', 'paper-dark'), '#4FB37C');
   assert.equal(resolveCategoryColor('3', 'glass-flat'), '#3EC06F');
   assert.equal(resolveCategoryColor('#abc123', 'paper-light'), '#ABC123');
   assert.equal(resolveCategoryColor('invalid', 'paper-light'), null);
@@ -5638,4 +5640,90 @@ test('Slice BJ: parseSwAppVersion extracts x.xx.x.x version from sw.js content',
   assert.equal(parseSwAppVersion('const APP_VERSION = "1.02.3.4";'), '1.02.3.4');
   assert.equal(parseSwAppVersion('const FOO = 1;'), '');
   assert.equal(parseSwAppVersion(null), '');
+});
+
+test('Slice BK: U8 resolveDefaultCreateDate and P4 backoff + coalesced follow-up sync', async () => {
+  assert.equal(resolveDefaultCreateDate('2026-12', '2026-12-24'), '2026-12-24');
+  assert.equal(resolveDefaultCreateDate('2026-11', '2026-12-24'), '2026-11-30');
+  assert.equal(resolveDefaultCreateDate('2026-02', '2026-12-24'), '2026-02-28');
+  assert.equal(resolveDefaultCreateDate('2024-02', '2026-12-24'), '2024-02-29');
+  assert.equal(resolveDefaultCreateDate('2027-01', '2026-12-24'), '2027-01-01');
+  assert.equal(resolveDefaultCreateDate('', '2026-12-24'), '2026-12-24');
+
+  assert.equal(computeBackoffDelayMs(0), 5000);
+  assert.equal(computeBackoffDelayMs(1), 15000);
+  assert.equal(computeBackoffDelayMs(2), 45000);
+  assert.equal(computeBackoffDelayMs(3), null);
+
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage });
+  store.saveConfig({
+    gasUrl: 'https://script.google.com/macros/s/AKfycbTest123456789/exec',
+    token: 'secret-token',
+  });
+
+  const tx1 = store.addTransaction({
+    date: '2026-12-24',
+    type: '支出',
+    category: '飲食',
+    amount: 100,
+    paymentMethod: '現金',
+    note: 'first',
+  });
+
+  let releaseFirstFetch;
+  let fetchCount = 0;
+  const firstFetchGate = new Promise((resolve) => {
+    releaseFirstFetch = resolve;
+  });
+
+  const syncEngine = createSyncEngine({
+    store,
+    isOnline: () => true,
+    fetchImpl: async (_url, opts) => {
+      fetchCount += 1;
+      const body = JSON.parse(opts.body);
+      if (fetchCount === 1) {
+        await firstFetchGate;
+      }
+      const insertedIds = (body.transactions || []).map((t) => t.id);
+      const payload = {
+        ok: true,
+        insertedIds,
+        syncedAt: '2026-12-24T00:00:00.000Z',
+      };
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify(payload);
+        },
+        async json() {
+          return payload;
+        },
+      };
+    },
+  });
+
+  const p1 = syncEngine.syncPending();
+  // Enqueue tx2 while tx1 is mid-flight and trigger a concurrent syncPending()
+  await Promise.resolve();
+  const tx2 = store.addTransaction({
+    date: '2026-12-24',
+    type: '支出',
+    category: '飲食',
+    amount: 200,
+    paymentMethod: '現金',
+    note: 'second',
+  });
+  const p2 = syncEngine.syncPending();
+  assert.equal(p1, p2);
+  releaseFirstFetch();
+
+  const res = await p1;
+  assert.equal(res.ok, true);
+  assert.equal(res.syncedCount, 2);
+  assert.equal(fetchCount, 2);
+  assert.equal(store.getQueue().length, 0);
+  assert.ok(tx1.id && tx2.id);
 });
