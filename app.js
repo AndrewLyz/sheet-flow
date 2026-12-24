@@ -105,7 +105,7 @@ export {
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.15.5.0';
+export const APP_VERSION = '0.15.5.1';
 import {
   MASKED_AMOUNT,
   EXPENSE_CATEGORIES,
@@ -2407,6 +2407,7 @@ function initBrowserApp() {
   const openDateModal = () => editorView.openDateModal();
   const openPeriodModal = () => editorView.openPeriodModal();
   const closeDateModal = () => editorView.closeDateModal();
+  const presentEditorSheet = (...args) => editorView.presentEditorSheet(...args);
   const openCreateSheet = () => editorView.openCreateSheet();
   const openDuplicateSheet = (...args) => editorView.openDuplicateSheet(...args);
   const openEditSheet = (...args) => editorView.openEditSheet(...args);
@@ -2428,6 +2429,7 @@ function initBrowserApp() {
       runBackgroundSync: (...args) => runBackgroundSync(...args),
       renderAll: (...args) => renderAll(...args),
       renderEditorSheet: (...args) => renderEditorSheet(...args),
+      renderNoteHistoryChips: (...args) => renderNoteHistoryChips(...args),
       setEditorType: (...args) => setEditorType(...args),
     },
   });

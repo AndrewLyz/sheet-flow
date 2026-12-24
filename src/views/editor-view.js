@@ -26,6 +26,7 @@ import {
   toggleMerchantChipValue,
 } from '../domain.js';
 import {
+  DEFAULT_QUICK_TAGS,
   extractNoteTags,
   stripNoteTags,
   toggleNoteTag,
@@ -907,6 +908,7 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     openDateModal,
     openPeriodModal,
     closeDateModal,
+    presentEditorSheet,
     openCreateSheet,
     openDuplicateSheet,
     openEditSheet,

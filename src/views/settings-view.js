@@ -43,6 +43,7 @@ export function createSettingsView({ store, state, els, helpers, actions, consta
     runBackgroundSync,
     renderAll,
     renderEditorSheet,
+    renderNoteHistoryChips,
     setEditorType,
   } = actions;
 

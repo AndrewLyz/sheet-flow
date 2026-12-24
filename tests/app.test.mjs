@@ -12,6 +12,9 @@ import {
   formatTransactionsToCsv,
   resolveBatchSelectionMeta,
 } from '../src/domain.js';
+import { DEFAULT_QUICK_TAGS } from '../src/tags-and-templates.js';
+import { createEditorView } from '../src/views/editor-view.js';
+import { createSettingsView } from '../src/views/settings-view.js';
 import {
   EXPENSE_CATEGORIES,
   INCOME_CATEGORIES,
@@ -5964,3 +5967,297 @@ test('Slice BO: F9 computeLedgerPeriodComparison same-period and past month', ()
     false,
   );
 });
+
+function createMockDomElement(tag = 'div', className = '', text = '') {
+  const classes = new Set(String(className || '').split(/\s+/).filter(Boolean));
+  const listeners = new Map();
+  const attrs = new Map();
+  const styleProps = new Map();
+  const el = {
+    tagName: String(tag).toUpperCase(),
+    className: String(className || ''),
+    textContent: String(text ?? ''),
+    value: '',
+    maxLength: 200,
+    title: '',
+    type: '',
+    hidden: false,
+    disabled: false,
+    dataset: {},
+    children: [],
+    style: {
+      transform: '',
+      setProperty(k, v) {
+        styleProps.set(k, v);
+      },
+      getPropertyValue(k) {
+        return styleProps.get(k) || '';
+      },
+    },
+    classList: {
+      add(...names) {
+        names.filter(Boolean).forEach((n) => classes.add(n));
+        el.className = Array.from(classes).join(' ');
+      },
+      remove(...names) {
+        names.forEach((n) => classes.delete(n));
+        el.className = Array.from(classes).join(' ');
+      },
+      toggle(name, force) {
+        const shouldAdd = force === undefined ? !classes.has(name) : Boolean(force);
+        if (shouldAdd) classes.add(name);
+        else classes.delete(name);
+        el.className = Array.from(classes).join(' ');
+        return shouldAdd;
+      },
+      contains(name) {
+        return classes.has(name);
+      },
+    },
+    replaceChildren(...nodes) {
+      el.children = nodes.slice();
+    },
+    appendChild(child) {
+      el.children.push(child);
+      return child;
+    },
+    append(...nodes) {
+      el.children.push(...nodes);
+    },
+    setAttribute(name, val) {
+      attrs.set(name, String(val));
+    },
+    getAttribute(name) {
+      return attrs.get(name) ?? null;
+    },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    },
+    dispatchEvent(type, event = {}) {
+      const evt = {
+        type,
+        preventDefault() {},
+        stopPropagation() {},
+        ...event,
+      };
+      for (const fn of listeners.get(type) || []) {
+        fn(evt);
+      }
+    },
+    click() {
+      el.dispatchEvent('click');
+    },
+    focus() {},
+    setSelectionRange() {},
+    querySelector() {
+      return null;
+    },
+  };
+  return el;
+}
+
+function createEditorTestFixture() {
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage });
+  store.addMerchantNoteHistory('全聯', '牛奶 #採買');
+  const calc = createCalculatorKeypad();
+  const state = {
+    activeLedger: MASTER_LEDGER_NAME,
+    selectedMonth: '2026-12',
+    editingTx: null,
+    sheetLedger: MASTER_LEDGER_NAME,
+    sheetLedgerMenuOpen: false,
+    sheetType: '支出',
+    sheetCategory: '飲食',
+    sheetPayment: '現金',
+    sheetCategoryTouched: false,
+    sheetPaymentTouched: false,
+    sheetDate: '2026-12-23',
+    sheetNote: '',
+    noteDraftOriginal: '',
+    noteCalcSnapshot: null,
+    calendarMonth: '2026-12',
+    editorBudgetBase: null,
+  };
+  const els = {
+    editModal: createMockDomElement('div'),
+    editSheetPanel: createMockDomElement('section'),
+    editModalTitle: createMockDomElement('h2'),
+    editSaveMoreBtn: createMockDomElement('button'),
+    editDuplicateBtn: createMockDomElement('button'),
+    editDeleteBtn: createMockDomElement('button'),
+    editRevertBtn: createMockDomElement('button'),
+    editError: createMockDomElement('p'),
+    editTypeSeg: createMockDomElement('div'),
+    editSegmentBtns: [
+      Object.assign(createMockDomElement('button'), { dataset: { editType: '支出' } }),
+      Object.assign(createMockDomElement('button'), { dataset: { editType: '收入' } }),
+    ],
+    sheetCatGrid: createMockDomElement('div'),
+    sheetPaymentPills: createMockDomElement('div'),
+    sheetLedgerBtn: createMockDomElement('button'),
+    sheetLedgerLabel: createMockDomElement('span'),
+    sheetLedgerMenu: createMockDomElement('div'),
+    merchantChips: createMockDomElement('div'),
+    editMerchant: createMockDomElement('input'),
+    editDateLabel: createMockDomElement('span'),
+    editNoteTrigger: createMockDomElement('button'),
+    editNotePreview: createMockDomElement('span'),
+    editNoteTags: createMockDomElement('div'),
+    editNote: createMockDomElement('textarea'),
+    noteModal: createMockDomElement('div'),
+    noteCharCount: createMockDomElement('span'),
+    noteTagSection: createMockDomElement('div'),
+    noteTagChips: createMockDomElement('div'),
+    noteHistoryLabel: createMockDomElement('div'),
+    noteHistoryChips: createMockDomElement('div'),
+    calcExpr: createMockDomElement('div'),
+    calcValue: createMockDomElement('div'),
+    calcSubmitBtn: createMockDomElement('button'),
+    editBudgetHint: createMockDomElement('div'),
+    settingsModal: createMockDomElement('div'),
+    searchModal: createMockDomElement('div'),
+    queueModal: createMockDomElement('div'),
+  };
+  els.editModal.hidden = true;
+  els.noteModal.hidden = true;
+  els.settingsModal.hidden = true;
+  els.searchModal.hidden = true;
+  els.queueModal.hidden = true;
+  els.editNote.maxLength = 200;
+
+  const editorView = createEditorView({
+    store,
+    calc,
+    state,
+    els,
+    helpers: {
+      createEl: (tag, cls, text) => createMockDomElement(tag, cls, text),
+      createCssCategoryBadgeEl: (cat) => createMockDomElement('span', 'cat-badge', cat),
+      triggerTransientClass: () => {},
+    },
+    actions: {
+      closeLedgerPopover: () => {},
+      showToast: () => {},
+      openConfirmDialog: async () => false,
+      renderCatalogManager: () => {},
+      runBackgroundSync: async () => {},
+      applyAnalyticsCustomRange: () => {},
+    },
+  });
+  return { store, calc, state, els, editorView };
+}
+
+test('Regression: editorView.openNoteModal opens #note-modal and toggles quick #tag chips', () => {
+  const { els, state, editorView } = createEditorTestFixture();
+  const prevWindow = globalThis.window;
+  const prevDocument = globalThis.document;
+  globalThis.window = { requestAnimationFrame: (cb) => cb() };
+  globalThis.document = { activeElement: els.editNote };
+  try {
+    editorView.openNoteModal();
+    assert.equal(els.noteModal.hidden, false);
+    assert.equal(els.noteCharCount.textContent, '0 / 200');
+    const labels = els.noteTagChips.children.map((btn) => btn.textContent);
+    for (const tag of DEFAULT_QUICK_TAGS) {
+      assert.ok(labels.includes(tag), `Expected quick tag chip ${tag} in ${labels.join(', ')}`);
+    }
+    const reimburseBtn = els.noteTagChips.children.find((btn) => btn.textContent === '#報帳');
+    assert.ok(reimburseBtn);
+    reimburseBtn.click();
+    assert.ok(els.editNote.value.includes('#報帳'));
+    assert.ok(state.sheetNote.includes('#報帳'));
+  } finally {
+    globalThis.window = prevWindow;
+    globalThis.document = prevDocument;
+  }
+});
+
+test('Regression: editorView.presentEditorSheet is exported and opens #edit-modal with template values', () => {
+  const { els, state, editorView } = createEditorTestFixture();
+  assert.equal(typeof editorView.presentEditorSheet, 'function');
+  editorView.presentEditorSheet('全聯', '牛奶 #採買');
+  assert.equal(els.editModal.hidden, false);
+  assert.equal(els.editMerchant.value, '全聯');
+  assert.equal(els.editNote.value, '牛奶 #採買');
+  assert.equal(state.sheetNote, '牛奶 #採買');
+});
+
+test('Regression: settingsView merchant notes rename and delete invoke renderNoteHistoryChips', async () => {
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage });
+  store.addMerchantNoteHistory('全聯', '牛奶');
+  let refreshCount = 0;
+
+  const state = {
+    catalogTab: 'merchants',
+    selectedMerchantForNotes: '全聯',
+    editingMerchantNote: '牛奶',
+    sheetNote: '',
+  };
+  const els = {
+    catalogSeg: createMockDomElement('div'),
+    catalogSegBtns: [],
+    catalogItemsList: createMockDomElement('div'),
+    catalogAddInput: createMockDomElement('input'),
+    catalogAddVisualBtn: createMockDomElement('button'),
+    editMerchant: createMockDomElement('input'),
+    editNote: createMockDomElement('textarea'),
+    noteModal: createMockDomElement('div'),
+    editModal: createMockDomElement('div'),
+  };
+  els.noteModal.hidden = false;
+  els.editModal.hidden = true;
+
+  const settingsView = createSettingsView({
+    store,
+    state,
+    els,
+    constants: {
+      CATALOG_TAB_ORDER: ['ledgers', 'expenseCategories', 'incomeCategories', 'paymentMethods', 'merchants'],
+      SETTINGS_TAB_ORDER: ['connection', 'catalog', 'recurring'],
+    },
+    helpers: {
+      createEl: (tag, cls, text) => createMockDomElement(tag, cls, text),
+      createCategoryBadgeEl: (cat) => createMockDomElement('span', 'cat-badge', cat),
+      getActiveTheme: () => 'light',
+      getCategoryVisual: () => ({ color: '#007aff', svg: '' }),
+    },
+    actions: {
+      closeLedgerPopover: () => {},
+      setStageDepth: () => {},
+      showToast: () => {},
+      openConfirmDialog: async () => true,
+      openCategoryVisualModal: () => {},
+      runBackgroundSync: async () => {},
+      renderAll: () => {},
+      renderEditorSheet: () => {},
+      renderNoteHistoryChips: () => {
+        refreshCount += 1;
+      },
+      setEditorType: () => {},
+    },
+  });
+
+  // Trigger rename submit
+  settingsView.renderCatalogManager();
+  const editRow = els.catalogItemsList.children[1];
+  const editForm = editRow.children[0];
+  const textarea = editForm.children[0];
+  textarea.value = '鮮奶';
+  editForm.dispatchEvent('submit');
+  assert.equal(refreshCount, 1);
+  assert.deepEqual(store.getMerchantNoteSuggestions('全聯', Infinity), ['鮮奶']);
+
+  // Trigger delete click
+  const viewRow = els.catalogItemsList.children[1];
+  const actionsWrap = viewRow.children[1];
+  const deleteBtn = actionsWrap.children[1];
+  deleteBtn.click();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(refreshCount, 2);
+  assert.deepEqual(store.getMerchantNoteSuggestions('全聯', Infinity), []);
+});
+

@@ -210,9 +210,6 @@ export function attachSheetDrag(
   triggerEl.addEventListener('pointercancel', finish);
 }
 
-const DEFAULT_QUICK_TAGS = ['#報帳', '#旅遊', '#聚餐'];
-
-
 export function applySwipeVisualVars(wrapEl, progress, stretch = 0, offset = 0) {
   const s = Math.max(0, Number(stretch) || 0);
   const openW = Math.max(0, Math.abs(Number(offset) || 0));

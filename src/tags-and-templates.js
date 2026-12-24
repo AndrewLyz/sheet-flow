@@ -35,7 +35,7 @@ function formatLocalDateFallback(date = new Date()) {
 }
 
 const NOTE_TAG_REGEX = /#([^\s#.,;:!?，。；：！？、()（）[\]{}]+)/g;
-const DEFAULT_QUICK_TAGS = ['#報帳', '#旅遊', '#聚餐'];
+export const DEFAULT_QUICK_TAGS = ['#報帳', '#旅遊', '#聚餐'];
 
 /**
  * 從備註文字解析出所有 `#標籤`（去重保序，支援中英數、底線與連字號）。

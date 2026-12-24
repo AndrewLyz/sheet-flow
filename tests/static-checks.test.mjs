@@ -84,7 +84,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.15.5.0'));
+  assert.ok(html.includes('SheetFlow v0.15.5.1'));
   assert.ok(html.includes('id="edit-save-more-btn"'));
   assert.ok(html.includes('id="budget-sync-future-btn"'));
   assert.ok(html.includes('id="edit-budget-hint"'));
@@ -586,3 +586,385 @@ test('Slice 6: A3/A4 GAS CacheService, ES modules precache, and silent SW update
   assert.match(css, /\.sync-pill\s*\{[^}]*height:\s*34px;/s);
   assert.match(css, /\.icon-circle-btn\s*\{[^}]*height:\s*34px;/s);
 });
+
+function stripJsNonCode(src) {
+  let out = '';
+  let i = 0;
+  let prevToken = '';
+  const regexPrevKeywords = new Set([
+    'return', 'case', 'throw', 'typeof', 'void', 'delete', 'in', 'of', 'new', 'else', 'do', 'yield', 'await',
+  ]);
+  const templateStack = [];
+
+  while (i < src.length) {
+    const ch = src[i];
+    const next = src[i + 1];
+
+    // Inside template literal static text
+    if (templateStack.length > 0 && templateStack[templateStack.length - 1] === 'text') {
+      if (ch === '\\') {
+        out += '  ';
+        i += 2;
+        continue;
+      }
+      if (ch === '`') {
+        templateStack.pop();
+        out += ' ';
+        prevToken = '`';
+        i += 1;
+        continue;
+      }
+      if (ch === '$' && next === '{') {
+        templateStack[templateStack.length - 1] = 'expr:1';
+        out += '  ';
+        prevToken = '{';
+        i += 2;
+        continue;
+      }
+      out += ch === '\n' ? '\n' : ' ';
+      i += 1;
+      continue;
+    }
+
+    // Comments
+    if (ch === '/' && next === '/') {
+      while (i < src.length && src[i] !== '\n') {
+        out += ' ';
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      out += '  ';
+      i += 2;
+      while (i < src.length && !(src[i] === '*' && src[i + 1] === '/')) {
+        out += src[i] === '\n' ? '\n' : ' ';
+        i += 1;
+      }
+      if (i < src.length) {
+        out += '  ';
+        i += 2;
+      }
+      continue;
+    }
+
+    // Strings
+    if (ch === '\'' || ch === '"') {
+      const quote = ch;
+      out += ' ';
+      i += 1;
+      while (i < src.length) {
+        if (src[i] === '\\') {
+          out += '  ';
+          i += 2;
+          continue;
+        }
+        if (src[i] === quote) {
+          out += ' ';
+          i += 1;
+          break;
+        }
+        out += src[i] === '\n' ? '\n' : ' ';
+        i += 1;
+      }
+      prevToken = quote;
+      continue;
+    }
+
+    // Template literal start
+    if (ch === '`') {
+      templateStack.push('text');
+      out += ' ';
+      i += 1;
+      continue;
+    }
+
+    // Template expression brace tracking
+    if (templateStack.length > 0 && templateStack[templateStack.length - 1].startsWith('expr:')) {
+      if (ch === '{') {
+        const depth = Number(templateStack[templateStack.length - 1].slice(5)) + 1;
+        templateStack[templateStack.length - 1] = `expr:${depth}`;
+      } else if (ch === '}') {
+        const depth = Number(templateStack[templateStack.length - 1].slice(5)) - 1;
+        if (depth === 0) {
+          templateStack[templateStack.length - 1] = 'text';
+          out += ' ';
+          i += 1;
+          continue;
+        }
+        templateStack[templateStack.length - 1] = `expr:${depth}`;
+      }
+    }
+
+    // Regex literal heuristic
+    if (ch === '/') {
+      const allowRegex =
+        !prevToken ||
+        '([{:;,=!?&|+-*%^~<>'.includes(prevToken) ||
+        regexPrevKeywords.has(prevToken);
+      if (allowRegex) {
+        out += ' ';
+        i += 1;
+        let inCharClass = false;
+        while (i < src.length) {
+          const rc = src[i];
+          if (rc === '\\') {
+            out += '  ';
+            i += 2;
+            continue;
+          }
+          if (rc === '[') inCharClass = true;
+          else if (rc === ']') inCharClass = false;
+          else if (rc === '/' && !inCharClass) {
+            out += ' ';
+            i += 1;
+            while (i < src.length && /[a-z]/i.test(src[i])) {
+              out += ' ';
+              i += 1;
+            }
+            break;
+          }
+          out += rc === '\n' ? '\n' : ' ';
+          i += 1;
+        }
+        prevToken = 'REGEX';
+        continue;
+      }
+    }
+
+    out += ch;
+    if (/[A-Za-z0-9_$]/.test(ch)) {
+      let word = ch;
+      let j = i + 1;
+      while (j < src.length && /[A-Za-z0-9_$]/.test(src[j])) {
+        word += src[j];
+        out += src[j];
+        j += 1;
+      }
+      prevToken = word;
+      i = j;
+      continue;
+    }
+    if (!/\s/.test(ch)) {
+      prevToken = ch;
+    }
+    i += 1;
+  }
+  return out;
+}
+
+function extractBraceBlock(src, openIdx) {
+  let depth = 0;
+  for (let i = openIdx; i < src.length; i += 1) {
+    if (src[i] === '{') depth += 1;
+    else if (src[i] === '}') {
+      depth -= 1;
+      if (depth === 0) return src.slice(openIdx + 1, i);
+    }
+  }
+  return '';
+}
+
+function parseObjectLiteralKeys(block) {
+  const keys = new Set();
+  let depth = 0;
+  let i = 0;
+  while (i < block.length) {
+    const ch = block[i];
+    if (ch === '{' || ch === '(' || ch === '[') {
+      depth += 1;
+      i += 1;
+      continue;
+    }
+    if (ch === '}' || ch === ')' || ch === ']') {
+      depth -= 1;
+      i += 1;
+      continue;
+    }
+    if (depth === 0 && /[A-Za-z_$]/.test(ch)) {
+      const start = i;
+      while (i < block.length && /[A-Za-z0-9_$]/.test(block[i])) i += 1;
+      const word = block.slice(start, i);
+      let j = i;
+      while (j < block.length && /\s/.test(block[j])) j += 1;
+      if (block[j] === ':' || block[j] === ',' || block[j] === '=' || j >= block.length) {
+        if (word !== 'get' && word !== 'set' && word !== 'async' && word !== 'function') {
+          keys.add(word);
+        }
+      }
+      while (j < block.length && !(depth === 0 && block[j] === ',')) {
+        if (block[j] === '{' || block[j] === '(' || block[j] === '[') depth += 1;
+        else if (block[j] === '}' || block[j] === ')' || block[j] === ']') depth -= 1;
+        j += 1;
+      }
+      i = j + 1;
+      continue;
+    }
+    i += 1;
+  }
+  return keys;
+}
+
+function parseDestructuredNames(block) {
+  const names = new Set();
+  for (const part of block.split(',')) {
+    const trimmed = part.trim();
+    if (!trimmed || trimmed.startsWith('...')) continue;
+    const withoutDefault = trimmed.split('=')[0].trim();
+    const pieces = withoutDefault.split(':');
+    const localName = (pieces.length > 1 ? pieces[1] : pieces[0]).trim();
+    if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(localName)) names.add(localName);
+  }
+  return names;
+}
+
+test('Static cross-module wiring and view-refactor regression guard', async () => {
+  const { pathToFileURL } = await import('node:url');
+  const srcFiles = fs
+    .readdirSync(path.join(ROOT, 'src'))
+    .filter((f) => f.endsWith('.js'))
+    .map((f) => `src/${f}`);
+  const viewFiles = fs
+    .readdirSync(path.join(ROOT, 'src/views'))
+    .filter((f) => f.endsWith('.js'))
+    .map((f) => `src/views/${f}`);
+  const allModules = [...srcFiles, ...viewFiles];
+
+  // 1. All ES modules load cleanly
+  for (const rel of allModules) {
+    await import(pathToFileURL(path.join(ROOT, rel)).href);
+  }
+
+  // 2. Single source of truth for DEFAULT_QUICK_TAGS
+  const tagsMod = await import(pathToFileURL(path.join(ROOT, 'src/tags-and-templates.js')).href);
+  assert.ok(Array.isArray(tagsMod.DEFAULT_QUICK_TAGS) && tagsMod.DEFAULT_QUICK_TAGS.length > 0);
+  const opticsRaw = readText('src/views/optics-and-gestures.js');
+  assert.equal(
+    /\bconst\s+DEFAULT_QUICK_TAGS\b/.test(opticsRaw),
+    false,
+    'optics-and-gestures.js must not carry an unused duplicate DEFAULT_QUICK_TAGS',
+  );
+
+  // 3. View-factory wiring contract against app.js
+  const appRaw = readText('app.js');
+  const appCode = stripJsNonCode(appRaw);
+  for (const rel of viewFiles.filter((f) => f.endsWith('-view.js'))) {
+    const viewRaw = readText(rel);
+    const viewCode = stripJsNonCode(viewRaw);
+    const fnMatch = viewCode.match(/export\s+function\s+(create\w+View)\s*\(/);
+    assert.ok(fnMatch, `${rel} must export a create*View factory`);
+    const factoryName = fnMatch[1];
+
+    const callMatch = appCode.match(new RegExp(`(?:\\b(?:const|let)\\s+)?(\\w+)\\s*=\\s*${factoryName}\\s*\\(\\s*\\{`));
+    assert.ok(callMatch, `app.js must instantiate ${factoryName}({...})`);
+    const viewVar = callMatch[1];
+    const callOpenIdx = appCode.indexOf('{', callMatch.index);
+    const callBody = extractBraceBlock(appCode, callOpenIdx);
+
+    // Check actions / helpers / constants destructured inside view are supplied by app.js
+    for (const bag of ['actions', 'helpers', 'constants']) {
+      const destMatch = viewCode.match(new RegExp(`const\\s*\\{([^}]*)\\}\\s*=\\s*${bag}\\s*;`));
+      if (!destMatch) continue;
+      const expectedKeys = parseDestructuredNames(destMatch[1]);
+      const bagCallMatch = callBody.match(new RegExp(`\\b${bag}\\s*:\\s*\\{`));
+      assert.ok(bagCallMatch, `app.js ${factoryName} call must pass ${bag}: { ... }`);
+      const providedKeys = parseObjectLiteralKeys(
+        extractBraceBlock(callBody, callBody.indexOf('{', bagCallMatch.index)),
+      );
+      for (const key of expectedKeys) {
+        assert.ok(
+          providedKeys.has(key),
+          `${rel} expects ${bag}.${key}, but app.js ${factoryName} does not pass it`,
+        );
+      }
+    }
+
+    // Check every viewVar.method() call in app.js exists on factory return object
+    const factoryOpenIdx = viewCode.indexOf('{', viewCode.indexOf(')', fnMatch.index));
+    const factoryBody = extractBraceBlock(viewCode, factoryOpenIdx);
+    const lastReturnIdx = factoryBody.lastIndexOf('return {');
+    assert.ok(lastReturnIdx >= 0, `${rel} ${factoryName} must return an object literal`);
+    const exportedMethods = parseObjectLiteralKeys(
+      extractBraceBlock(factoryBody, factoryBody.indexOf('{', lastReturnIdx)),
+    );
+    const methodCallRegex = new RegExp(`\\b${viewVar}\\.([A-Za-z_$][A-Za-z0-9_$]*)\\s*\\(`, 'g');
+    let m;
+    while ((m = methodCallRegex.exec(appCode)) !== null) {
+      assert.ok(
+        exportedMethods.has(m[1]),
+        `app.js calls ${viewVar}.${m[1]}(), but ${rel} ${factoryName} does not return ${m[1]}`,
+      );
+    }
+  }
+
+  // 4. Cross-module bare-identifier leak check (catches refactor misses like DEFAULT_QUICK_TAGS / presentEditorSheet / renderNoteHistoryChips)
+  const fileCodes = new Map();
+  for (const rel of ['app.js', ...allModules]) {
+    fileCodes.set(rel, stripJsNonCode(readText(rel)));
+  }
+
+  const symbolOwners = new Map();
+  const addOwner = (sym, rel) => {
+    if (!symbolOwners.has(sym)) symbolOwners.set(sym, new Set());
+    symbolOwners.get(sym).add(rel);
+  };
+  for (const rel of allModules) {
+    const code = fileCodes.get(rel);
+    for (const m of code.matchAll(/\bfunction\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\(/g)) {
+      addOwner(m[1], rel);
+    }
+    for (const m of code.matchAll(/\bconst\s+([A-Z][A-Z0-9_]{3,})\s*=/g)) {
+      addOwner(m[1], rel);
+    }
+  }
+
+  const collectLocalBindings = (code) => {
+    const bindings = new Set();
+    for (const m of code.matchAll(/\bimport\s*\{([^}]*)\}/g)) {
+      for (const name of parseDestructuredNames(m[1])) bindings.add(name);
+    }
+    for (const m of code.matchAll(/\bimport\s+([A-Za-z_$][A-Za-z0-9_$]*)\s+from\b/g)) {
+      bindings.add(m[1]);
+    }
+    for (const m of code.matchAll(/\bfunction\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\(([^)]*)\)/g)) {
+      bindings.add(m[1]);
+      for (const name of m[2].matchAll(/\b([A-Za-z_$][A-Za-z0-9_$]*)\b/g)) bindings.add(name[1]);
+    }
+    for (const m of code.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b/g)) {
+      bindings.add(m[1]);
+    }
+    for (const m of code.matchAll(/\b(?:const|let|var)\s*\{([^}]*)\}/g)) {
+      for (const name of parseDestructuredNames(m[1])) bindings.add(name);
+    }
+    for (const m of code.matchAll(/\b(?:const|let|var)\s*\[([^\]]*)\]/g)) {
+      for (const name of m[1].matchAll(/\b([A-Za-z_$][A-Za-z0-9_$]*)\b/g)) bindings.add(name[1]);
+    }
+    return bindings;
+  };
+
+  const leaks = [];
+  for (const [rel, code] of fileCodes.entries()) {
+    const locals = collectLocalBindings(code);
+    for (const m of code.matchAll(/\b([A-Za-z_$][A-Za-z0-9_$]*)\b/g)) {
+      const ident = m[1];
+      const owners = symbolOwners.get(ident);
+      if (!owners || owners.has(rel) || locals.has(ident)) continue;
+      // Skip property accesses (.ident / ?.ident) and object literal keys (ident:)
+      const before = code.slice(Math.max(0, m.index - 2), m.index);
+      if (/\.$/.test(before)) continue;
+      const after = code.slice(m.index + ident.length, m.index + ident.length + 12);
+      if (/^\s*:/.test(after) && !/^\s*::/.test(after)) {
+        // Distinguish ternary branch `cond ? ident : other` from object key `ident:`
+        const lineBefore = code.slice(code.lastIndexOf('\n', m.index) + 1, m.index);
+        if (!lineBefore.includes('?')) continue;
+      }
+      leaks.push(`${rel} references undeclared "${ident}" (defined in ${Array.from(owners).join(', ')})`);
+    }
+  }
+  assert.deepEqual(
+    Array.from(new Set(leaks)),
+    [],
+    `Cross-module undeclared references detected:\n${Array.from(new Set(leaks)).join('\n')}`,
+  );
+});
+
