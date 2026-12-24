@@ -301,6 +301,9 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     const nextCalcText = calc.formatDisplay();
     els.calcExpr.textContent = calc.getExpression();
     els.calcValue.textContent = nextCalcText;
+    if (els.calcValue.classList && typeof calc.isPendingReplace === 'function') {
+      els.calcValue.classList.toggle('is-pending-replace', calc.isPendingReplace());
+    }
     if (prevCalcText !== nextCalcText) {
       triggerTransientClass(els.calcValue, 'is-pop', 160);
     }
@@ -646,6 +649,9 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     if (els.calTodayBtn) {
       els.calTodayBtn.textContent = isPeriodContext ? (isAnnualPeriod ? '今年' : '本月') : '今天';
     }
+    if (els.calYesterdayBtn) {
+      els.calYesterdayBtn.hidden = isPeriodContext;
+    }
     if (els.calDoneBtn) {
       els.calDoneBtn.textContent = !isPeriodContext && isYmMode ? '確認年月' : '完成';
     }
@@ -819,7 +825,7 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     state.sheetPaymentTouched = true;
     state.editorBudgetBase = null;
     state.sheetDate = tx.date || formatLocalDate(new Date());
-    calc.setValue(tx.amount);
+    calc.setValue(tx.amount, { replaceOnDigit: true });
     presentEditorSheet(tx.merchant || '', tx.note || '');
   }
 
@@ -828,7 +834,7 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     closeAllOpenSwipeRows();
     closeLedgerPopover();
     closeSheetLedgerMenu();
-    state.editingTx = null;
+    state.editingTx = draft.editingTx || null;
     state.sheetLedger = draft.ledger;
     state.sheetType = draft.type;
     state.sheetCategory = draft.category;
@@ -843,13 +849,14 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
 
   function closeEditSheet(opts = {}) {
     const preserveDraft = opts?.preserveDraft !== false;
-    const wasCreate = !state.editingTx && !els.editModal.hidden;
+    const isModalOpen = !els.editModal.hidden;
+    const prevEditingTx = state.editingTx;
+    const wasCreate = !prevEditingTx && isModalOpen;
     const currentMerchant = String(els.editMerchant?.value || '');
     const currentNote = String(state.sheetNote || '');
     const currentExpr = calc.getExpression();
     const currentAmt = calc.getValue();
-    const shouldOfferUndo =
-      preserveDraft &&
+    const hasDirtyCreate =
       wasCreate &&
       hasUnsavedCreateDraft({
         amount: currentAmt,
@@ -857,8 +864,23 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
         note: currentNote,
         expression: currentExpr,
       });
+    const hasDirtyEdit = Boolean(
+      prevEditingTx &&
+        isModalOpen &&
+        (state.sheetLedger !== normalizeLedgerName(prevEditingTx.ledger) ||
+          state.sheetType !== (prevEditingTx.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense) ||
+          state.sheetCategory !== prevEditingTx.category ||
+          state.sheetPayment !== prevEditingTx.paymentMethod ||
+          state.sheetDate !== (prevEditingTx.date || '') ||
+          currentMerchant.trim() !== String(prevEditingTx.merchant || '').trim() ||
+          currentNote !== String(prevEditingTx.note || '') ||
+          currentAmt !== Math.round(Number(prevEditingTx.amount) || 0) ||
+          Boolean(currentExpr)),
+    );
+    const shouldOfferUndo = preserveDraft && (hasDirtyCreate || hasDirtyEdit);
     const draftSnapshot = shouldOfferUndo
       ? {
+          editingTx: prevEditingTx || null,
           ledger: state.sheetLedger,
           type: state.sheetType,
           category: state.sheetCategory,
@@ -882,7 +904,8 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
       setStageDepth(false);
     }
     if (draftSnapshot) {
-      showToast('已關閉未儲存的草稿', () => openRestoredDraftSheet(draftSnapshot));
+      const toastMsg = draftSnapshot.editingTx ? '已放棄未儲存的修改' : '已關閉未儲存的草稿';
+      showToast(toastMsg, () => openRestoredDraftSheet(draftSnapshot));
     }
   }
 

@@ -812,6 +812,7 @@ function initBrowserApp() {
     calYearList: document.getElementById('cal-year-list'),
     calMonthGrid: document.getElementById('cal-month-grid'),
     calTodayBtn: document.getElementById('cal-today-btn'),
+    calYesterdayBtn: document.getElementById('cal-yesterday-btn'),
     calDoneBtn: document.getElementById('cal-done-btn'),
     editError: document.getElementById('edit-error'),
     calcKeypad: document.getElementById('calc-keypad'),
@@ -2327,7 +2328,10 @@ function initBrowserApp() {
       triggerTransientClass,
       rollLastMap,
     },
-    actions: { switchTab },
+    actions: {
+      switchTab,
+      openEditSheet: (...args) => openEditSheet(...args),
+    },
   });
   const renderLedgerBudgetStrip = (...args) => budgetView.renderStrip(...args);
   const renderBudgetView = (...args) => budgetView.renderView(...args);
@@ -3302,22 +3306,37 @@ function initBrowserApp() {
           return;
         }
         closeQuickTemplatesPopover();
-        const created = store.addTransaction({
-          date: formatLocalDate(new Date()),
-          type: tpl.type,
-          ledger: tpl.ledger,
-          category: tpl.category,
-          paymentMethod: tpl.paymentMethod,
-          merchant: tpl.merchant,
-          note: tpl.note,
-          amount: tpl.amount,
-        });
-        store.setLastPaymentMethod(tpl.paymentMethod);
+        flushPendingTemplateNow();
+        const created = store.addTransaction(
+          {
+            date: formatLocalDate(new Date()),
+            type: tpl.type,
+            ledger: tpl.ledger,
+            category: tpl.category,
+            paymentMethod: tpl.paymentMethod,
+            merchant: tpl.merchant,
+            note: tpl.note,
+            amount: tpl.amount,
+          },
+          { holdUntil: Date.now() + 4500 },
+        );
+        state.selectedMonth = created.date.slice(0, 7);
+        const targetPrefix =
+          created.ledger && created.ledger !== state.activeLedger ? `至「${created.ledger}」` : '';
         renderAll();
-        void runBackgroundSync();
+        const flushTimer = window.setTimeout(() => {
+          state.pendingTemplateFlush = null;
+          if (typeof store.releaseQueueHold === 'function') {
+            store.releaseQueueHold([created.id]);
+          }
+          void runBackgroundSync();
+        }, 4000);
+        state.pendingTemplateFlush = { timer: flushTimer, id: created.id };
         showToast(
-          `已快速記帳「${tpl.name} · ${formatTxRawAmount(tpl.type, tpl.amount)}」`,
+          `已快速記帳${targetPrefix}「${tpl.name} · ${formatTxRawAmount(tpl.type, tpl.amount)}」`,
           () => {
+            window.clearTimeout(flushTimer);
+            state.pendingTemplateFlush = null;
             store.discardQueueItem(created.id);
             renderAll();
           },
@@ -3598,6 +3617,13 @@ function initBrowserApp() {
       selectCalendarDate(today);
     });
   }
+  if (els.calYesterdayBtn) {
+    els.calYesterdayBtn.addEventListener('click', () => {
+      if (state.calendarContext === 'period') return;
+      const yesterday = shiftIsoDate(formatLocalDate(new Date()), -1);
+      selectCalendarDate(yesterday);
+    });
+  }
   if (els.calDoneBtn) {
     els.calDoneBtn.addEventListener('click', () => {
       if (state.calendarContext === 'period') {
@@ -3634,6 +3660,10 @@ function initBrowserApp() {
     els.noteClearBtn.addEventListener('click', () => {
       els.editNote.value = '';
       state.sheetNote = '';
+      if (!state.editingTx && state.noteCalcSnapshot) {
+        calc.restoreSnapshot(state.noteCalcSnapshot);
+        renderCalcAndBudgetHint();
+      }
       updateNoteCharCount();
       renderNoteHistoryChips();
       renderEditorSheet();
@@ -3670,11 +3700,12 @@ function initBrowserApp() {
     renderCalcAndBudgetHint();
   });
 
-  function submitEditorTransaction({ keepOpen = false } = {}) {
+  let isSubmittingEditor = false;
+  async function submitEditorTransaction({ keepOpen = false } = {}) {
+    if (isSubmittingEditor) return;
     if (calc.hasOperator()) {
       calc.evaluate();
-      renderEditorSheet();
-      return;
+      renderCalcAndBudgetHint();
     }
 
     const canKeepOpen = Boolean(keepOpen && !state.editingTx);
@@ -3690,8 +3721,41 @@ function initBrowserApp() {
       ledger: state.sheetLedger,
     };
 
+    const trimmedMerchant = String(payload.merchant || '').trim();
+    const trimmedNote = String(payload.note || '').trim();
+    if (!state.editingTx && amount === 0 && !trimmedMerchant && !trimmedNote) {
+      els.editError.hidden = false;
+      els.editError.textContent = '請輸入金額，若為 NT$ 0 紀錄請填寫店家或備註';
+      triggerHaptic('warning');
+      triggerTransientClass(els.calcValue, 'is-pop', 180);
+      return;
+    }
+
+    isSubmittingEditor = true;
     try {
-      const displayLabel = payload.merchant.trim() || payload.category;
+      if (!state.editingTx && amount > 0) {
+        const monthKey = String(payload.date || '').slice(0, 7);
+        const existingRows = store.getMonthView(monthKey, payload.ledger).transactions;
+        const dup = existingRows.find(
+          (tx) =>
+            tx.date === payload.date &&
+            tx.type === payload.type &&
+            Math.round(Number(tx.amount) || 0) === amount &&
+            tx.category === payload.category &&
+            String(tx.merchant || '').trim() === trimmedMerchant,
+        );
+        if (dup) {
+          const dupLabel = trimmedMerchant || payload.category;
+          const confirmed = await openConfirmDialog({
+            title: '偵測到重複紀錄',
+            message: `${payload.date} 已有「${dupLabel} · ${formatTxRawAmount(payload.type, amount)}」，確定再記一筆？`,
+            confirmLabel: '仍要記一筆',
+          });
+          if (!confirmed) return;
+        }
+      }
+
+      const displayLabel = trimmedMerchant || payload.category;
       const amtText = formatTxRawAmount(payload.type, amount);
       if (state.editingTx) {
         store.queueEditTransaction(state.editingTx.id, payload);
@@ -3710,6 +3774,8 @@ function initBrowserApp() {
       els.editError.hidden = false;
       els.editError.textContent = err.message || '儲存失敗';
       return;
+    } finally {
+      isSubmittingEditor = false;
     }
 
     if (canKeepOpen) {
@@ -3717,6 +3783,8 @@ function initBrowserApp() {
       if (els.editMerchant) els.editMerchant.value = '';
       state.sheetNote = '';
       if (els.editNote) els.editNote.value = '';
+      state.sheetCategoryTouched = false;
+      state.sheetPaymentTouched = false;
       state.editorBudgetBase = null;
       els.editError.hidden = true;
       renderAll();
@@ -3732,12 +3800,12 @@ function initBrowserApp() {
 
   els.editForm.addEventListener('submit', (e) => {
     e.preventDefault();
-    submitEditorTransaction({ keepOpen: false });
+    void submitEditorTransaction({ keepOpen: false });
   });
 
   if (els.editSaveMoreBtn) {
     els.editSaveMoreBtn.addEventListener('click', () => {
-      submitEditorTransaction({ keepOpen: true });
+      void submitEditorTransaction({ keepOpen: true });
     });
   }
 
@@ -3761,7 +3829,7 @@ function initBrowserApp() {
         suppressNextSubmitClick = true;
         els.calcSubmitBtn.classList.add('is-long-press');
         triggerHaptic('medium');
-        submitEditorTransaction({ keepOpen: true });
+        void submitEditorTransaction({ keepOpen: true });
         window.setTimeout(() => {
           els.calcSubmitBtn.classList.remove('is-long-press');
         }, 160);
@@ -4327,7 +4395,10 @@ function initBrowserApp() {
     els.editSheetPanel,
     closeEditSheet,
     interpolateStageDepth,
-    { fullPanel: true, ignoreSelector: '#sheet-ledger-menu' },
+    {
+      fullPanel: true,
+      ignoreSelector: '#sheet-ledger-menu, #calc-keypad, .merchant-chips, .pill-row, .sheet-cat-grid',
+    },
   );
   attachSheetDrag(
     els.settingsSheetGrab,

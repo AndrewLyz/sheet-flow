@@ -15,6 +15,7 @@ import {
 import { DEFAULT_QUICK_TAGS } from '../src/tags-and-templates.js';
 import { createEditorView } from '../src/views/editor-view.js';
 import { createSettingsView } from '../src/views/settings-view.js';
+import { createBudgetView } from '../src/views/budget-view.js';
 import {
   EXPENSE_CATEGORIES,
   INCOME_CATEGORIES,
@@ -6556,5 +6557,204 @@ test('P1/P2: syncSettings includes categoryVisuals, retryable errors propagate, 
   const searchRes = await searchPromise;
   assert.equal(searchRes.aborted, true);
 });
+
+test('U1/U2: openEditSheet enables replaceOnDigit pill and closeEditSheet offers Undo only for dirty edits', () => {
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage });
+  const calc = createCalculatorKeypad();
+  const toasts = [];
+  const state = {
+    activeLedger: MASTER_LEDGER_NAME,
+    selectedMonth: '2026-12',
+    editingTx: null,
+    sheetLedger: MASTER_LEDGER_NAME,
+    sheetLedgerMenuOpen: false,
+    sheetType: '支出',
+    sheetCategory: '飲食',
+    sheetPayment: '現金',
+    sheetCategoryTouched: false,
+    sheetPaymentTouched: false,
+    sheetDate: '2026-12-23',
+    sheetNote: '',
+    noteDraftOriginal: '',
+    noteCalcSnapshot: null,
+    calendarMonth: '2026-12',
+    editorBudgetBase: null,
+  };
+  const els = {
+    editModal: createMockDomElement('div'),
+    editSheetPanel: createMockDomElement('section'),
+    editModalTitle: createMockDomElement('h2'),
+    editSaveMoreBtn: createMockDomElement('button'),
+    editDuplicateBtn: createMockDomElement('button'),
+    editDeleteBtn: createMockDomElement('button'),
+    editRevertBtn: createMockDomElement('button'),
+    editError: createMockDomElement('p'),
+    editTypeSeg: createMockDomElement('div'),
+    editSegmentBtns: [],
+    sheetCatGrid: createMockDomElement('div'),
+    sheetPaymentPills: createMockDomElement('div'),
+    sheetLedgerBtn: createMockDomElement('button'),
+    sheetLedgerLabel: createMockDomElement('span'),
+    sheetLedgerMenu: createMockDomElement('div'),
+    merchantChips: createMockDomElement('div'),
+    editMerchant: createMockDomElement('input'),
+    editDateLabel: createMockDomElement('span'),
+    editNoteTrigger: createMockDomElement('button'),
+    editNotePreview: createMockDomElement('span'),
+    editNoteTags: createMockDomElement('div'),
+    editNote: createMockDomElement('textarea'),
+    noteModal: createMockDomElement('div'),
+    calcExpr: createMockDomElement('div'),
+    calcValue: createMockDomElement('div'),
+    calcSubmitBtn: createMockDomElement('button'),
+    editBudgetHint: createMockDomElement('div'),
+    settingsModal: createMockDomElement('div'),
+    searchModal: createMockDomElement('div'),
+    queueModal: createMockDomElement('div'),
+    dateModal: createMockDomElement('div'),
+    calDaysGrid: createMockDomElement('div'),
+    calMonthTitle: createMockDomElement('span'),
+    calYesterdayBtn: createMockDomElement('button'),
+  };
+  els.editModal.hidden = true;
+  els.noteModal.hidden = true;
+  els.settingsModal.hidden = true;
+  els.searchModal.hidden = true;
+  els.queueModal.hidden = true;
+  els.dateModal.hidden = true;
+
+  const editorView = createEditorView({
+    store,
+    calc,
+    state,
+    els,
+    helpers: {
+      createEl: (tag, cls, text) => createMockDomElement(tag, cls, text),
+      createCssCategoryBadgeEl: (cat) => createMockDomElement('span', 'cat-badge', cat),
+      triggerTransientClass: () => {},
+    },
+    actions: {
+      closeLedgerPopover: () => {},
+      showToast: (msg, undo) => toasts.push({ msg, undo }),
+      openConfirmDialog: async () => false,
+      renderCatalogManager: () => {},
+      runBackgroundSync: async () => {},
+      applyAnalyticsCustomRange: () => {},
+    },
+  });
+
+  const tx = {
+    id: 'e1',
+    date: '2026-12-20',
+    type: '支出',
+    category: '飲食',
+    amount: 180,
+    paymentMethod: '現金',
+    merchant: '拉麵',
+    note: '加蛋',
+    ledger: MASTER_LEDGER_NAME,
+    syncStatus: 'pending',
+  };
+  editorView.openEditSheet(tx);
+  assert.equal(calc.isPendingReplace(), true);
+  assert.equal(els.calcValue.classList.contains('is-pending-replace'), true);
+
+  // Closing untouched edit produces no Undo toast
+  editorView.closeEditSheet();
+  assert.equal(toasts.length, 0);
+
+  // Dirty edit produces Undo toast and restores editingTx + modified note
+  editorView.openEditSheet(tx);
+  state.sheetNote = '改備註';
+  els.editNote.value = '改備註';
+  editorView.closeEditSheet();
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0].msg, '已放棄未儲存的修改');
+  assert.equal(typeof toasts[0].undo, 'function');
+  toasts[0].undo();
+  assert.equal(els.editModal.hidden, false);
+  assert.equal(state.editingTx.id, 'e1');
+  assert.equal(state.sheetNote, '改備註');
+
+  // Q4: selectCalendarDate in editor context does NOT close #date-modal
+  editorView.openDateModal();
+  assert.equal(els.dateModal.hidden, false);
+  assert.equal(els.calYesterdayBtn.hidden, false);
+  editorView.selectCalendarDate('2026-12-22');
+  assert.equal(state.sheetDate, '2026-12-22');
+  assert.equal(els.dateModal.hidden, false);
+});
+
+test('U3: budgetView expanded category rows are clickable buttons that call openEditSheet', () => {
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage });
+  store.saveLedgerBudget(MASTER_LEDGER_NAME, '2026-12', { monthlyTotal: 5000, categories: { 飲食: 2000 } });
+  let editedTx = null;
+  const state = {
+    selectedMonth: '2026-12',
+    activeLedger: MASTER_LEDGER_NAME,
+    budgetExpandedCat: '飲食',
+    privacy: { hideExpense: false, hideIncome: false },
+  };
+  const els = {
+    budgetCatList: createMockDomElement('div'),
+    budgetHeroCard: createMockDomElement('div'),
+    budgetHeroBody: createMockDomElement('div'),
+    budgetHeroTitle: createMockDomElement('span'),
+    budgetHeroSource: createMockDomElement('span'),
+    budgetHeroSpent: createMockDomElement('span'),
+    budgetHeroLimit: createMockDomElement('span'),
+    budgetHeroPct: createMockDomElement('span'),
+    budgetHeroRemaining: createMockDomElement('span'),
+    budgetHeroFill: createMockDomElement('div'),
+    budgetHeroPace: createMockDomElement('span'),
+    budgetHeroProjected: createMockDomElement('span'),
+    budgetEmptyState: createMockDomElement('div'),
+    budgetEditBtn: createMockDomElement('button'),
+  };
+  const budgetView = createBudgetView({
+    store,
+    state,
+    els,
+    helpers: {
+      createEl: (tag, cls, text) => createMockDomElement(tag, cls, text),
+      createCategoryBadgeEl: (cat) => createMockDomElement('span', 'cat-badge', cat),
+      getActiveTheme: () => 'glass-flat',
+      formatExpenseAmount: (n) => `-${n}`,
+      formatMonthPillLabel: (m) => m,
+      formatLedgerPaceHint: () => null,
+      animateRollNumber: (el, opts) => {
+        if (opts?.format) el.textContent = opts.format(opts.target);
+      },
+      triggerTransientClass: () => {},
+      rollLastMap: new Map(),
+    },
+    actions: {
+      switchTab: () => {},
+      openEditSheet: (tx) => {
+        editedTx = tx;
+      },
+    },
+  });
+  const sampleTx = {
+    id: 'b-1',
+    date: '2026-12-15',
+    type: '支出',
+    category: '飲食',
+    amount: 320,
+    merchant: '壽司',
+    paymentMethod: '現金',
+    note: '',
+  };
+  budgetView.renderView({ transactions: [sampleTx], totals: { expense: 320, income: 0, balance: -320 } });
+  const catWrap = els.budgetCatList.children[0];
+  const txBox = catWrap.children[1];
+  const txBtn = txBox.children[0];
+  assert.equal(txBtn.tagName, 'BUTTON');
+  txBtn.click();
+  assert.equal(editedTx.id, 'b-1');
+});
+
 
 

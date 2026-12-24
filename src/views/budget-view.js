@@ -23,7 +23,7 @@ export function createBudgetView({ store, state, els, helpers, actions }) {
     triggerTransientClass,
     rollLastMap,
   } = helpers;
-  const { switchTab } = actions;
+  const { switchTab, openEditSheet } = actions;
 
   function getCurrentBudgetModel(view) {
     const catalogs = store.getCatalogs();
@@ -299,12 +299,16 @@ export function createBudgetView({ store, state, els, helpers, actions }) {
       if (isExpanded && item.transactions.length > 0) {
         const txBox = createEl('div', 'budget-cat-txs');
         for (const tx of item.transactions.slice(0, 12)) {
-          const txRow = createEl('div', 'budget-cat-tx-row');
+          const txRow = createEl('button', 'budget-cat-tx-row');
+          txRow.type = 'button';
           const label = tx.merchant ? `${tx.date.slice(5)} · ${tx.merchant}` : `${tx.date.slice(5)} · ${tx.category}`;
           txRow.append(
             createEl('span', '', label),
             createEl('span', 'tabular', formatExpenseAmount(tx.amount)),
           );
+          txRow.addEventListener('click', () => {
+            if (typeof openEditSheet === 'function') openEditSheet(tx);
+          });
           txBox.appendChild(txRow);
         }
         wrap.appendChild(txBox);
