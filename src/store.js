@@ -59,13 +59,62 @@ export function createLedgerStore({
       ? globalThis.crypto.randomUUID()
       : `sf_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`,
 } = {}) {
-  function getConfig() {
-    const raw = readJson(storage, STORAGE_KEYS.config, {});
-    if (!isPlainObject(raw)) return { gasUrl: '', token: '' };
+  function getRawStorageString(key) {
+    try {
+      return storage?.getItem?.(key) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  let cachedConfigRaw = null;
+  let cachedConfigObj = null;
+  let cachedPrefsRaw = null;
+  let cachedPrefsObj = null;
+  let cachedCatalogsRaw = null;
+  let cachedCatalogsObj = null;
+  let cachedRenamesRaw = null;
+  let cachedRenamesArr = null;
+  let cachedTxIndex = null;
+
+  function invalidateTxIndex() {
+    cachedTxIndex = null;
+  }
+
+  function cloneCatalogs(obj) {
     return {
-      gasUrl: typeof raw.gasUrl === 'string' ? raw.gasUrl : '',
-      token: typeof raw.token === 'string' ? raw.token : '',
+      ...obj,
+      ledgers: [...obj.ledgers],
+      expenseCategories: [...obj.expenseCategories],
+      incomeCategories: [...obj.incomeCategories],
+      paymentMethods: [...obj.paymentMethods],
+      merchants: [...obj.merchants],
+      hiddenMerchants: [...obj.hiddenMerchants],
+      merchantNotes: cloneNotesMap(obj.merchantNotes),
+      hiddenMerchantNotes: cloneNotesMap(obj.hiddenMerchantNotes),
+      recurringRules: obj.recurringRules.map((r) => ({ ...r })),
+      skippedRecurringIds: [...obj.skippedRecurringIds],
+      budgets: cloneBudgetsMap(obj.budgets),
+      quickTemplates: obj.quickTemplates.map((t) => ({ ...t })),
+      categoryVisuals: { ...obj.categoryVisuals },
     };
+  }
+
+  function getConfig() {
+    const rawStr = getRawStorageString(STORAGE_KEYS.config);
+    if (rawStr !== null && rawStr === cachedConfigRaw && cachedConfigObj) {
+      return { ...cachedConfigObj };
+    }
+    const raw = readJson(storage, STORAGE_KEYS.config, {});
+    const normalized = isPlainObject(raw)
+      ? {
+          gasUrl: typeof raw.gasUrl === 'string' ? raw.gasUrl : '',
+          token: typeof raw.token === 'string' ? raw.token : '',
+        }
+      : { gasUrl: '', token: '' };
+    cachedConfigRaw = rawStr;
+    cachedConfigObj = normalized;
+    return { ...normalized };
   }
 
   function hasValidConfig() {
@@ -78,60 +127,86 @@ export function createLedgerStore({
     if (!validated.ok) {
       throw new Error(validated.message);
     }
+    cachedConfigRaw = null;
+    cachedConfigObj = null;
     writeJson(storage, STORAGE_KEYS.config, validated.config);
     return validated.config;
   }
 
   function clearConfig() {
+    cachedConfigRaw = null;
+    cachedConfigObj = null;
     storage.removeItem(STORAGE_KEYS.config);
   }
 
   function getPrefs() {
+    const rawStr = getRawStorageString(STORAGE_KEYS.prefs);
+    if (rawStr !== null && rawStr === cachedPrefsRaw && cachedPrefsObj) {
+      return { ...cachedPrefsObj };
+    }
     const raw = readJson(storage, STORAGE_KEYS.prefs, {});
-    return isPlainObject(raw) ? raw : {};
+    const normalized = isPlainObject(raw) ? raw : {};
+    cachedPrefsRaw = rawStr;
+    cachedPrefsObj = normalized;
+    return { ...normalized };
+  }
+
+  function writePrefs(next) {
+    cachedPrefsRaw = null;
+    cachedPrefsObj = null;
+    writeJson(storage, STORAGE_KEYS.prefs, next);
+  }
+
+  function readCatalogsCached() {
+    const rawStr = getRawStorageString(STORAGE_KEYS.catalogs);
+    if (rawStr !== null && rawStr === cachedCatalogsRaw && cachedCatalogsObj) {
+      return cachedCatalogsObj;
+    }
+    const raw = readJson(storage, STORAGE_KEYS.catalogs, null);
+    const normalized = !isPlainObject(raw)
+      ? {
+          ledgers: [...DEFAULT_LEDGERS],
+          legacyLedger: MASTER_LEDGER_NAME,
+          expenseCategories: [...EXPENSE_CATEGORIES],
+          incomeCategories: [...INCOME_CATEGORIES],
+          paymentMethods: [...PAYMENT_METHODS],
+          merchants: [],
+          hiddenMerchants: [],
+          merchantNotes: {},
+          hiddenMerchantNotes: {},
+          recurringRules: [],
+          skippedRecurringIds: [],
+          budgets: {},
+          quickTemplates: [],
+          categoryVisuals: {},
+          updatedAt: '',
+          dirty: false,
+        }
+      : {
+          ledgers: sanitizeLedgersList(raw.ledgers),
+          legacyLedger: MASTER_LEDGER_NAME,
+          expenseCategories: sanitizeCatalogList(raw.expenseCategories, EXPENSE_CATEGORIES),
+          incomeCategories: sanitizeCatalogList(raw.incomeCategories, INCOME_CATEGORIES),
+          paymentMethods: sanitizeCatalogList(raw.paymentMethods, PAYMENT_METHODS),
+          merchants: sanitizeOptionalList(raw.merchants, 60),
+          hiddenMerchants: sanitizeOptionalList(raw.hiddenMerchants, 60),
+          merchantNotes: sanitizeMerchantNotesMap(raw.merchantNotes),
+          hiddenMerchantNotes: sanitizeMerchantNotesMap(raw.hiddenMerchantNotes),
+          recurringRules: sanitizeRecurringRules(raw.recurringRules),
+          skippedRecurringIds: sanitizeSkippedRecurringIds(raw.skippedRecurringIds),
+          budgets: sanitizeBudgetsMap(raw.budgets),
+          quickTemplates: sanitizeQuickTemplates(raw.quickTemplates),
+          categoryVisuals: sanitizeCategoryVisualsMap(raw.categoryVisuals),
+          updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
+          dirty: Boolean(raw.dirty),
+        };
+    cachedCatalogsRaw = rawStr;
+    cachedCatalogsObj = normalized;
+    return normalized;
   }
 
   function getCatalogs() {
-    const raw = readJson(storage, STORAGE_KEYS.catalogs, null);
-    if (!isPlainObject(raw)) {
-      return {
-        ledgers: [...DEFAULT_LEDGERS],
-        legacyLedger: MASTER_LEDGER_NAME,
-        expenseCategories: [...EXPENSE_CATEGORIES],
-        incomeCategories: [...INCOME_CATEGORIES],
-        paymentMethods: [...PAYMENT_METHODS],
-        merchants: [],
-        hiddenMerchants: [],
-        merchantNotes: {},
-        hiddenMerchantNotes: {},
-        recurringRules: [],
-        skippedRecurringIds: [],
-        budgets: {},
-        quickTemplates: [],
-        categoryVisuals: {},
-        updatedAt: '',
-        dirty: false,
-      };
-    }
-    const ledgers = sanitizeLedgersList(raw.ledgers);
-    return {
-      ledgers,
-      legacyLedger: MASTER_LEDGER_NAME,
-      expenseCategories: sanitizeCatalogList(raw.expenseCategories, EXPENSE_CATEGORIES),
-      incomeCategories: sanitizeCatalogList(raw.incomeCategories, INCOME_CATEGORIES),
-      paymentMethods: sanitizeCatalogList(raw.paymentMethods, PAYMENT_METHODS),
-      merchants: sanitizeOptionalList(raw.merchants, 60),
-      hiddenMerchants: sanitizeOptionalList(raw.hiddenMerchants, 60),
-      merchantNotes: sanitizeMerchantNotesMap(raw.merchantNotes),
-      hiddenMerchantNotes: sanitizeMerchantNotesMap(raw.hiddenMerchantNotes),
-      recurringRules: sanitizeRecurringRules(raw.recurringRules),
-      skippedRecurringIds: sanitizeSkippedRecurringIds(raw.skippedRecurringIds),
-      budgets: sanitizeBudgetsMap(raw.budgets),
-      quickTemplates: sanitizeQuickTemplates(raw.quickTemplates),
-      categoryVisuals: sanitizeCategoryVisualsMap(raw.categoryVisuals),
-      updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
-      dirty: Boolean(raw.dirty),
-    };
+    return cloneCatalogs(readCatalogsCached());
   }
 
   function saveCatalogsState(next) {
@@ -154,39 +229,37 @@ export function createLedgerStore({
       updatedAt: typeof next.updatedAt === 'string' ? next.updatedAt : '',
       dirty: Boolean(next.dirty),
     };
+    cachedCatalogsRaw = null;
+    cachedCatalogsObj = null;
+    invalidateTxIndex();
     writeJson(storage, STORAGE_KEYS.catalogs, normalized);
-    return {
-      ...normalized,
-      ledgers: [...normalized.ledgers],
-      expenseCategories: [...normalized.expenseCategories],
-      incomeCategories: [...normalized.incomeCategories],
-      paymentMethods: [...normalized.paymentMethods],
-      merchants: [...normalized.merchants],
-      hiddenMerchants: [...normalized.hiddenMerchants],
-      merchantNotes: cloneNotesMap(normalized.merchantNotes),
-      hiddenMerchantNotes: cloneNotesMap(normalized.hiddenMerchantNotes),
-      recurringRules: normalized.recurringRules.map((r) => ({ ...r })),
-      skippedRecurringIds: [...normalized.skippedRecurringIds],
-      budgets: cloneBudgetsMap(normalized.budgets),
-      quickTemplates: normalized.quickTemplates.map((t) => ({ ...t })),
-      categoryVisuals: { ...normalized.categoryVisuals },
-    };
+    return cloneCatalogs(normalized);
   }
 
   function getPendingRenames() {
+    const rawStr = getRawStorageString(STORAGE_KEYS.renames);
+    if (rawStr !== null && rawStr === cachedRenamesRaw && cachedRenamesArr) {
+      return cachedRenamesArr.map((item) => ({ ...item }));
+    }
     const raw = readJson(storage, STORAGE_KEYS.renames, []);
-    if (!Array.isArray(raw)) return [];
-    return raw.filter(
-      (r) =>
-        isPlainObject(r) &&
-        typeof r.id === 'string' &&
-        typeof r.kind === 'string' &&
-        typeof r.oldName === 'string' &&
-        typeof r.newName === 'string',
-    );
+    const normalized = !Array.isArray(raw)
+      ? []
+      : raw.filter(
+          (r) =>
+            isPlainObject(r) &&
+            typeof r.id === 'string' &&
+            typeof r.kind === 'string' &&
+            typeof r.oldName === 'string' &&
+            typeof r.newName === 'string',
+        );
+    cachedRenamesRaw = rawStr;
+    cachedRenamesArr = normalized;
+    return normalized.map((item) => ({ ...item }));
   }
 
   function writePendingRenames(list) {
+    cachedRenamesRaw = null;
+    cachedRenamesArr = null;
     writeJson(storage, STORAGE_KEYS.renames, list);
   }
 
@@ -209,7 +282,7 @@ export function createLedgerStore({
 
   function getActiveLedger() {
     const prefs = getPrefs();
-    const catalogs = getCatalogs();
+    const catalogs = readCatalogsCached();
     const candidate = normalizeLedgerName(prefs.activeLedger);
     if (catalogs.ledgers.includes(candidate)) {
       return candidate;
@@ -218,11 +291,11 @@ export function createLedgerStore({
   }
 
   function setActiveLedger(name) {
-    const catalogs = getCatalogs();
+    const catalogs = readCatalogsCached();
     const clean = normalizeLedgerName(name);
     const resolved = catalogs.ledgers.includes(clean) ? clean : MASTER_LEDGER_NAME;
     const prefs = getPrefs();
-    writeJson(storage, STORAGE_KEYS.prefs, { ...prefs, activeLedger: resolved });
+    writePrefs({ ...prefs, activeLedger: resolved });
     return resolved;
   }
 
@@ -810,6 +883,100 @@ export function createLedgerStore({
     return saveCatalogsState(catalogs);
   }
 
+  function getTxSummaryIndex(refDate) {
+    const resolvedRef =
+      typeof refDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(refDate)
+        ? refDate
+        : formatLocalDate(new Date(clock()));
+    const queueRaw = getRawStorageString(STORAGE_KEYS.queue);
+    const remoteRaw = getRawStorageString(STORAGE_KEYS.remoteCache);
+    const catalogsRaw = getRawStorageString(STORAGE_KEYS.catalogs);
+    if (
+      cachedTxIndex &&
+      queueRaw !== null &&
+      remoteRaw !== null &&
+      catalogsRaw !== null &&
+      cachedTxIndex.queueRaw === queueRaw &&
+      cachedTxIndex.remoteRaw === remoteRaw &&
+      cachedTxIndex.catalogsRaw === catalogsRaw &&
+      cachedTxIndex.refDate === resolvedRef
+    ) {
+      return cachedTxIndex;
+    }
+
+    const cutoffDate = computeRollingWindowCutoff(resolvedRef, MERCHANT_FREQ_WINDOW_DAYS);
+    const noteStatsByMerchant = new Map();
+    const tagTxs = [];
+
+    forEachEffectiveTransaction((tx) => {
+      if (!tx) return;
+      const cleanNote = typeof tx.note === 'string' ? tx.note.trim().slice(0, 200) : '';
+      if (!cleanNote) return;
+      if (tx.note.includes('#')) {
+        tagTxs.push(tx);
+      }
+      const cleanMerchant = typeof tx.merchant === 'string' ? tx.merchant.trim().slice(0, 60) : '';
+      if (!cleanMerchant) return;
+      let stats = noteStatsByMerchant.get(cleanMerchant);
+      if (!stats) {
+        stats = new Map();
+        noteStatsByMerchant.set(cleanMerchant, stats);
+      }
+      const cur = stats.get(cleanNote) || { recentCount: 0, totalCount: 0, lastAt: '' };
+      const txDate = typeof tx.date === 'string' ? tx.date.slice(0, 10) : '';
+      const recencyKey = txDate ? `${txDate}|${tx.createdAt || ''}` : String(tx.createdAt || '');
+      cur.totalCount += 1;
+      if (txDate && txDate >= cutoffDate) {
+        cur.recentCount += 1;
+      }
+      if (recencyKey && recencyKey > cur.lastAt) {
+        cur.lastAt = recencyKey;
+      }
+      stats.set(cleanNote, cur);
+    });
+
+    const tagSummary = collectNoteTagsSummary(tagTxs);
+    const nextIndex = {
+      queueRaw,
+      remoteRaw,
+      catalogsRaw,
+      refDate: resolvedRef,
+      noteStatsByMerchant,
+      tagSummary,
+    };
+    cachedTxIndex = nextIndex;
+    return nextIndex;
+  }
+
+  function getMerchantNoteCountsMap(refDate) {
+    const idx = getTxSummaryIndex(refDate);
+    const catalogs = readCatalogsCached();
+    const counts = {};
+    const merchants = new Set([
+      ...idx.noteStatsByMerchant.keys(),
+      ...Object.keys(catalogs.merchantNotes || {}),
+    ]);
+    for (const merchant of merchants) {
+      const hidden = new Set(catalogs.hiddenMerchantNotes[merchant] || []);
+      const uniqueNotes = new Set();
+      const txStats = idx.noteStatsByMerchant.get(merchant);
+      if (txStats) {
+        for (const note of txStats.keys()) {
+          if (!hidden.has(note)) uniqueNotes.add(note);
+        }
+      }
+      const manualList = catalogs.merchantNotes[merchant] || [];
+      for (const rawNote of manualList) {
+        const cleanNote = typeof rawNote === 'string' ? rawNote.trim().slice(0, 200) : '';
+        if (cleanNote && !hidden.has(cleanNote)) uniqueNotes.add(cleanNote);
+      }
+      if (uniqueNotes.size > 0) {
+        counts[merchant] = uniqueNotes.size;
+      }
+    }
+    return counts;
+  }
+
   function getMerchantNoteSuggestions(merchantName, limitOrOptions = 12) {
     const cleanMerchant = typeof merchantName === 'string' ? merchantName.trim().slice(0, 60) : '';
     if (!cleanMerchant) return [];
@@ -826,28 +993,17 @@ export function createLedgerStore({
       typeof opts.referenceDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(opts.referenceDate)
         ? opts.referenceDate
         : formatLocalDate(new Date(clock()));
-    const cutoffDate = computeRollingWindowCutoff(refDate, MERCHANT_FREQ_WINDOW_DAYS);
 
-    const catalogs = getCatalogs();
+    const catalogs = readCatalogsCached();
     const hidden = new Set(catalogs.hiddenMerchantNotes[cleanMerchant] || []);
+    const txStats = getTxSummaryIndex(refDate).noteStatsByMerchant.get(cleanMerchant);
     const stats = new Map();
 
-    forEachEffectiveTransaction((tx) => {
-      if (String(tx?.merchant || '').trim() !== cleanMerchant) return;
-      const cleanNote = typeof tx?.note === 'string' ? tx.note.trim().slice(0, 200) : '';
-      if (!cleanNote || hidden.has(cleanNote)) return;
-      const cur = stats.get(cleanNote) || { recentCount: 0, totalCount: 0, lastAt: '' };
-      const txDate = typeof tx.date === 'string' ? tx.date.slice(0, 10) : '';
-      const recencyKey = txDate ? `${txDate}|${tx.createdAt || ''}` : String(tx.createdAt || '');
-      cur.totalCount += 1;
-      if (txDate && txDate >= cutoffDate) {
-        cur.recentCount += 1;
+    if (txStats) {
+      for (const [note, entry] of txStats.entries()) {
+        if (!hidden.has(note)) stats.set(note, entry);
       }
-      if (recencyKey && recencyKey > cur.lastAt) {
-        cur.lastAt = recencyKey;
-      }
-      stats.set(cleanNote, cur);
-    });
+    }
 
     const manualList = catalogs.merchantNotes[cleanMerchant] || [];
     for (const rawNote of manualList) {
@@ -885,7 +1041,7 @@ export function createLedgerStore({
         : formatLocalDate(new Date(clock()));
     const cutoffDate = computeRollingWindowCutoff(refDate, MERCHANT_FREQ_WINDOW_DAYS);
 
-    const catalogs = getCatalogs();
+    const catalogs = readCatalogsCached();
     const hidden = new Set(catalogs.hiddenMerchants);
     const stats = new Map();
 
@@ -954,23 +1110,23 @@ export function createLedgerStore({
 
   function getLastPaymentMethod() {
     const prefs = getPrefs();
-    const methods = getCatalogs().paymentMethods;
+    const methods = readCatalogsCached().paymentMethods;
     return methods.includes(prefs.lastPaymentMethod)
       ? prefs.lastPaymentMethod
       : methods[0] || '現金';
   }
 
   function setLastPaymentMethod(method) {
-    const methods = getCatalogs().paymentMethods;
+    const methods = readCatalogsCached().paymentMethods;
     if (!methods.includes(method)) return;
     const prefs = getPrefs();
-    writeJson(storage, STORAGE_KEYS.prefs, { ...prefs, lastPaymentMethod: method });
+    writePrefs({ ...prefs, lastPaymentMethod: method });
   }
 
   function getLastCategory(type) {
     const isIncome = type === TX_TYPE.income;
     const prefs = getPrefs();
-    const catalogs = getCatalogs();
+    const catalogs = readCatalogsCached();
     const list = isIncome ? catalogs.incomeCategories : catalogs.expenseCategories;
     const saved = isIncome ? prefs.lastIncomeCategory : prefs.lastExpenseCategory;
     if (saved && list.includes(saved)) return saved;
@@ -979,12 +1135,12 @@ export function createLedgerStore({
 
   function setLastCategory(type, category) {
     const isIncome = type === TX_TYPE.income;
-    const catalogs = getCatalogs();
+    const catalogs = readCatalogsCached();
     const list = isIncome ? catalogs.incomeCategories : catalogs.expenseCategories;
     if (!list.includes(category)) return;
     const prefs = getPrefs();
     const key = isIncome ? 'lastIncomeCategory' : 'lastExpenseCategory';
-    writeJson(storage, STORAGE_KEYS.prefs, { ...prefs, [key]: category });
+    writePrefs({ ...prefs, [key]: category });
   }
 
   function normalizeThemeId(value) {
@@ -1009,7 +1165,7 @@ export function createLedgerStore({
   function setTheme(theme) {
     const resolved = normalizeThemeId(theme);
     const prefs = getPrefs();
-    writeJson(storage, STORAGE_KEYS.prefs, { ...prefs, theme: resolved });
+    writePrefs({ ...prefs, theme: resolved });
     try {
       storage.setItem('sheetflow_theme', resolved);
     } catch {}
@@ -1031,7 +1187,7 @@ export function createLedgerStore({
       hideExpense: Boolean(hideExpense),
       hideIncome: Boolean(hideIncome),
     };
-    writeJson(storage, STORAGE_KEYS.prefs, next);
+    writePrefs(next);
     return { hideExpense: next.hideExpense, hideIncome: next.hideIncome };
   }
 
@@ -1062,12 +1218,7 @@ export function createLedgerStore({
   let cachedRemoteObj = null;
 
   function readQueue() {
-    let rawStr = null;
-    try {
-      rawStr = storage?.getItem?.(STORAGE_KEYS.queue) ?? null;
-    } catch {
-      rawStr = null;
-    }
+    const rawStr = getRawStorageString(STORAGE_KEYS.queue);
     if (rawStr !== null && rawStr === cachedQueueRaw && cachedQueueArr) {
       return cachedQueueArr.map((item) => ({ ...item }));
     }
@@ -1081,16 +1232,12 @@ export function createLedgerStore({
   function writeQueue(queue) {
     cachedQueueRaw = null;
     cachedQueueArr = null;
+    invalidateTxIndex();
     writeJson(storage, STORAGE_KEYS.queue, queue);
   }
 
   function readRemoteCache() {
-    let rawStr = null;
-    try {
-      rawStr = storage?.getItem?.(STORAGE_KEYS.remoteCache) ?? null;
-    } catch {
-      rawStr = null;
-    }
+    const rawStr = getRawStorageString(STORAGE_KEYS.remoteCache);
     if (rawStr !== null && rawStr === cachedRemoteRaw && cachedRemoteObj) {
       const clone = {};
       for (const [k, v] of Object.entries(cachedRemoteObj)) {
@@ -1112,6 +1259,7 @@ export function createLedgerStore({
   function writeRemoteCache(cache, keepMonths = []) {
     cachedRemoteRaw = null;
     cachedRemoteObj = null;
+    invalidateTxIndex();
     const pruned = pruneRemoteCache(cache, {
       maxMonths: MAX_REMOTE_CACHE_MONTHS,
       keepMonths,
@@ -1830,7 +1978,6 @@ export function createLedgerStore({
 
   function applyRemoteMonth(month, remoteRows) {
     if (!/^\d{4}-\d{2}$/.test(String(month || ''))) return;
-    getCatalogs();
     const pendingRenames = getPendingRenames();
     const list = Array.isArray(remoteRows) ? remoteRows : [];
     const normalized = [];
@@ -1852,7 +1999,6 @@ export function createLedgerStore({
   function applyRemoteYear(year, remoteRows) {
     const cleanYear = String(year || '').trim();
     if (!/^\d{4}$/.test(cleanYear)) return;
-    getCatalogs();
     const pendingRenames = getPendingRenames();
     const list = Array.isArray(remoteRows) ? remoteRows : [];
     const cache = readRemoteCache();
@@ -2023,13 +2169,8 @@ export function createLedgerStore({
   }
 
   function getAllNoteTagsSummary() {
-    const all = [];
-    forEachEffectiveTransaction((tx) => {
-      if (tx && typeof tx.note === 'string' && tx.note.includes('#')) {
-        all.push(tx);
-      }
-    });
-    return collectNoteTagsSummary(all);
+    const idx = getTxSummaryIndex(formatLocalDate(new Date(clock())));
+    return idx.tagSummary.map((t) => ({ ...t }));
   }
 
   function ensureRemoteTransactionCached(tx) {
@@ -2056,7 +2197,6 @@ export function createLedgerStore({
   }
 
   function mergeCloudSearchResults(remoteRows, options = {}) {
-    getCatalogs();
     const pendingRenames = getPendingRenames();
     const queue = readQueue();
     const queueById = new Map(queue.map((item) => [item.id, item]));
@@ -2162,6 +2302,7 @@ export function createLedgerStore({
     renameMerchantNoteHistory,
     deleteMerchantNoteHistory,
     getMerchantNoteSuggestions,
+    getMerchantNoteCountsMap,
     getLatestMerchantNoteAmount,
     getRecurringRules,
     addRecurringRule,

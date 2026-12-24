@@ -58,21 +58,27 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     const currentVal = String(els.editMerchant?.value || '').trim();
     const queryLower = currentVal.toLowerCase();
     const showCrossCategory = !state.editingTx && !state.sheetCategoryTouched;
-    const scopedSuggestions = showCrossCategory
-      ? store.getMerchantSuggestions({
-          limit: 16,
-          type: state.sheetType,
-        })
-      : store.getMerchantSuggestions({
-          limit: 16,
-          type: state.sheetType,
-          category: state.sheetCategory,
-          onlyUsedInCategory: true,
-        });
-    const allSuggestions = store.getMerchantSuggestions(Infinity);
-    const displayList = queryLower
-      ? allSuggestions.filter((name) => name.toLowerCase().includes(queryLower)).slice(0, 8)
-      : scopedSuggestions.slice(0, 8);
+    let scopedSuggestions = [];
+    let displayList;
+    if (queryLower) {
+      const allSuggestions = store.getMerchantSuggestions(Infinity);
+      displayList = allSuggestions
+        .filter((name) => name.toLowerCase().includes(queryLower))
+        .slice(0, 8);
+    } else {
+      scopedSuggestions = showCrossCategory
+        ? store.getMerchantSuggestions({
+            limit: 16,
+            type: state.sheetType,
+          })
+        : store.getMerchantSuggestions({
+            limit: 16,
+            type: state.sheetType,
+            category: state.sheetCategory,
+            onlyUsedInCategory: true,
+          });
+      displayList = scopedSuggestions.slice(0, 8);
+    }
 
     if (!queryLower && scopedSuggestions.length === 0) {
       els.merchantChips.appendChild(
@@ -428,6 +434,26 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     els.noteCharCount.textContent = `${els.editNote.value.length} / ${maxLen}`;
   }
 
+  function syncNoteChipActiveStates() {
+    const rawVal = els.editNote?.value || '';
+    const currentTags = new Set(extractNoteTags(rawVal));
+    if (els.noteTagChips && els.noteTagChips.children) {
+      for (const el of els.noteTagChips.children) {
+        if (el?.dataset?.tag && el.classList) {
+          el.classList.toggle('is-active', currentTags.has(el.dataset.tag));
+        }
+      }
+    }
+    const currentTrimmed = String(rawVal).trim();
+    if (els.noteHistoryChips && els.noteHistoryChips.children) {
+      for (const el of els.noteHistoryChips.children) {
+        if (el?.dataset?.note !== undefined && el.classList) {
+          el.classList.toggle('is-active', currentTrimmed === el.dataset.note);
+        }
+      }
+    }
+  }
+
   function renderNoteTagChips() {
     if (!els.noteTagChips || !els.noteTagSection) return;
     els.noteTagChips.replaceChildren();
@@ -437,13 +463,14 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     for (const tag of mergedTags) {
       const btn = createEl('button', `tag-quick-chip${currentTags.has(tag) ? ' is-active' : ''}`, tag);
       btn.type = 'button';
+      btn.dataset.tag = tag;
       btn.addEventListener('click', () => {
         if (!els.editNote) return;
         const nextVal = toggleNoteTag(els.editNote.value, tag);
         els.editNote.value = nextVal;
         state.sheetNote = nextVal;
         updateNoteCharCount();
-        renderNoteTagChips();
+        syncNoteChipActiveStates();
       });
       els.noteTagChips.appendChild(btn);
     }
@@ -480,6 +507,7 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
       );
       btn.type = 'button';
       btn.title = note;
+      btn.dataset.note = note;
       btn.addEventListener('click', () => {
         if (!els.editNote) return;
         const nextVal = toggleMerchantChipValue(els.editNote.value, note);
@@ -921,6 +949,7 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     setStageDepth,
     interpolateStageDepth,
     updateNoteCharCount,
+    syncNoteChipActiveStates,
     renderNoteTagChips,
     renderNoteHistoryChips,
     openNoteModal,

@@ -206,6 +206,10 @@ export function createSettingsView({ store, state, els, helpers, actions, consta
     const items = isMerchantsTab
       ? store.getMerchantSuggestions(Infinity)
       : catalogs[state.catalogTab] || [];
+    const merchantNoteCountsMap =
+      isMerchantsTab && typeof store.getMerchantNoteCountsMap === 'function'
+        ? store.getMerchantNoteCountsMap()
+        : null;
     if (items.length === 0) {
       els.catalogItemsList.appendChild(
         createEl('div', 'catalog-empty-hint', '目前尚無常用店家歷史紀錄'),
@@ -419,7 +423,9 @@ export function createSettingsView({ store, state, els, helpers, actions, consta
           trigger.type = 'button';
           trigger.setAttribute('aria-label', `管理 ${name} 歷史備註`);
           trigger.appendChild(createEl('span', 'catalog-item-name', name));
-          const noteCount = store.getMerchantNoteSuggestions(name, Infinity).length;
+          const noteCount = merchantNoteCountsMap
+            ? merchantNoteCountsMap[name] || 0
+            : store.getMerchantNoteSuggestions(name, Infinity).length;
           trigger.appendChild(
             createEl('span', 'catalog-note-count', noteCount > 0 ? `備註 ${noteCount} ›` : '備註 ›'),
           );

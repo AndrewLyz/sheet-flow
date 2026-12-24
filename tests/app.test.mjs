@@ -11,6 +11,7 @@ import {
   selectTopBudgetAlertCategories,
   formatTransactionsToCsv,
   resolveBatchSelectionMeta,
+  STORAGE_KEYS,
 } from '../src/domain.js';
 import { DEFAULT_QUICK_TAGS } from '../src/tags-and-templates.js';
 import { createEditorView } from '../src/views/editor-view.js';
@@ -6755,6 +6756,133 @@ test('U3: budgetView expanded category rows are clickable buttons that call open
   txBtn.click();
   assert.equal(editedTx.id, 'b-1');
 });
+
+test('Wave 3: store.getCatalogs caches clones and invalidates on external storage.setItem', () => {
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage });
+
+  const c1 = store.getCatalogs();
+  c1.expenseCategories.push('MUTATED_LOCAL');
+  c1.categoryVisuals['飲食'] = { icon: 'hack', color: '#000000' };
+
+  const c2 = store.getCatalogs();
+  assert.equal(c2.expenseCategories.includes('MUTATED_LOCAL'), false);
+  assert.equal(c2.categoryVisuals['飲食'], undefined);
+
+  const external = {
+    ...c2,
+    expenseCategories: [...c2.expenseCategories, '外部新增'],
+    dirty: false,
+  };
+  storage.setItem(STORAGE_KEYS.catalogs, JSON.stringify(external));
+
+  const c3 = store.getCatalogs();
+  assert.equal(c3.expenseCategories.includes('外部新增'), true);
+});
+
+test('Wave 3: store.getMerchantNoteCountsMap matches getMerchantNoteSuggestions and invalidates on writes', () => {
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage, clock: () => '2026-12-23T12:00:00.000Z' });
+
+  store.addTransaction({
+    date: '2026-12-20',
+    type: '支出',
+    category: '飲食',
+    amount: 120,
+    merchant: '路易莎',
+    paymentMethod: '現金',
+    note: '美式',
+  });
+  store.addTransaction({
+    date: '2026-12-21',
+    type: '支出',
+    category: '飲食',
+    amount: 150,
+    merchant: '路易莎',
+    paymentMethod: '現金',
+    note: '拿鐵 #工作',
+  });
+  store.addMerchantNoteHistory('星巴克', '焦糖瑪奇朵');
+  store.addMerchantNoteHistory('路易莎', '貝果');
+
+  let map = store.getMerchantNoteCountsMap();
+  assert.equal(map['路易莎'], store.getMerchantNoteSuggestions('路易莎', Infinity).length);
+  assert.equal(map['路易莎'], 3);
+  assert.equal(map['星巴克'], store.getMerchantNoteSuggestions('星巴克', Infinity).length);
+  assert.equal(map['星巴克'], 1);
+
+  store.deleteMerchantNoteHistory('路易莎', '貝果');
+  map = store.getMerchantNoteCountsMap();
+  assert.equal(map['路易莎'], 2);
+  assert.equal(map['路易莎'], store.getMerchantNoteSuggestions('路易莎', Infinity).length);
+
+  store.addTransaction({
+    date: '2026-12-22',
+    type: '支出',
+    category: '飲食',
+    amount: 90,
+    merchant: '路易莎',
+    paymentMethod: '現金',
+    note: '紅茶',
+  });
+  map = store.getMerchantNoteCountsMap();
+  assert.equal(map['路易莎'], 3);
+  assert.equal(map['路易莎'], store.getMerchantNoteSuggestions('路易莎', Infinity).length);
+});
+
+test('Wave 3: editorView.syncNoteChipActiveStates toggles active classes without querying the store', () => {
+  let storeCalls = 0;
+  const trackingStore = {
+    getAllNoteTagsSummary() {
+      storeCalls += 1;
+      return [];
+    },
+    getMerchantNoteSuggestions() {
+      storeCalls += 1;
+      return [];
+    },
+  };
+  const tagA = createMockDomElement('button', 'tag-quick-chip', '#報帳');
+  tagA.dataset.tag = '#報帳';
+  const tagB = createMockDomElement('button', 'tag-quick-chip', '#聚餐');
+  tagB.dataset.tag = '#聚餐';
+  const noteA = createMockDomElement('button', 'note-history-chip', '無糖去冰');
+  noteA.dataset.note = '無糖去冰';
+  const noteB = createMockDomElement('button', 'note-history-chip', '微糖少冰');
+  noteB.dataset.note = '微糖少冰';
+
+  const els = {
+    editNote: createMockDomElement('textarea'),
+    noteTagChips: createMockDomElement('div'),
+    noteHistoryChips: createMockDomElement('div'),
+  };
+  els.noteTagChips.replaceChildren(tagA, tagB);
+  els.noteHistoryChips.replaceChildren(noteA, noteB);
+
+  const editorView = createEditorView({
+    store: trackingStore,
+    calc: {},
+    state: {},
+    els,
+    helpers: { createEl: (t, c, x) => createMockDomElement(t, c, x) },
+    actions: {},
+  });
+
+  els.editNote.value = '無糖去冰';
+  editorView.syncNoteChipActiveStates();
+  assert.equal(storeCalls, 0);
+  assert.equal(noteA.classList.contains('is-active'), true);
+  assert.equal(noteB.classList.contains('is-active'), false);
+  assert.equal(tagA.classList.contains('is-active'), false);
+
+  els.editNote.value = '咖啡 #報帳';
+  editorView.syncNoteChipActiveStates();
+  assert.equal(storeCalls, 0);
+  assert.equal(noteA.classList.contains('is-active'), false);
+  assert.equal(tagA.classList.contains('is-active'), true);
+  assert.equal(tagB.classList.contains('is-active'), false);
+});
+
 
 
 

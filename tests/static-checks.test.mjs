@@ -84,7 +84,8 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.15.5.1'));
+  assert.ok(html.includes('SheetFlow v0.15.6.0'));
+  assert.ok(html.includes('id="cal-yesterday-btn"'));
   assert.ok(html.includes('id="edit-save-more-btn"'));
   assert.ok(html.includes('id="budget-sync-future-btn"'));
   assert.ok(html.includes('id="edit-budget-hint"'));
@@ -967,4 +968,34 @@ test('Static cross-module wiring and view-refactor regression guard', async () =
     `Cross-module undeclared references detected:\n${Array.from(new Set(leaks)).join('\n')}`,
   );
 });
+
+test('Wave 3: dark-mode CSS hygiene, placeholders, missing classes, and z-index layering', () => {
+  const html = readText('index.html');
+  const css = readText('styles.css');
+  assert.equal(html.includes('data-quick-date'), false);
+  assert.ok(html.includes('id="cal-yesterday-btn"'));
+  assert.ok(css.includes('::placeholder'));
+  assert.ok(css.includes('.hint-text'));
+  assert.ok(css.includes('.danger-link-btn'));
+  assert.ok(css.includes('.calc-value.is-pending-replace'));
+  assert.equal(css.includes('var(--ease)'), false, 'Undefined var(--ease) must not remain in styles.css');
+  assert.equal(
+    /@media\s*\(\s*prefers-color-scheme:\s*dark\s*\)/.test(css),
+    false,
+    'Unreachable @media (prefers-color-scheme: dark) block must be removed',
+  );
+  const catVisZ = css.match(/\.cat-vis-backdrop\s*\{[^}]*z-index:\s*(\d+)/s);
+  const alertZ = css.match(/\.alert-backdrop\s*\{[^}]*z-index:\s*(\d+)/s);
+  assert.ok(catVisZ && alertZ, 'Both .cat-vis-backdrop and .alert-backdrop must define z-index');
+  assert.ok(
+    Number(catVisZ[1]) < Number(alertZ[1]),
+    `Expected .cat-vis-backdrop z-index (${catVisZ[1]}) < .alert-backdrop z-index (${alertZ[1]})`,
+  );
+  assert.equal(
+    /html\[data-theme="paper-dark"\]\s+\.tab-badge\b/.test(css),
+    false,
+    'paper-dark .tab-badge must not be overridden back to --badge-fg white ink',
+  );
+});
+
 

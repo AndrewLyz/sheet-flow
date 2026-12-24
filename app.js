@@ -105,7 +105,7 @@ export {
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.15.5.1';
+export const APP_VERSION = '0.15.6.0';
 import {
   MASKED_AMOUNT,
   EXPENSE_CATEGORIES,
@@ -282,16 +282,16 @@ function getActiveTheme() {
 
 let storeRefForUi = null;
 
-function getCategoryVisualForUi(category) {
+function getCategoryVisualForUi(category, preloadedVisuals = null) {
   return getCategoryVisual(
     category,
     getActiveTheme(),
-    storeRefForUi?.getCatalogs?.().categoryVisuals || null,
+    preloadedVisuals ?? storeRefForUi?.getCatalogs?.().categoryVisuals ?? null,
   );
 }
 
-function createCssCategoryBadgeEl(category) {
-  const vis = getCategoryVisualForUi(category);
+function createCssCategoryBadgeEl(category, preloadedVisuals = null) {
+  const vis = getCategoryVisualForUi(category, preloadedVisuals);
   const badge = createEl('span', 'sf-badge');
   badge.style.backgroundColor = vis.color;
   badge.style.setProperty('--badge-color', vis.color);
@@ -299,8 +299,8 @@ function createCssCategoryBadgeEl(category) {
   return badge;
 }
 
-function createCategoryBadgeEl(category, sizePx = 36, radiusPx = 10) {
-  const badge = createCssCategoryBadgeEl(category);
+function createCategoryBadgeEl(category, sizePx = 36, radiusPx = 10, preloadedVisuals = null) {
+  const badge = createCssCategoryBadgeEl(category, preloadedVisuals);
   badge.style.width = `${sizePx}px`;
   badge.style.height = `${sizePx}px`;
   badge.style.borderRadius = `${radiusPx}px`;
@@ -1162,6 +1162,8 @@ function initBrowserApp() {
       return;
     }
 
+    const categoryVisuals = store.getCatalogs().categoryVisuals;
+
     groups.forEach((group, groupIndex) => {
       const section = createEl('section', `day-group${animateStagger ? ' is-entering' : ''}`);
       if (animateStagger) {
@@ -1239,7 +1241,7 @@ function initBrowserApp() {
           check.setAttribute('aria-hidden', 'true');
           fg.appendChild(check);
         }
-        fg.appendChild(createCategoryBadgeEl(tx.category, 36, 10));
+        fg.appendChild(createCategoryBadgeEl(tx.category, 36, 10, categoryVisuals));
 
         const main = createEl('div', 'tx-main');
         const titleLine = createEl('div', 'tx-title-line');
@@ -2431,6 +2433,7 @@ function initBrowserApp() {
   const interpolateStageDepth = (...args) => editorView.interpolateStageDepth(...args);
   const updateNoteCharCount = () => editorView.updateNoteCharCount();
   const renderNoteTagChips = () => editorView.renderNoteTagChips();
+  const syncNoteChipActiveStates = () => editorView.syncNoteChipActiveStates();
   const renderNoteHistoryChips = () => editorView.renderNoteHistoryChips();
   const openNoteModal = () => editorView.openNoteModal();
   const closeNoteModal = (...args) => editorView.closeNoteModal(...args);
@@ -3652,8 +3655,7 @@ function initBrowserApp() {
     els.editNote.addEventListener('input', () => {
       state.sheetNote = els.editNote.value;
       updateNoteCharCount();
-      renderNoteHistoryChips();
-      renderEditorSheet();
+      syncNoteChipActiveStates();
     });
   }
   if (els.noteClearBtn && els.editNote) {
@@ -3665,8 +3667,7 @@ function initBrowserApp() {
         renderCalcAndBudgetHint();
       }
       updateNoteCharCount();
-      renderNoteHistoryChips();
-      renderEditorSheet();
+      syncNoteChipActiveStates();
       els.editNote.focus({ preventScroll: true });
     });
   }
