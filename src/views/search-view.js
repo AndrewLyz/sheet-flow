@@ -19,6 +19,14 @@ export function createSearchView({ store, syncEngine, state, els, helpers, actio
     goToPage,
     renderAll,
   } = actions;
+  let activeSearchAbort = null;
+
+  function abortActiveCloudSearch() {
+    if (activeSearchAbort) {
+      activeSearchAbort.abort();
+      activeSearchAbort = null;
+    }
+  }
 
   function syncSearchUi() {
     if (els.searchTypeSeg) {
@@ -198,6 +206,7 @@ export function createSearchView({ store, syncEngine, state, els, helpers, actio
     const trimmed = state.searchQuery.trim();
     if (!trimmed) {
       window.clearTimeout(state.searchDebounceTimer);
+      abortActiveCloudSearch();
       state.searchRequestSeq += 1;
       state.searchCloudRows = null;
       state.searchCloudQuery = '';
@@ -219,6 +228,7 @@ export function createSearchView({ store, syncEngine, state, els, helpers, actio
 
   function scheduleCloudSearch(trimmedQuery) {
     window.clearTimeout(state.searchDebounceTimer);
+    abortActiveCloudSearch();
     if (!trimmedQuery) return;
     if (!navigator.onLine) {
       state.searchCloudStatus = 'offline';
@@ -236,7 +246,17 @@ export function createSearchView({ store, syncEngine, state, els, helpers, actio
     renderSearchResults();
 
     state.searchDebounceTimer = window.setTimeout(async () => {
-      const res = await syncEngine.searchCloud({ query: trimmedQuery, limit: 200 });
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      activeSearchAbort = controller;
+      const res = await syncEngine.searchCloud({
+        query: trimmedQuery,
+        limit: 200,
+        signal: controller ? controller.signal : null,
+      });
+      if (activeSearchAbort === controller) {
+        activeSearchAbort = null;
+      }
+      if (res.aborted) return;
       if (reqSeq !== state.searchRequestSeq) return;
       if (!els.searchModal || els.searchModal.hidden) return;
       if (String(state.searchQuery || '').trim() !== trimmedQuery) return;
@@ -281,6 +301,7 @@ export function createSearchView({ store, syncEngine, state, els, helpers, actio
   function closeSearchSheet() {
     if (!els.searchModal || els.searchModal.hidden) return;
     window.clearTimeout(state.searchDebounceTimer);
+    abortActiveCloudSearch();
     state.searchRequestSeq += 1;
     els.searchModal.hidden = true;
     if (els.searchInput && typeof els.searchInput.blur === 'function') {

@@ -612,6 +612,7 @@ function initBrowserApp() {
     calendarContext: 'editor', // 'editor' | 'period'
     toastTimer: null,
     pendingDeleteFlush: null,
+    pendingTemplateFlush: null,
     suppressTabClick: false,
     suppressHeaderClick: false,
     lastDisplayedAmounts: { expense: null, income: null, balance: null },
@@ -985,12 +986,40 @@ function initBrowserApp() {
   function flushPendingDeleteNow() {
     if (!state.pendingDeleteFlush) return;
     window.clearTimeout(state.pendingDeleteFlush.timer);
-    const shouldSync = state.pendingDeleteFlush.shouldSync;
+    const { id, shouldSync } = state.pendingDeleteFlush;
     state.pendingDeleteFlush = null;
+    if (id && typeof store.releaseQueueHold === 'function') {
+      store.releaseQueueHold([id]);
+    }
     if (shouldSync) void runBackgroundSync();
   }
 
-  function showToast(message, undoHandler = null) {
+  function flushPendingTemplateNow() {
+    if (!state.pendingTemplateFlush) return;
+    window.clearTimeout(state.pendingTemplateFlush.timer);
+    const { id } = state.pendingTemplateFlush;
+    state.pendingTemplateFlush = null;
+    if (id && typeof store.releaseQueueHold === 'function') {
+      store.releaseQueueHold([id]);
+    }
+    void runBackgroundSync();
+  }
+
+  function showToast(message, undoHandlerOrOpts = null, maybeOpts = null) {
+    const undoHandler = typeof undoHandlerOrOpts === 'function' ? undoHandlerOrOpts : null;
+    const opts =
+      undoHandlerOrOpts && typeof undoHandlerOrOpts === 'object'
+        ? undoHandlerOrOpts
+        : maybeOpts && typeof maybeOpts === 'object'
+        ? maybeOpts
+        : {};
+    const duration =
+      Number.isFinite(Number(opts.duration)) && Number(opts.duration) > 0
+        ? Math.trunc(Number(opts.duration))
+        : undoHandler
+        ? 4000
+        : 2200;
+
     window.clearTimeout(state.toastTimer);
     els.toastText.textContent = message;
     if (undoHandler) {
@@ -1005,14 +1034,11 @@ function initBrowserApp() {
       els.toastUndoBtn.onclick = null;
     }
     els.toast.hidden = false;
-    state.toastTimer = window.setTimeout(
-      () => {
-        els.toast.hidden = true;
-        els.toastUndoBtn.hidden = true;
-        els.toastUndoBtn.onclick = null;
-      },
-      undoHandler ? 4000 : 2200,
-    );
+    state.toastTimer = window.setTimeout(() => {
+      els.toast.hidden = true;
+      els.toastUndoBtn.hidden = true;
+      els.toastUndoBtn.onclick = null;
+    }, duration);
   }
 
   function updateStatusIndicators() {
@@ -2342,7 +2368,7 @@ function initBrowserApp() {
       state.searchCloudRows = state.searchCloudRows.filter((r) => r.id !== tx.id);
     }
     const prevQueueItem = store.getQueue().find((q) => q.id === tx.id) || null;
-    const res = store.queueDeleteTransaction(tx.id);
+    const res = store.queueDeleteTransaction(tx.id, { holdUntil: Date.now() + 4500 });
     if (res.coalesced === 'noop') return;
     triggerHaptic('warning');
 
@@ -2350,9 +2376,12 @@ function initBrowserApp() {
     const shouldSync = res.coalesced !== 'discarded' || String(tx.id).startsWith('rec_');
     const flushTimer = window.setTimeout(() => {
       state.pendingDeleteFlush = null;
+      if (typeof store.releaseQueueHold === 'function') {
+        store.releaseQueueHold([tx.id]);
+      }
       if (shouldSync) void runBackgroundSync();
     }, 4000);
-    state.pendingDeleteFlush = { timer: flushTimer, shouldSync };
+    state.pendingDeleteFlush = { id: tx.id, timer: flushTimer, shouldSync };
 
     const label = tx.merchant ? `${tx.merchant} · ${tx.category}` : tx.category;
     showToast(`已刪除「${label} · ${formatTxRawAmount(tx.type, tx.amount)}」`, () => {
@@ -2971,17 +3000,21 @@ function initBrowserApp() {
       bgRetryAttempt = 0;
       cancelBgRetry();
     } else if (
-      result.offline &&
+      (result.offline || result.retryable) &&
       !['UNAUTHORIZED', 'OUTDATED_GAS'].includes(result.error) &&
       navigator.onLine !== false
     ) {
+      const now = Date.now();
       const hasWork =
-        store.getQueue().some((item) => item.syncStatus === SYNC_STATUS.pending) ||
+        store.getQueue().some(
+          (item) => item.syncStatus === SYNC_STATUS.pending && !(Number(item.holdUntil) > now),
+        ) ||
         store.getPendingRenames().length > 0 ||
         store.getCatalogs().dirty;
       if (hasWork) {
-        const delay = computeBackoffDelayMs(bgRetryAttempt);
-        if (delay !== null) {
+        const baseDelay = computeBackoffDelayMs(bgRetryAttempt);
+        if (baseDelay !== null) {
+          const delay = Math.round(baseDelay * (1 + Math.random() * 0.15));
           bgRetryAttempt += 1;
           cancelBgRetry();
           bgRetryTimer = window.setTimeout(() => {
@@ -2991,6 +3024,10 @@ function initBrowserApp() {
         }
       }
     }
+    if (result.ok && result.skipped) {
+      updateStatusIndicators();
+      return result;
+    }
     renderAll();
     return result;
   }
@@ -2998,6 +3035,7 @@ function initBrowserApp() {
   async function triggerFullSync() {
     if (state.isSyncing) return;
     flushPendingDeleteNow();
+    flushPendingTemplateNow();
     state.isSyncing = true;
     updateStatusIndicators();
     try {
@@ -3313,7 +3351,7 @@ function initBrowserApp() {
         if (!ok) return;
         store.deleteQuickTemplate(tpl.id);
         renderQuickTemplatesPopover();
-        void syncEngine.syncSettings();
+        void runBackgroundSync();
       });
       actions.append(editBtn, delBtn);
 
@@ -3400,11 +3438,11 @@ function initBrowserApp() {
         const removed = { ...existing };
         store.deleteQuickTemplate(existing.id);
         syncTemplateStarUi();
-        void syncEngine.syncSettings();
+        void runBackgroundSync();
         showToast(`已移除常用範本「${removed.name}」`, () => {
           store.saveQuickTemplate(removed);
           syncTemplateStarUi();
-          void syncEngine.syncSettings();
+          void runBackgroundSync();
         });
         return;
       }
@@ -3413,7 +3451,7 @@ function initBrowserApp() {
         syncTemplateStarUi();
         triggerTransientClass(els.editSaveTemplateBtn, 'is-pop', 220);
         showToast(`已存為常用範本「${tpl.name}」（長按 ＋ 快速呼叫）`);
-        void syncEngine.syncSettings();
+        void runBackgroundSync();
       }
     });
   }
@@ -4877,7 +4915,10 @@ function initBrowserApp() {
     void runBackgroundSync();
   });
   window.addEventListener('offline', renderAll);
-  window.addEventListener('pagehide', flushPendingDeleteNow);
+  window.addEventListener('pagehide', () => {
+    flushPendingDeleteNow();
+    flushPendingTemplateNow();
+  });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       void swUpdater.checkForUpdate({ applyImmediately: false });

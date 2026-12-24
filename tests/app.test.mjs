@@ -6261,3 +6261,300 @@ test('Regression: settingsView merchant notes rename and delete invoke renderNot
   assert.deepEqual(store.getMerchantNoteSuggestions('全聯', Infinity), []);
 });
 
+test('P1/P2: in-flight create edit promotes to update instead of dropping newer edit', async () => {
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage });
+  store.saveConfig({
+    gasUrl: 'https://script.google.com/macros/s/test123/exec',
+    token: 'tok-123',
+  });
+  const created = store.addTransaction({
+    date: '2026-12-23',
+    type: '支出',
+    category: '飲食',
+    amount: 100,
+    paymentMethod: '現金',
+    merchant: '全聯',
+    note: '原價',
+    ledger: MASTER_LEDGER_NAME,
+  });
+
+  const bodies = [];
+  const syncEngine = createSyncEngine({
+    store,
+    isOnline: () => true,
+    fetchImpl: async (_url, opts) => {
+      const body = JSON.parse(opts.body);
+      bodies.push(body);
+      if (bodies.length === 1) {
+        // Simulate local edit while create POST is in flight
+        assert.equal('_rev' in body.transactions[0], false);
+        assert.equal('_everSent' in body.transactions[0], false);
+        store.queueEditTransaction(created.id, {
+          date: '2026-12-23',
+          type: '支出',
+          category: '飲食',
+          amount: 250,
+          paymentMethod: '現金',
+          merchant: '全聯',
+          note: '修改後',
+          ledger: MASTER_LEDGER_NAME,
+        });
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ ok: true, insertedIds: [created.id], duplicateIds: [] }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ ok: true, action: 'update' }),
+      };
+    },
+  });
+
+  const res = await syncEngine.syncPending();
+  assert.equal(res.ok, true);
+  assert.equal(store.getQueue().length, 0);
+  assert.equal(bodies.length, 2);
+  assert.equal(bodies[1].action, 'update');
+  assert.equal(bodies[1].transaction.amount, 250);
+  assert.equal(bodies[1].transaction.note, '修改後');
+});
+
+test('P1/P2: deleting unsent create discards, deleting _everSent create queues delete, and in-flight update delete survives', async () => {
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage });
+  store.saveConfig({
+    gasUrl: 'https://script.google.com/macros/s/test123/exec',
+    token: 'tok-123',
+  });
+
+  // Unsent create + delete discards
+  const unsent = store.addTransaction({
+    date: '2026-12-23',
+    type: '支出',
+    category: '飲食',
+    amount: 50,
+    paymentMethod: '現金',
+    merchant: '早餐店',
+    note: '',
+    ledger: MASTER_LEDGER_NAME,
+  });
+  assert.equal(store.queueDeleteTransaction(unsent.id).coalesced, 'discarded');
+  assert.equal(store.getQueue().length, 0);
+
+  // _everSent create + delete converts to delete
+  const sent = store.addTransaction({
+    date: '2026-12-23',
+    type: '支出',
+    category: '飲食',
+    amount: 80,
+    paymentMethod: '現金',
+    merchant: '便當店',
+    note: '',
+    ledger: MASTER_LEDGER_NAME,
+  });
+  store.markQueueInFlight([sent.id]);
+  assert.equal(store.queueDeleteTransaction(sent.id).coalesced, 'delete');
+  assert.equal(store.getQueue()[0].op, 'delete');
+  store.discardQueueItem(sent.id);
+
+  // Delete during in-flight update does not drop delete
+  store.applyRemoteMonth('2026-12', [
+    { id: 'tx-upd', date: '2026-12-20', type: '支出', category: '飲食', amount: 120, paymentMethod: '現金', note: '', merchant: '咖啡' },
+  ]);
+  store.queueEditTransaction('tx-upd', {
+    date: '2026-12-20',
+    type: '支出',
+    category: '飲食',
+    amount: 150,
+    paymentMethod: '現金',
+    note: '加大',
+    merchant: '咖啡',
+    ledger: MASTER_LEDGER_NAME,
+  });
+  const syncEngine = createSyncEngine({
+    store,
+    isOnline: () => true,
+    fetchImpl: async () => {
+      store.queueDeleteTransaction('tx-upd');
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ ok: true, action: 'update' }),
+      };
+    },
+  });
+  await syncEngine.syncPending();
+  assert.equal(store.getQueue().length, 1);
+  assert.equal(store.getQueue()[0].op, 'delete');
+});
+
+test('P1/P2: holdUntil blocks syncPending until released', async () => {
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage });
+  store.saveConfig({
+    gasUrl: 'https://script.google.com/macros/s/test123/exec',
+    token: 'tok-123',
+  });
+  const tx = store.addTransaction(
+    {
+      date: '2026-12-23',
+      type: '支出',
+      category: '飲食',
+      amount: 99,
+      paymentMethod: '現金',
+      merchant: '手搖',
+      note: '',
+      ledger: MASTER_LEDGER_NAME,
+    },
+    { holdUntil: Date.now() + 60000 },
+  );
+
+  let fetchCalls = 0;
+  const syncEngine = createSyncEngine({
+    store,
+    isOnline: () => true,
+    fetchImpl: async () => {
+      fetchCalls += 1;
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ ok: true, insertedIds: [tx.id], duplicateIds: [] }),
+      };
+    },
+  });
+
+  const heldRes = await syncEngine.syncPending();
+  assert.equal(heldRes.skipped, true);
+  assert.equal(fetchCalls, 0);
+
+  store.releaseQueueHold([tx.id]);
+  const flushedRes = await syncEngine.syncPending();
+  assert.equal(flushedRes.ok, true);
+  assert.equal(fetchCalls, 1);
+  assert.equal(store.getQueue().length, 0);
+});
+
+test('P1/P2: syncSettings includes categoryVisuals, retryable errors propagate, deletes chunk at 20, and searchCloud aborts cleanly', async () => {
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage });
+  store.saveConfig({
+    gasUrl: 'https://script.google.com/macros/s/test123/exec',
+    token: 'tok-123',
+  });
+  store.setCategoryVisual('飲食', { icon: 'coffee', color: '2' });
+
+  let capturedSettings = null;
+  const settingsEngine = createSyncEngine({
+    store,
+    isOnline: () => true,
+    fetchImpl: async (_url, opts) => {
+      capturedSettings = JSON.parse(opts.body);
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ ok: true, action: 'saveSettings', updatedAt: '2026-12-23T00:00:00Z' }),
+      };
+    },
+  });
+  const setRes = await settingsEngine.syncSettings();
+  assert.equal(setRes.ok, true);
+  assert.deepEqual(capturedSettings.catalogs.categoryVisuals, { 飲食: { icon: 'coffee', color: '2' } });
+
+  // LOCK_TIMEOUT & HTTP 503 return retryable: true
+  const lockEngine = createSyncEngine({
+    store,
+    isOnline: () => true,
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ ok: false, error: 'LOCK_TIMEOUT', message: 'busy' }),
+    }),
+  });
+  assert.equal((await lockEngine.syncSettings()).retryable, true);
+
+  const err503Engine = createSyncEngine({
+    store,
+    isOnline: () => true,
+    fetchImpl: async () => ({ ok: false, status: 503, text: async () => 'unavailable' }),
+  });
+  assert.equal((await err503Engine.syncSettings()).retryable, true);
+
+  // Body read timeout aborts cleanly
+  const timeoutEngine = createSyncEngine({
+    store,
+    isOnline: () => true,
+    timeoutMs: 25,
+    fetchImpl: async (_url, opts) => ({
+      ok: true,
+      status: 200,
+      text: () =>
+        new Promise((_, reject) => {
+          opts.signal.addEventListener('abort', () => {
+            const err = new Error('aborted');
+            err.name = 'AbortError';
+            reject(err);
+          });
+        }),
+    }),
+  });
+  const timeoutRes = await timeoutEngine.syncSettings();
+  assert.equal(timeoutRes.offline, true);
+  assert.equal(timeoutRes.retryable, true);
+
+  // Deletes chunk at 20 while MAX_MUTATION_BATCH_SIZE remains 50
+  assert.equal(MAX_MUTATION_BATCH_SIZE, 50);
+  const remoteRows = Array.from({ length: 25 }, (_, i) => ({
+    id: `del-${i}`,
+    date: '2026-12-10',
+    type: '支出',
+    category: '飲食',
+    amount: 10,
+    paymentMethod: '現金',
+    note: '',
+    merchant: 'M',
+  }));
+  store.applyRemoteMonth('2026-12', remoteRows);
+  for (const r of remoteRows) store.queueDeleteTransaction(r.id);
+  const deleteChunkSizes = [];
+  const delEngine = createSyncEngine({
+    store,
+    isOnline: () => true,
+    fetchImpl: async (_url, opts) => {
+      const body = JSON.parse(opts.body);
+      deleteChunkSizes.push(body.deleteIds.length);
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ ok: true, action: 'batchMutations', deletedIds: body.deleteIds }),
+      };
+    },
+  });
+  const delRes = await delEngine.syncPending();
+  assert.equal(delRes.ok, true);
+  assert.deepEqual(deleteChunkSizes, [20, 5]);
+
+  // searchCloud abort signal
+  const abortCtrl = new AbortController();
+  const searchEngine = createSyncEngine({
+    store,
+    isOnline: () => true,
+    fetchImpl: async (_url, opts) =>
+      new Promise((_, reject) => {
+        opts.signal.addEventListener('abort', () => {
+          const err = new Error('aborted');
+          err.name = 'AbortError';
+          reject(err);
+        });
+      }),
+  });
+  const searchPromise = searchEngine.searchCloud({ query: '咖啡', signal: abortCtrl.signal });
+  abortCtrl.abort();
+  const searchRes = await searchPromise;
+  assert.equal(searchRes.aborted, true);
+});
+
+

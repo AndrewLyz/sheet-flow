@@ -1040,11 +1040,19 @@ export function createLedgerStore({
       item?.op === QUEUE_OP.update || item?.op === QUEUE_OP.delete
         ? item.op
         : QUEUE_OP.create;
+    const rawRev = Number(item?._rev);
+    const rev = Number.isFinite(rawRev) && rawRev >= 1 ? Math.trunc(rawRev) : 1;
+    const rawHold = Number(item?.holdUntil);
+    const holdUntil = Number.isFinite(rawHold) && rawHold > 0 ? Math.trunc(rawHold) : 0;
     return {
       ...item,
       merchant: typeof item?.merchant === 'string' ? item.merchant.trim() : '',
       ledger: typeof item?.ledger === 'string' ? item.ledger.trim() : '',
       op,
+      _rev: rev,
+      _everSent: Boolean(item?._everSent),
+      _editedAfterSend: Boolean(item?._editedAfterSend),
+      holdUntil,
     };
   }
 
@@ -1166,8 +1174,9 @@ export function createLedgerStore({
     return readQueue().map((item) => ({ ...item }));
   }
 
-  function addTransaction(fields) {
+  function addTransaction(fields, opts = {}) {
     const valid = validateTransactionFields(fields);
+    const holdUntil = Number(opts?.holdUntil) > 0 ? Math.trunc(Number(opts.holdUntil)) : 0;
     const tx = {
       id: idGenerator(),
       op: QUEUE_OP.create,
@@ -1176,14 +1185,20 @@ export function createLedgerStore({
       syncStatus: SYNC_STATUS.pending,
       lastError: '',
       createdAt: clock(),
+      _rev: 1,
+      _everSent: false,
+      _editedAfterSend: false,
+      holdUntil,
     };
 
     const queue = readQueue();
     queue.push(tx);
     writeQueue(queue);
-    recordMerchant(valid.merchant, valid.note);
-    setLastPaymentMethod(valid.paymentMethod);
-    setLastCategory(valid.type, valid.category);
+    try {
+      recordMerchant(valid.merchant, valid.note);
+      setLastPaymentMethod(valid.paymentMethod);
+      setLastCategory(valid.type, valid.category);
+    } catch {}
     return { ...tx };
   }
 
@@ -1197,19 +1212,27 @@ export function createLedgerStore({
     const index = queue.findIndex((item) => item.id === targetId);
 
     if (index !== -1) {
-      if (queue[index].op === QUEUE_OP.delete) {
+      const existing = queue[index];
+      if (existing.op === QUEUE_OP.delete) {
         throw new Error('該筆紀錄已排隊刪除');
       }
+      const everSent = Boolean(existing._everSent);
       const updated = {
-        ...queue[index],
+        ...existing,
         ...valid,
-        ledger: valid.ledger || normalizeLedgerName(queue[index].ledger),
+        ledger: valid.ledger || normalizeLedgerName(existing.ledger),
         syncStatus: SYNC_STATUS.pending,
         lastError: '',
+        _rev: (Number(existing._rev) || 1) + 1,
+        _everSent: everSent,
+        _editedAfterSend: Boolean(everSent || existing._editedAfterSend),
+        holdUntil: 0,
       };
       queue[index] = updated;
       writeQueue(queue);
-      recordMerchant(valid.merchant, valid.note);
+      try {
+        recordMerchant(valid.merchant, valid.note);
+      } catch {}
       return { ...updated };
     }
 
@@ -1227,10 +1250,16 @@ export function createLedgerStore({
       syncStatus: SYNC_STATUS.pending,
       lastError: '',
       createdAt: String(cached.createdAt || clock()),
+      _rev: 1,
+      _everSent: false,
+      _editedAfterSend: false,
+      holdUntil: 0,
     };
     queue.push(queuedEdit);
     writeQueue(queue);
-    recordMerchant(valid.merchant, valid.note);
+    try {
+      recordMerchant(valid.merchant, valid.note);
+    } catch {}
     return { ...queuedEdit };
   }
 
@@ -1531,17 +1560,18 @@ export function createLedgerStore({
     return created;
   }
 
-  function queueDeleteTransaction(id) {
+  function queueDeleteTransaction(id, opts = {}) {
     const targetId = String(id || '').trim();
     if (!targetId) {
       throw new Error('缺少記帳紀錄 ID');
     }
+    const holdUntil = Number(opts?.holdUntil) > 0 ? Math.trunc(Number(opts.holdUntil)) : 0;
     const queue = readQueue();
     const index = queue.findIndex((item) => item.id === targetId);
 
     if (index !== -1) {
       const existing = queue[index];
-      if (existing.op === QUEUE_OP.create) {
+      if (existing.op === QUEUE_OP.create && !existing._everSent) {
         queue.splice(index, 1);
         writeQueue(queue);
         recordSkippedRecurringId(targetId);
@@ -1552,6 +1582,10 @@ export function createLedgerStore({
         op: QUEUE_OP.delete,
         syncStatus: SYNC_STATUS.pending,
         lastError: '',
+        _rev: (Number(existing._rev) || 1) + 1,
+        _everSent: Boolean(existing._everSent),
+        _editedAfterSend: false,
+        holdUntil,
       };
       writeQueue(queue);
       recordSkippedRecurringId(targetId);
@@ -1571,10 +1605,38 @@ export function createLedgerStore({
       syncStatus: SYNC_STATUS.pending,
       lastError: '',
       createdAt: String(cached.createdAt || clock()),
+      _rev: 1,
+      _everSent: false,
+      _editedAfterSend: false,
+      holdUntil,
     });
     writeQueue(queue);
     recordSkippedRecurringId(targetId);
     return { coalesced: 'delete', id: targetId };
+  }
+
+  function markQueueInFlight(ids) {
+    const idSet = new Set(Array.isArray(ids) ? ids : []);
+    if (idSet.size === 0) return;
+    let changed = false;
+    const queue = readQueue().map((item) => {
+      if (!idSet.has(item.id) || item._everSent) return item;
+      changed = true;
+      return { ...item, _everSent: true };
+    });
+    if (changed) writeQueue(queue);
+  }
+
+  function releaseQueueHold(ids = null) {
+    const idSet = Array.isArray(ids) ? new Set(ids) : null;
+    let changed = false;
+    const queue = readQueue().map((item) => {
+      if (!item.holdUntil) return item;
+      if (idSet && !idSet.has(item.id)) return item;
+      changed = true;
+      return { ...item, holdUntil: 0 };
+    });
+    if (changed) writeQueue(queue);
   }
 
   function updateRemoteTransaction(updatedTx) {
@@ -1600,28 +1662,68 @@ export function createLedgerStore({
     }
   }
 
-  function markSynced(ids) {
-    const idSet = new Set(Array.isArray(ids) ? ids : []);
-    if (idSet.size === 0) return;
+  function markSynced(entries) {
+    const list = Array.isArray(entries) ? entries : [];
+    if (list.length === 0) return;
+    const ackById = new Map();
+    for (const entry of list) {
+      if (typeof entry === 'string') {
+        ackById.set(entry, { id: entry });
+      } else if (isPlainObject(entry) && entry.id) {
+        ackById.set(String(entry.id), entry);
+      }
+    }
+    if (ackById.size === 0) return;
 
     const queue = readQueue();
     const remaining = [];
     const cache = readRemoteCache();
+    let cacheChanged = false;
 
     for (const item of queue) {
-      if (!idSet.has(item.id)) {
+      const ack = ackById.get(item.id);
+      if (!ack) {
         remaining.push(item);
         continue;
       }
+
+      const hasRevCheck = ack.expectedRev !== undefined;
+      const revMatches = !hasRevCheck || item._rev === ack.expectedRev;
+      const opMatches = !ack.expectedOp || item.op === ack.expectedOp;
+      const duplicateEdited = Boolean(
+        ack.promotedFromDuplicate &&
+          item.op === QUEUE_OP.create &&
+          (item._editedAfterSend || !revMatches),
+      );
+
+      if (!revMatches || !opMatches || duplicateEdited) {
+        if (ack.expectedOp === QUEUE_OP.create && item.op === QUEUE_OP.create) {
+          remaining.push({
+            ...item,
+            op: QUEUE_OP.update,
+            _everSent: true,
+            _editedAfterSend: false,
+            syncStatus: SYNC_STATUS.pending,
+          });
+        } else {
+          remaining.push(item);
+        }
+        continue;
+      }
+
       if (item.op === QUEUE_OP.delete) {
-        removeFromRemoteCache(cache, item.id);
+        const { changed } = removeFromRemoteCache(cache, item.id);
+        if (changed) cacheChanged = true;
       } else {
         upsertInRemoteCache(cache, item);
+        cacheChanged = true;
       }
     }
 
     writeQueue(remaining);
-    writeRemoteCache(cache);
+    if (cacheChanged) {
+      writeRemoteCache(cache);
+    }
   }
 
   function markFailed(ids, reason = '同步失敗') {
@@ -1702,10 +1804,28 @@ export function createLedgerStore({
 
   function reconcileSyncedCreates(remoteIds) {
     if (remoteIds.size === 0) return;
-    const remaining = readQueue().filter(
-      (item) => !(item.op === QUEUE_OP.create && remoteIds.has(item.id)),
-    );
-    writeQueue(remaining);
+    const queue = readQueue();
+    let changed = false;
+    const remaining = [];
+    for (const item of queue) {
+      if (item.op === QUEUE_OP.create && remoteIds.has(item.id)) {
+        changed = true;
+        if (item._editedAfterSend) {
+          remaining.push({
+            ...item,
+            op: QUEUE_OP.update,
+            _everSent: true,
+            _editedAfterSend: false,
+            syncStatus: SYNC_STATUS.pending,
+          });
+        }
+        continue;
+      }
+      remaining.push(item);
+    }
+    if (changed) {
+      writeQueue(remaining);
+    }
   }
 
   function applyRemoteMonth(month, remoteRows) {
@@ -2068,6 +2188,8 @@ export function createLedgerStore({
     restoreQueueItem,
     queueEditTransaction,
     queueDeleteTransaction,
+    markQueueInFlight,
+    releaseQueueHold,
     updateQueueItem,
     updateRemoteTransaction,
     deleteRemoteTransaction,
