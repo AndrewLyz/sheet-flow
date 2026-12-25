@@ -1258,6 +1258,7 @@ export function createLedgerStore({
 
   const remoteMonthLru = [];
   const evictedYearsSet = new Set();
+  const evictedMonthsSet = new Set();
 
   function touchRemoteMonth(month) {
     const mk = String(month || '');
@@ -1277,8 +1278,20 @@ export function createLedgerStore({
     return out;
   }
 
+  function consumeEvictedMonths() {
+    const out = Array.from(evictedMonthsSet);
+    evictedMonthsSet.clear();
+    return out;
+  }
+
   function getCachedMonths() {
     return Object.keys(readRemoteCache()).filter((k) => /^\d{4}-\d{2}$/.test(k));
+  }
+
+  function hasCachedMonth(month) {
+    const mk = String(month || '');
+    if (!/^\d{4}-\d{2}$/.test(mk)) return false;
+    return Object.prototype.hasOwnProperty.call(readRemoteCache(), mk);
   }
 
   function writeRemoteCache(cache, keepMonths = []) {
@@ -1296,6 +1309,7 @@ export function createLedgerStore({
     for (const k of prevKeys) {
       if (!Object.prototype.hasOwnProperty.call(pruned, k)) {
         evictedYearsSet.add(k.slice(0, 4));
+        evictedMonthsSet.add(k);
       }
     }
     writeJson(storage, STORAGE_KEYS.remoteCache, pruned);
@@ -2251,11 +2265,18 @@ export function createLedgerStore({
     if (!id) return null;
     const cache = readRemoteCache();
     const existing = findInRemoteCache(cache, id);
-    if (existing) return { ...existing };
+    if (existing) {
+      touchRemoteMonth(String(existing.date || '').slice(0, 7));
+      return { ...existing };
+    }
     try {
       const valid = validateTransactionFields(tx);
       const normalized = upsertInRemoteCache(cache, { ...tx, id, ...valid });
-      if (normalized) writeRemoteCache(cache);
+      if (normalized) {
+        const monthKey = String(normalized.date || '').slice(0, 7);
+        if (monthKey) touchRemoteMonth(monthKey);
+        writeRemoteCache(cache, monthKey ? [monthKey] : []);
+      }
       return normalized ? { ...normalized } : null;
     } catch {
       return null;
@@ -2410,7 +2431,9 @@ export function createLedgerStore({
     applyRemoteMonth,
     applyRemoteYear,
     consumeEvictedYears,
+    consumeEvictedMonths,
     getCachedMonths,
+    hasCachedMonth,
     getMonthView,
     getYearView,
     getDateRangeView,

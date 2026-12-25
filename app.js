@@ -581,6 +581,7 @@ function initBrowserApp() {
     currentPage: 0,
     dirtyPages: { ledger: false, analytics: false, budget: false },
     budgetExpandedCat: null,
+    budgetExpandedShowAllCat: null,
     ledgerBudgetExpanded: false,
     ledgerBudgetHasAlerts: false,
     batchMode: false,
@@ -604,6 +605,10 @@ function initBrowserApp() {
     analyticsLimit: 25,
     syncedYears: new Set(),
     inflightYears: new Set(),
+    syncedMonths: new Set(store.getCachedMonths()),
+    loadingMonth: '',
+    monthAutoSyncTimer: 0,
+    monthAutoSyncSeq: 0,
     catalogTab: 'ledgers',
     pendingNewCategoryVisual: { icon: '', color: '' },
     editingCatalogName: null,
@@ -1023,10 +1028,11 @@ function initBrowserApp() {
   function flushPendingDeleteNow() {
     if (!state.pendingDeleteFlush) return;
     window.clearTimeout(state.pendingDeleteFlush.timer);
-    const { id, shouldSync } = state.pendingDeleteFlush;
+    const { id, ids: rawIds, shouldSync } = state.pendingDeleteFlush;
     state.pendingDeleteFlush = null;
-    if (id && typeof store.releaseQueueHold === 'function') {
-      store.releaseQueueHold([id]);
+    const ids = Array.isArray(rawIds) ? rawIds : id ? [id] : [];
+    if (ids.length > 0 && typeof store.releaseQueueHold === 'function') {
+      store.releaseQueueHold(ids);
     }
     if (shouldSync) void runBackgroundSync();
   }
@@ -1556,6 +1562,18 @@ function initBrowserApp() {
     }
     state.analyticsLimit = 25;
     refreshAnalyticsOnly({ animateCharts: false });
+    const hasActiveFilter = Boolean(
+      state.analyticsSelectedDim ||
+        state.analyticsSelectedMerchant ||
+        state.analyticsSelectedTag ||
+        state.analyticsSelectedBucket,
+    );
+    if (hasActiveFilter && els.analyticsDrilldownActive && !els.analyticsDrilldownActive.hidden) {
+      els.analyticsDrilldownActive.scrollIntoView?.({
+        behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+        block: 'nearest',
+      });
+    }
   }
 
   function refreshAnalyticsOnly({ revealDonut = false, animateCharts = true } = {}) {
@@ -1573,12 +1591,54 @@ function initBrowserApp() {
         state.syncedYears.delete(y);
       }
     }
+    if (typeof store.consumeEvictedMonths === 'function') {
+      for (const m of store.consumeEvictedMonths()) {
+        state.syncedMonths.delete(m);
+      }
+    }
     if (typeof store.getCachedMonths === 'function') {
       const cachedYears = new Set(store.getCachedMonths().map((mk) => mk.slice(0, 4)));
       for (const y of Array.from(state.syncedYears)) {
         if (!cachedYears.has(y)) state.syncedYears.delete(y);
       }
     }
+  }
+
+  function scheduleMonthAutoFetch(targetMonth) {
+    if (state.monthAutoSyncTimer) {
+      window.clearTimeout(state.monthAutoSyncTimer);
+      state.monthAutoSyncTimer = 0;
+    }
+    pruneSyncedYearsFromCache();
+    if (
+      !targetMonth ||
+      state.syncedMonths.has(targetMonth) ||
+      (typeof store.hasCachedMonth === 'function' && store.hasCachedMonth(targetMonth)) ||
+      !store.hasValidConfig() ||
+      navigator.onLine === false
+    ) {
+      if (state.loadingMonth) state.loadingMonth = '';
+      return;
+    }
+    state.loadingMonth = targetMonth;
+    if (state.activeTab === 'ledger') {
+      renderAll();
+    }
+    const reqSeq = ++state.monthAutoSyncSeq;
+    state.monthAutoSyncTimer = window.setTimeout(async () => {
+      state.monthAutoSyncTimer = 0;
+      if (reqSeq !== state.monthAutoSyncSeq || state.selectedMonth !== targetMonth) return;
+      const res = await syncEngine.refreshMonth(targetMonth);
+      if (res.ok) {
+        state.syncedMonths.add(targetMonth);
+      }
+      if (reqSeq === state.monthAutoSyncSeq && state.loadingMonth === targetMonth) {
+        state.loadingMonth = '';
+      }
+      if (state.selectedMonth === targetMonth) {
+        renderAll();
+      }
+    }, 350);
   }
 
   async function ensureAnalyticsYearSynced(year) {
@@ -1808,6 +1868,16 @@ function initBrowserApp() {
     if (els.batchSelectAllBtn) {
       const allSelected = totalIds.length > 0 && selectedCount === totalIds.length;
       els.batchSelectAllBtn.textContent = allSelected ? '取消全選' : '全選';
+    }
+    const meta = resolveBatchSelectionMeta(view.transactions, state.batchSelectedIds);
+    if (els.batchCategoryBtn) {
+      els.batchCategoryBtn.disabled = meta.count === 0 || !meta.canChangeCategory;
+    }
+    if (els.batchLedgerBtn) {
+      els.batchLedgerBtn.disabled = meta.count === 0;
+    }
+    if (els.batchDeleteBtn) {
+      els.batchDeleteBtn.disabled = meta.count === 0;
     }
     if (els.ledgerBatchToggleBtn) {
       els.ledgerBatchToggleBtn.hidden =
@@ -2060,10 +2130,19 @@ function initBrowserApp() {
     if (state.activeTab === 'ledger') {
       state.dirtyPages.ledger = false;
       refreshVisibleLedgerExtras(view, animateCurrency || animateDirection !== 0);
+      const ledgerEmptyText =
+        state.loadingMonth === state.selectedMonth
+          ? '正在載入雲端明細…'
+          : store.hasValidConfig() &&
+            navigator.onLine === false &&
+            !(typeof store.hasCachedMonth === 'function' && store.hasCachedMonth(state.selectedMonth)) &&
+            !state.syncedMonths.has(state.selectedMonth)
+          ? '離線中，此月份尚未快取雲端資料'
+          : '此月份尚無明細，點右下角「＋」開始記一筆';
       renderTxGroupList(
         els.txGroups,
         view.transactions,
-        '此月份尚無明細，點右下角「＋」開始記一筆',
+        ledgerEmptyText,
         animateDirection !== 0,
         { enableBatchSelect: true },
       );
@@ -2465,7 +2544,7 @@ function initBrowserApp() {
       }
       if (shouldSync) void runBackgroundSync();
     }, 4000);
-    state.pendingDeleteFlush = { id: tx.id, timer: flushTimer, shouldSync };
+    state.pendingDeleteFlush = { ids: [tx.id], timer: flushTimer, shouldSync };
 
     const label = tx.merchant ? `${tx.merchant} · ${tx.category}` : tx.category;
     showToast(`已刪除「${label} · ${formatTxRawAmount(tx.type, tx.amount)}」`, () => {
@@ -2816,6 +2895,7 @@ function initBrowserApp() {
     ) {
       void ensureAnalyticsYearSynced(nextYear);
     }
+    scheduleMonthAutoFetch(nextMonth);
   }
 
   function bindTopHeaderSwipe() {
@@ -3157,6 +3237,8 @@ function initBrowserApp() {
           : await syncEngine.refreshMonth(state.selectedMonth);
         if (isYearScope && res.ok) {
           state.syncedYears.add(targetYear);
+        } else if (!isYearScope && res.ok) {
+          state.syncedMonths.add(state.selectedMonth);
         }
       }
       const created = runRecurringCheck({ showNotification: false });
@@ -4018,6 +4100,14 @@ function initBrowserApp() {
   let isSubmittingEditor = false;
   async function submitEditorTransaction({ keepOpen = false } = {}) {
     if (isSubmittingEditor) return;
+    const rawVal = calc.getValue();
+    if (rawVal < 0) {
+      els.editError.hidden = false;
+      els.editError.textContent = '金額不可為負數，請檢查算式';
+      triggerHaptic('warning');
+      triggerTransientClass(els.calcValue, 'is-pop', 180);
+      return;
+    }
     if (calc.hasOperator()) {
       calc.evaluate();
       renderCalcAndBudgetHint();
@@ -4038,7 +4128,7 @@ function initBrowserApp() {
 
     const trimmedMerchant = String(payload.merchant || '').trim();
     const trimmedNote = String(payload.note || '').trim();
-    if (!state.editingTx && amount === 0 && !trimmedMerchant && !trimmedNote) {
+    if (amount === 0 && !trimmedMerchant && !trimmedNote) {
       els.editError.hidden = false;
       els.editError.textContent = '請輸入金額，若為 NT$ 0 紀錄請填寫店家或備註';
       triggerHaptic('warning');
@@ -4048,6 +4138,17 @@ function initBrowserApp() {
 
     isSubmittingEditor = true;
     try {
+      if (
+        amount === 0 &&
+        (!state.editingTx || Math.round(Number(state.editingTx.amount) || 0) > 0)
+      ) {
+        const confirmedZero = await openConfirmDialog({
+          title: '儲存為 NT$ 0 紀錄？',
+          message: '目前金額為 NT$ 0，確定要儲存這筆紀錄嗎？',
+          confirmLabel: '確定儲存',
+        });
+        if (!confirmedZero) return;
+      }
       if (!state.editingTx && amount > 0) {
         const monthKey = String(payload.date || '').slice(0, 7);
         const existingRows = store.getMonthView(monthKey, payload.ledger).transactions;
@@ -5165,17 +5266,7 @@ function initBrowserApp() {
         });
       }
       closeBatchPickerModal();
-      const refreshed = store.getMonthView(state.selectedMonth, state.activeLedger);
-      const remainingIds = new Set(refreshed.transactions.map((t) => t.id));
-      state.batchSelectedIds = new Set(
-        Array.from(state.batchSelectedIds).filter((id) => remainingIds.has(id)),
-      );
-      if (refreshed.transactions.length === 0) {
-        exitBatchMode();
-      } else {
-        updateBatchActionBar();
-        renderAll();
-      }
+      exitBatchMode();
       triggerHaptic('success');
       showToast(
         kind === 'category'
@@ -5238,23 +5329,62 @@ function initBrowserApp() {
         danger: true,
       });
       if (!confirmed) return;
+      flushPendingDeleteNow();
+      const undoRecords = [];
+      let shouldSync = false;
+      const holdUntil = Date.now() + 4500;
       for (const tx of meta.items) {
         if (tx.syncStatus === SYNC_STATUS.synced) {
           store.ensureRemoteTransactionCached(tx);
         }
-        store.queueDeleteTransaction(tx.id);
+        const removedCloudRow = Array.isArray(state.searchCloudRows)
+          ? state.searchCloudRows.find((r) => r.id === tx.id) || null
+          : null;
+        if (removedCloudRow) {
+          state.searchCloudRows = state.searchCloudRows.filter((r) => r.id !== tx.id);
+        }
+        const prevQueueItem = store.getQueue().find((q) => q.id === tx.id) || null;
+        const res = store.queueDeleteTransaction(tx.id, { holdUntil });
+        if (res.coalesced === 'noop') {
+          if (removedCloudRow && Array.isArray(state.searchCloudRows)) {
+            state.searchCloudRows = [...state.searchCloudRows, removedCloudRow];
+          }
+          continue;
+        }
+        if (res.coalesced !== 'discarded' || String(tx.id).startsWith('rec_')) {
+          shouldSync = true;
+        }
+        undoRecords.push({ id: tx.id, prevQueueItem, removedCloudRow });
       }
-      state.batchSelectedIds.clear();
-      const refreshed = store.getMonthView(state.selectedMonth, state.activeLedger);
-      if (refreshed.transactions.length === 0) {
-        exitBatchMode();
-      } else {
-        updateBatchActionBar();
+      if (undoRecords.length === 0) return;
+      exitBatchMode();
+      triggerHaptic('warning');
+      const queuedIds = undoRecords.map((rec) => rec.id);
+      const flushTimer = window.setTimeout(() => {
+        state.pendingDeleteFlush = null;
+        if (typeof store.releaseQueueHold === 'function') {
+          store.releaseQueueHold(queuedIds);
+        }
+        if (shouldSync) void runBackgroundSync();
+      }, 4000);
+      state.pendingDeleteFlush = { ids: queuedIds, timer: flushTimer, shouldSync };
+      showToast(`已刪除 ${undoRecords.length} 筆紀錄`, () => {
+        window.clearTimeout(flushTimer);
+        state.pendingDeleteFlush = null;
+        const restoredCloudRows = [];
+        for (const rec of undoRecords) {
+          if (rec.removedCloudRow) restoredCloudRows.push(rec.removedCloudRow);
+          if (rec.prevQueueItem) {
+            store.restoreQueueItem(rec.prevQueueItem);
+          } else {
+            store.discardQueueItem(rec.id);
+          }
+        }
+        if (restoredCloudRows.length > 0 && Array.isArray(state.searchCloudRows)) {
+          state.searchCloudRows = [...state.searchCloudRows, ...restoredCloudRows];
+        }
         renderAll();
-      }
-      triggerHaptic('success');
-      showToast(`已刪除 ${meta.count} 筆紀錄`);
-      void runBackgroundSync();
+      });
     });
   }
   if (els.budgetEditBtn) {
@@ -5306,9 +5436,8 @@ function initBrowserApp() {
         { monthlyTotal, categories },
         today,
       );
-      closeBudgetModal();
       renderAll();
-      showToast(`已同步至 ${formatMonthPillLabel(nextMonth)} 起尚未到來的月份`);
+      showToast(`已同步至 ${formatMonthPillLabel(nextMonth)} 起；若本月也要套用請按右上角儲存`);
       void runBackgroundSync();
     });
   }

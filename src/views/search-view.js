@@ -303,6 +303,12 @@ export function createSearchView({ store, syncEngine, state, els, helpers, actio
     window.clearTimeout(state.searchDebounceTimer);
     abortActiveCloudSearch();
     state.searchRequestSeq += 1;
+    state.searchQuery = '';
+    state.searchCloudRows = null;
+    state.searchCloudQuery = '';
+    state.searchCloudStatus = 'idle';
+    state.searchCloudTruncated = false;
+    if (els.searchInput) els.searchInput.value = '';
     els.searchModal.hidden = true;
     if (els.searchInput && typeof els.searchInput.blur === 'function') {
       els.searchInput.blur();

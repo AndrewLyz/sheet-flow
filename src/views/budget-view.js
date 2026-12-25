@@ -256,7 +256,7 @@ export function createBudgetView({ store, state, els, helpers, actions }) {
 
       const top = createEl('div', 'budget-cat-top');
       const nameWrap = createEl('div', 'budget-cat-name-wrap');
-      nameWrap.appendChild(createCategoryBadgeEl(item.category, 'sm'));
+      nameWrap.appendChild(createCategoryBadgeEl(item.category, 26, 8));
       nameWrap.appendChild(createEl('span', 'budget-cat-name', item.category));
       const amtText = item.hasLimit
         ? `${fmtAmt(item.spent)} / ${fmtAmt(item.limit)}`
@@ -292,13 +292,18 @@ export function createBudgetView({ store, state, els, helpers, actions }) {
 
       row.addEventListener('click', () => {
         state.budgetExpandedCat = isExpanded ? null : item.category;
+        if (isExpanded || state.budgetExpandedShowAllCat !== item.category) {
+          state.budgetExpandedShowAllCat = null;
+        }
         renderBudgetView(view);
       });
       wrap.appendChild(row);
 
       if (isExpanded && item.transactions.length > 0) {
         const txBox = createEl('div', 'budget-cat-txs');
-        for (const tx of item.transactions.slice(0, 12)) {
+        const showAll = state.budgetExpandedShowAllCat === item.category;
+        const visibleTxs = showAll ? item.transactions : item.transactions.slice(0, 12);
+        for (const tx of visibleTxs) {
           const txRow = createEl('button', 'budget-cat-tx-row');
           txRow.type = 'button';
           const label = tx.merchant ? `${tx.date.slice(5)} · ${tx.merchant}` : `${tx.date.slice(5)} · ${tx.category}`;
@@ -310,6 +315,19 @@ export function createBudgetView({ store, state, els, helpers, actions }) {
             if (typeof openEditSheet === 'function') openEditSheet(tx);
           });
           txBox.appendChild(txRow);
+        }
+        if (!showAll && item.transactions.length > 12) {
+          const moreBtn = createEl(
+            'button',
+            'budget-cat-more-btn',
+            `展開全部 ${item.transactions.length} 筆`,
+          );
+          moreBtn.type = 'button';
+          moreBtn.addEventListener('click', () => {
+            state.budgetExpandedShowAllCat = item.category;
+            renderBudgetView(view);
+          });
+          txBox.appendChild(moreBtn);
         }
         wrap.appendChild(txBox);
       }
@@ -354,7 +372,7 @@ export function createBudgetView({ store, state, els, helpers, actions }) {
     for (const cat of catalogs.expenseCategories) {
       const row = createEl('label', 'budget-cat-input-row');
       const lbl = createEl('span', 'budget-cat-input-label');
-      lbl.append(createCategoryBadgeEl(cat, 'sm'), createEl('span', '', cat));
+      lbl.append(createCategoryBadgeEl(cat, 24, 7), createEl('span', '', cat));
       const input = createEl('input', 'text-input tabular');
       input.type = 'number';
       input.inputMode = 'numeric';

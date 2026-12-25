@@ -370,7 +370,7 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     }
 
     els.calcSubmitBtn.textContent = '✓';
-    els.calcSubmitBtn.disabled = !calc.hasOperator() && calc.getValue() < 0;
+    els.calcSubmitBtn.disabled = false;
     syncTemplateStarUi();
   }
 
@@ -516,14 +516,19 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
         const nextVal = toggleMerchantChipValue(els.editNote.value, note);
         els.editNote.value = nextVal;
         state.sheetNote = nextVal;
-        if (!state.editingTx) {
+        const snap = state.noteCalcSnapshot;
+        const snapshotWasZero =
+          !snap ||
+          ((!Array.isArray(snap.tokens) || snap.tokens.length === 0) &&
+            (snap.currentInput === '' || snap.currentInput === '0'));
+        if (!state.editingTx && snapshotWasZero) {
           if (nextVal) {
             const lastAmt = store.getLatestMerchantNoteAmount(merchant, nextVal);
             if (lastAmt !== null) {
               calc.setValue(lastAmt, { replaceOnDigit: true });
             }
-          } else if (state.noteCalcSnapshot) {
-            calc.restoreSnapshot(state.noteCalcSnapshot);
+          } else if (snap) {
+            calc.restoreSnapshot(snap);
           }
         }
         updateNoteCharCount();

@@ -114,10 +114,10 @@ export function createCalculatorKeypad() {
       pendingReplace = Boolean(snap.pendingReplace);
     },
     evaluate() {
-      pendingReplace = false;
       const result = Math.max(0, Math.min(MAX_VALUE, computeRawValue()));
       tokens = [];
       currentInput = String(result);
+      pendingReplace = true;
       return result;
     },
     hasOperator() {

@@ -244,7 +244,7 @@ export function createAnalyticsView({ state, els, helpers, actions }) {
 
   function renderAnalyticsTopMerchants(model) {
     if (!els.analyticsMerchantsList || !els.analyticsMerchantsTitle) return;
-    const scopeNoun = model.scope === 'year' ? '全年' : '本月';
+    const scopeNoun = model.scope === 'year' ? '全年' : model.scope === 'custom' ? '此區間' : '本月';
     const noun = model.txType === TX_TYPE.income ? '來源' : '消費店家';
     els.analyticsMerchantsTitle.textContent = model.selectedDimKey
       ? `${scopeNoun}「${model.selectedDimKey}」Top 5 ${noun}`
@@ -292,9 +292,12 @@ export function createAnalyticsView({ state, els, helpers, actions }) {
   function renderAnalyticsDrilldown(model, transactions) {
     if (!els.analyticsDrilldownCollapsed || !els.analyticsDrilldownActive) return;
     const isYear = model.scope === 'year';
+    const isCustom = model.scope === 'custom';
     if (els.analyticsDrilldownHint) {
       els.analyticsDrilldownHint.textContent = isYear
         ? '未套用圖表篩選（預設隱藏全年清單）'
+        : isCustom
+        ? '未套用圖表篩選（預設隱藏此區間清單）'
         : '未套用圖表篩選（預設隱藏全月清單）';
     }
     if (els.analyticsShowAllBtn) {
@@ -328,7 +331,13 @@ export function createAnalyticsView({ state, els, helpers, actions }) {
       selectedTag: state.analyticsSelectedTag,
     });
 
-    let bannerLabel = `${isYear ? `${model.periodKey} 全年明細` : '全月明細'}（${filteredTxs.length} 筆）`;
+    let bannerLabel = `${
+      isYear
+        ? `${model.periodKey} 全年明細`
+        : isCustom
+        ? `${model.periodKey} 區間明細`
+        : '全月明細'
+    }（${filteredTxs.length} 筆）`;
     if (state.analyticsSelectedTag) {
       bannerLabel = `篩選標籤：${state.analyticsSelectedTag}（${filteredTxs.length} 筆）`;
     } else if (state.analyticsSelectedDim && state.analyticsSelectedMerchant) {

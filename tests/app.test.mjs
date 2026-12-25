@@ -7139,6 +7139,354 @@ test('P5: writeJson treats Safari error code 1014 as quota error and prunes remo
   assert.ok(Object.keys(JSON.parse(map.get(STORAGE_KEYS.remoteCache))).length <= 6);
 });
 
+test('Wave 1 (U1+U3): calc evaluate sets pendingReplace so digits replace result and operators continue', () => {
+  const calc = createCalculatorKeypad();
+  calc.pressDigit('1');
+  calc.pressDigit('2');
+  calc.pressDigit('0');
+  calc.pressOperator('+');
+  calc.pressDigit('8');
+  calc.pressDigit('0');
+  assert.equal(calc.evaluate(), 200);
+  assert.equal(calc.isPendingReplace(), true);
+
+  calc.pressDigit('5');
+  assert.equal(calc.getValue(), 5);
+  assert.equal(calc.isPendingReplace(), false);
+
+  calc.pressOperator('+');
+  calc.pressDigit('1');
+  calc.pressDigit('0');
+  assert.equal(calc.evaluate(), 15);
+  assert.equal(calc.isPendingReplace(), true);
+  calc.pressOperator('*');
+  assert.equal(calc.isPendingReplace(), false);
+  calc.pressDigit('3');
+  assert.equal(calc.evaluate(), 45);
+});
+
+test('Wave 1 (U3): ensureRemoteTransactionCached keeps >24-month cloud tx at cache cap and tracks evicted months', () => {
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage, clock: () => '2026-12-25T08:00:00Z' });
+  for (let i = 0; i < 24; i += 1) {
+    const d = new Date(Date.UTC(2025 + Math.floor(i / 12), i % 12, 1));
+    const mk = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+    store.applyRemoteMonth(mk, [
+      {
+        id: `tx_${mk}`,
+        date: `${mk}-01`,
+        type: '支出',
+        category: '飲食',
+        amount: 100,
+        paymentMethod: '現金',
+        merchant: '店',
+        note: '',
+        ledger: MASTER_LEDGER_NAME,
+      },
+    ]);
+  }
+  assert.equal(store.getCachedMonths().length, 24);
+  assert.equal(store.hasCachedMonth('2023-05'), false);
+
+  const oldTx = {
+    id: 'tx_old_2023',
+    date: '2023-05-12',
+    type: '支出',
+    category: '交通',
+    amount: 250,
+    paymentMethod: '現金',
+    merchant: '高鐵',
+    note: '舊紀錄',
+    ledger: MASTER_LEDGER_NAME,
+  };
+  const cached = store.ensureRemoteTransactionCached(oldTx);
+  assert.equal(cached.id, 'tx_old_2023');
+  assert.equal(store.hasCachedMonth('2023-05'), true);
+  assert.ok(store.consumeEvictedMonths().length >= 1);
+
+  const edited = store.queueEditTransaction('tx_old_2023', {
+    ...oldTx,
+    amount: 300,
+  });
+  assert.equal(edited.amount, 300);
+});
+
+test('Wave 1 (U1): editorView note history chips do not overwrite pre-existing non-zero amount', async () => {
+  const { createEditorView } = await import('../src/views/editor-view.js');
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage, clock: () => '2026-12-25T08:00:00Z' });
+  store.addTransaction({
+    date: '2026-12-20',
+    type: '支出',
+    category: '飲食',
+    amount: 45,
+    paymentMethod: '現金',
+    merchant: '超商',
+    note: '美式',
+    ledger: MASTER_LEDGER_NAME,
+  });
+  const calc = createCalculatorKeypad();
+  calc.setValue(180);
+  const editNote = createMockDomElement('textarea');
+  editNote.value = '';
+  const editMerchant = createMockDomElement('input');
+  editMerchant.value = '超商';
+  const noteHistoryChips = createMockDomElement('div');
+  const state = {
+    editingTx: null,
+    sheetNote: '',
+    noteCalcSnapshot: calc.getSnapshot(),
+    sheetType: '支出',
+    sheetCategory: '飲食',
+    sheetPayment: '現金',
+    sheetLedger: MASTER_LEDGER_NAME,
+    sheetDate: '2026-12-25',
+    privacy: { hideExpense: false, hideIncome: false },
+  };
+  const editorView = createEditorView({
+    store,
+    calc,
+    state,
+    els: {
+      editModalTitle: createMockDomElement('h2'),
+      editTypeSeg: createMockDomElement('div'),
+      editSegmentBtns: [],
+      editError: createMockDomElement('p'),
+      editNote,
+      editMerchant,
+      noteHistorySection: createMockDomElement('div'),
+      noteHistoryLabel: createMockDomElement('div'),
+      noteHistoryChips,
+      noteCharCount: createMockDomElement('span'),
+      noteQuickTags: createMockDomElement('div'),
+      editNotePreview: createMockDomElement('span'),
+      editNoteTrigger: createMockDomElement('button'),
+      calcValue: createMockDomElement('span'),
+      calcExpr: createMockDomElement('span'),
+      calcSubmitBtn: createMockDomElement('button'),
+      editBudgetHint: createMockDomElement('span'),
+      merchantChips: createMockDomElement('div'),
+      sheetCatGrid: createMockDomElement('div'),
+      sheetPaymentPills: createMockDomElement('div'),
+      sheetLedgerLabel: createMockDomElement('span'),
+      sheetLedgerMenu: createMockDomElement('div'),
+      editDateLabel: createMockDomElement('span'),
+      editSaveTemplateBtn: createMockDomElement('button'),
+      editSaveMoreBtn: createMockDomElement('button'),
+      editDeleteBtn: createMockDomElement('button'),
+      editDuplicateBtn: createMockDomElement('button'),
+      editRevertBtn: createMockDomElement('button'),
+    },
+    helpers: {
+      createEl: createMockDomElement,
+      createCssCategoryBadgeEl: () => createMockDomElement('span'),
+      triggerTransientClass: () => {},
+    },
+    actions: {
+      closeLedgerPopover: () => {},
+      showToast: () => {},
+      setStageDepth: () => {},
+      openConfirmDialog: async () => true,
+      renderAll: () => {},
+      runBackgroundSync: async () => {},
+      getAnalyticsPeriodModel: () => ({}),
+      refreshAnalyticsOnly: () => {},
+    },
+  });
+  editorView.renderNoteHistoryChips();
+  const chip = noteHistoryChips.children.find((el) => el.dataset && el.dataset.note === '美式');
+  assert.ok(chip, 'Expected note history chip for 美式');
+  chip.dispatchEvent('click');
+  assert.equal(calc.getValue(), 180, 'Non-zero amount entered before note modal must be preserved');
+
+  // When amount starts at 0, clicking the note history chip still auto-fills 45
+  calc.clear();
+  state.noteCalcSnapshot = calc.getSnapshot();
+  state.sheetNote = '';
+  editNote.value = '';
+  editorView.renderNoteHistoryChips();
+  const chipZero = noteHistoryChips.children.find((el) => el.dataset && el.dataset.note === '美式');
+  chipZero.dispatchEvent('click');
+  assert.equal(calc.getValue(), 45);
+});
+
+test('Wave 1 (U1+U3): budgetView expands past 12 rows and analyticsView uses custom range copy', async () => {
+  const { createBudgetView } = await import('../src/views/budget-view.js');
+  const { createAnalyticsView } = await import('../src/views/analytics-view.js');
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage, clock: () => '2026-12-25T08:00:00Z' });
+  store.saveLedgerBudget(MASTER_LEDGER_NAME, { monthlyTotal: 5000, categories: { 飲食: 3000 } }, '2026-12');
+  for (let i = 1; i <= 15; i += 1) {
+    store.addTransaction({
+      date: `2026-12-${String(i).padStart(2, '0')}`,
+      type: '支出',
+      category: '飲食',
+      amount: 100,
+      paymentMethod: '現金',
+      merchant: `餐${i}`,
+      note: '',
+      ledger: MASTER_LEDGER_NAME,
+    });
+  }
+  const budgetCatList = createMockDomElement('div');
+  const budgetState = {
+    activeLedger: MASTER_LEDGER_NAME,
+    selectedMonth: '2026-12',
+    budgetExpandedCat: '飲食',
+    budgetExpandedShowAllCat: null,
+    privacy: { hideExpense: false, hideIncome: false },
+  };
+  const budgetView = createBudgetView({
+    store,
+    state: budgetState,
+    els: {
+      budgetHeroCard: createMockDomElement('div'),
+      budgetHeroBody: createMockDomElement('div'),
+      budgetTitle: createMockDomElement('span'),
+      budgetHeroMonth: createMockDomElement('span'),
+      budgetHeroPct: createMockDomElement('span'),
+      budgetHeroBar: createMockDomElement('div'),
+      budgetHeroSpent: createMockDomElement('span'),
+      budgetHeroLimit: createMockDomElement('span'),
+      budgetHeroRemaining: createMockDomElement('span'),
+      budgetHeroSource: createMockDomElement('span'),
+      budgetHeroForecast: createMockDomElement('span'),
+      budgetCatList,
+      budgetEmptyWrap: createMockDomElement('div'),
+      budgetCategoriesCard: createMockDomElement('div'),
+    },
+    helpers: {
+      createEl: createMockDomElement,
+      createCategoryBadgeEl: () => createMockDomElement('span'),
+      getActiveTheme: () => 'glass-flat',
+      formatExpenseAmount: (v) => `NT$ ${v}`,
+      formatMonthPillLabel: (m) => m,
+      formatLedgerPaceHint: () => null,
+      animateRollNumber: (el, opts) => {
+        if (opts?.format) el.textContent = opts.format(opts.target);
+      },
+      triggerTransientClass: () => {},
+      rollLastMap: new Map(),
+    },
+    actions: {
+      switchTab: () => {},
+      openEditSheet: () => {},
+    },
+  });
+  budgetView.renderView(store.getMonthView('2026-12', MASTER_LEDGER_NAME));
+  const txBox = budgetCatList.children[0].children.find((c) => c.className === 'budget-cat-txs');
+  assert.ok(txBox);
+  const moreBtn = txBox.children.find((c) => c.className === 'budget-cat-more-btn');
+  assert.ok(moreBtn, 'Expected expand-all button when > 12 rows exist');
+  assert.equal(moreBtn.textContent, '展開全部 15 筆');
+  moreBtn.dispatchEvent('click');
+  const txBoxExpanded = budgetCatList.children[0].children.find((c) => c.className === 'budget-cat-txs');
+  assert.equal(
+    txBoxExpanded.children.filter((c) => c.className === 'budget-cat-tx-row').length,
+    15,
+  );
+
+  // Analytics custom range copy
+  const merchantsTitle = createMockDomElement('h3');
+  const drilldownHint = createMockDomElement('span');
+  const filterBanner = createMockDomElement('div');
+  const analyticsState = {
+    activeLedger: MASTER_LEDGER_NAME,
+    selectedMonth: '2026-12',
+    analyticsScope: 'custom',
+    analyticsCustomStart: '2026-12-01',
+    analyticsCustomEnd: '2026-12-20',
+    analyticsType: '支出',
+    analyticsDim: 'category',
+    analyticsSelectedDim: null,
+    analyticsSelectedBucket: null,
+    analyticsSelectedMerchant: null,
+    analyticsSelectedTag: null,
+    analyticsShowAll: true,
+    analyticsLimit: 25,
+    privacy: { hideExpense: false, hideIncome: false },
+  };
+  const analyticsEls = new Proxy(
+    {
+      analyticsMerchantsTitle: merchantsTitle,
+      analyticsMerchantsList: createMockDomElement('div'),
+      analyticsDrilldownCollapsed: createMockDomElement('div'),
+      analyticsDrilldownActive: createMockDomElement('div'),
+      analyticsDrilldownHint: drilldownHint,
+      analyticsShowAllBtn: createMockDomElement('button'),
+      analyticsFilterBanner: filterBanner,
+      analyticsTxGroups: createMockDomElement('div'),
+      analyticsExpandMoreWrap: createMockDomElement('div'),
+      analyticsExpandMoreBtn: createMockDomElement('button'),
+      analyticsScopeSeg: createMockDomElement('div'),
+      analyticsTypeSeg: createMockDomElement('div'),
+      analyticsDimSeg: createMockDomElement('div'),
+      analyticsCustomBar: createMockDomElement('div'),
+      analyticsKpiGrid: createMockDomElement('div'),
+      donutSvg: createMockDomElement('svg'),
+      donutCenter: createMockDomElement('div'),
+      donutCenterLabel: createMockDomElement('span'),
+      donutCenterValue: createMockDomElement('span'),
+      breakdownList: createMockDomElement('div'),
+      analyticsTimeCard: createMockDomElement('div'),
+      analyticsTimeBars: createMockDomElement('div'),
+      analyticsTimeTitle: createMockDomElement('h3'),
+      analyticsTagsCard: createMockDomElement('div'),
+      analyticsTagsList: createMockDomElement('div'),
+    },
+    {
+      get(target, prop) {
+        if (!(prop in target)) target[prop] = createMockDomElement('div');
+        return target[prop];
+      },
+    },
+  );
+  const analyticsView = createAnalyticsView({
+    store,
+    state: analyticsState,
+    els: analyticsEls,
+    helpers: {
+      createEl: createMockDomElement,
+      createCategoryBadgeEl: () => createMockDomElement('span'),
+      createAnalyticsDimBadgeEl: () => createMockDomElement('span'),
+      getCategoryVisualForUi: () => ({ color: '#0A84FF', icon: 'tag' }),
+      getAnalyticsDimVisual: () => ({ color: '#0A84FF', icon: 'tag' }),
+      getAnalyticsViewData: () => ({
+        isYear: false,
+        isCustom: true,
+        customRange: { startDate: '2026-12-01', endDate: '2026-12-20' },
+        selectedYear: '2026',
+        currentView: store.getDateRangeView('2026-12-01', '2026-12-20', MASTER_LEDGER_NAME),
+        prevView: store.getDateRangeView('2026-11-11', '2026-11-30', MASTER_LEDGER_NAME),
+      }),
+      formatTxRawAmount: (t, a) => `NT$ ${a}`,
+      formatExpenseAmount: (a) => `NT$ ${a}`,
+      formatCustomRangeLabel: (r) => `${r.startDate} ~ ${r.endDate}`,
+      animateRollNumber: (el, opts) => {
+        if (opts?.format) el.textContent = opts.format(opts.target);
+      },
+      renderTxGroupList: () => {},
+      syncAnalyticsSegmentedUi: () => {},
+    },
+    actions: {
+      toggleAnalyticsFilter: () => {},
+      resetAnalyticsSelections: () => {},
+      refreshAnalyticsOnly: () => {},
+    },
+  });
+  const prevDocument = globalThis.document;
+  globalThis.document = { createElementNS: (_ns, tag) => createMockDomElement(tag) };
+  try {
+    analyticsView.render({ animateCharts: false });
+  } finally {
+    if (prevDocument === undefined) delete globalThis.document;
+    else globalThis.document = prevDocument;
+  }
+  assert.ok(merchantsTitle.textContent.includes('此區間'));
+  assert.ok(drilldownHint.textContent.includes('此區間清單'));
+  assert.ok(filterBanner.children[0].textContent.includes('區間明細'));
+});
+
 
 
 
