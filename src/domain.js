@@ -1577,7 +1577,7 @@ export const MAX_REMOTE_CACHE_MONTHS = 24;
  */
 export function pruneRemoteCache(
   cache,
-  { maxMonths = MAX_REMOTE_CACHE_MONTHS, keepMonths = [] } = {},
+  { maxMonths = MAX_REMOTE_CACHE_MONTHS, keepMonths = [], lruMonths = [] } = {},
 ) {
   if (!isPlainObject(cache)) return {};
   const limit = Math.max(0, Math.floor(Number(maxMonths) || 0));
@@ -1593,6 +1593,16 @@ export function pruneRemoteCache(
   for (const mk of keepSet) {
     if (Object.prototype.hasOwnProperty.call(cache, mk)) {
       result[mk] = cache[mk];
+    }
+  }
+  if (Array.isArray(lruMonths)) {
+    for (const rawMk of lruMonths) {
+      if (Object.keys(result).length >= limit) break;
+      const mk = String(rawMk || '');
+      if (!/^\d{4}-\d{2}$/.test(mk)) continue;
+      if (Object.prototype.hasOwnProperty.call(cache, mk) && !Object.prototype.hasOwnProperty.call(result, mk)) {
+        result[mk] = cache[mk];
+      }
     }
   }
   for (const mk of allMonths) {
@@ -1612,7 +1622,11 @@ export function writeJson(storage, key, value) {
     trySet(value);
   } catch (err) {
     const isQuota =
-      err && (err.name === 'QuotaExceededError' || err.name === 'NS_ERROR_DOM_QUOTA_REACHED' || err.code === 22);
+      err &&
+      (err.name === 'QuotaExceededError' ||
+        err.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+        err.code === 22 ||
+        err.code === 1014);
     if (!isQuota) throw err;
 
     if (key === STORAGE_KEYS.remoteCache && isPlainObject(value)) {

@@ -1256,14 +1256,48 @@ export function createLedgerStore({
     return clone;
   }
 
+  const remoteMonthLru = [];
+  const evictedYearsSet = new Set();
+
+  function touchRemoteMonth(month) {
+    const mk = String(month || '');
+    if (!/^\d{4}-\d{2}$/.test(mk)) return;
+    const prevIdx = remoteMonthLru.indexOf(mk);
+    if (prevIdx === 0) return;
+    if (prevIdx > 0) remoteMonthLru.splice(prevIdx, 1);
+    remoteMonthLru.unshift(mk);
+    if (remoteMonthLru.length > MAX_REMOTE_CACHE_MONTHS * 2) {
+      remoteMonthLru.length = MAX_REMOTE_CACHE_MONTHS * 2;
+    }
+  }
+
+  function consumeEvictedYears() {
+    const out = Array.from(evictedYearsSet);
+    evictedYearsSet.clear();
+    return out;
+  }
+
+  function getCachedMonths() {
+    return Object.keys(readRemoteCache()).filter((k) => /^\d{4}-\d{2}$/.test(k));
+  }
+
   function writeRemoteCache(cache, keepMonths = []) {
     cachedRemoteRaw = null;
     cachedRemoteObj = null;
     invalidateTxIndex();
+    const prevKeys = isPlainObject(cache)
+      ? Object.keys(cache).filter((k) => /^\d{4}-\d{2}$/.test(k))
+      : [];
     const pruned = pruneRemoteCache(cache, {
       maxMonths: MAX_REMOTE_CACHE_MONTHS,
       keepMonths,
+      lruMonths: remoteMonthLru,
     });
+    for (const k of prevKeys) {
+      if (!Object.prototype.hasOwnProperty.call(pruned, k)) {
+        evictedYearsSet.add(k.slice(0, 4));
+      }
+    }
     writeJson(storage, STORAGE_KEYS.remoteCache, pruned);
   }
 
@@ -1992,6 +2026,7 @@ export function createLedgerStore({
 
     const cache = readRemoteCache();
     cache[month] = normalized;
+    touchRemoteMonth(month);
     writeRemoteCache(cache, [month]);
     reconcileSyncedCreates(remoteIds);
   }
@@ -2003,11 +2038,17 @@ export function createLedgerStore({
     const list = Array.isArray(remoteRows) ? remoteRows : [];
     const cache = readRemoteCache();
 
+    const currentYm = formatLocalDate(new Date(clock())).slice(0, 7);
     const yearMonths = [];
     for (let m = 1; m <= 12; m++) {
       const ymKey = `${cleanYear}-${String(m).padStart(2, '0')}`;
-      cache[ymKey] = [];
-      yearMonths.push(ymKey);
+      if (ymKey <= currentYm) {
+        cache[ymKey] = [];
+        yearMonths.push(ymKey);
+        touchRemoteMonth(ymKey);
+      } else {
+        delete cache[ymKey];
+      }
     }
 
     const remoteIds = new Set();
@@ -2015,7 +2056,12 @@ export function createLedgerStore({
       const entry = normalizeRemoteRow(row, pendingRenames);
       if (!entry) continue;
       const ym = entry.date.slice(0, 7);
-      if (ym.slice(0, 4) !== cleanYear || !Array.isArray(cache[ym])) continue;
+      if (ym.slice(0, 4) !== cleanYear) continue;
+      if (!Array.isArray(cache[ym])) {
+        cache[ym] = [];
+        yearMonths.push(ym);
+        touchRemoteMonth(ym);
+      }
       remoteIds.add(entry.id);
       cache[ym].push(entry);
     }
@@ -2239,6 +2285,7 @@ export function createLedgerStore({
   }
 
   function getMonthView(month, ledger = null) {
+    touchRemoteMonth(month);
     return buildPeriodView({ month }, ledger);
   }
 
@@ -2355,6 +2402,8 @@ export function createLedgerStore({
     deleteRemoteTransaction,
     applyRemoteMonth,
     applyRemoteYear,
+    consumeEvictedYears,
+    getCachedMonths,
     getMonthView,
     getYearView,
     getDateRangeView,

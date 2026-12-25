@@ -12,6 +12,7 @@ import {
   formatTransactionsToCsv,
   resolveBatchSelectionMeta,
   STORAGE_KEYS,
+  writeJson,
 } from '../src/domain.js';
 import { DEFAULT_QUICK_TAGS } from '../src/tags-and-templates.js';
 import { createEditorView } from '../src/views/editor-view.js';
@@ -7022,6 +7023,109 @@ test('P4: searchView.setSearchQuery renders search results only once per query',
     else Object.defineProperty(globalThis, 'navigator', { value: origNav, configurable: true });
   }
 });
+
+test('P5: pruneRemoteCache respects lruMonths ordering while preserving keepMonths', () => {
+  const cache = {
+    '2024-01': [{ id: 'a' }],
+    '2024-02': [{ id: 'b' }],
+    '2024-03': [{ id: 'c' }],
+    '2024-04': [{ id: 'd' }],
+  };
+  const pruned = pruneRemoteCache(cache, {
+    maxMonths: 2,
+    keepMonths: ['2024-01'],
+    lruMonths: ['2024-02', '2024-04'],
+  });
+  assert.deepEqual(Object.keys(pruned).sort(), ['2024-01', '2024-02']);
+});
+
+test('P5: applyRemoteYear skips empty future months and consumeEvictedYears tracks evicted years', () => {
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage, clock: () => '2026-06-15T00:00:00Z' });
+  store.applyRemoteYear('2026', [
+    { id: 'tx_fut', date: '2026-10-05', type: '支出', category: '飲食', amount: 100, paymentMethod: '現金' },
+  ]);
+  const cached2026 = store.getCachedMonths();
+  assert.ok(cached2026.includes('2026-06'));
+  assert.ok(cached2026.includes('2026-10'), 'future month with actual row must be cached');
+  assert.equal(cached2026.includes('2026-07'), false, 'empty future month must be skipped');
+  assert.equal(cached2026.includes('2026-12'), false, 'empty future month must be skipped');
+
+  // Fill > 24 months so oldest year (2023) is evicted
+  store.applyRemoteYear('2023', []);
+  store.applyRemoteYear('2024', []);
+  store.applyRemoteYear('2025', []);
+  const evicted = store.consumeEvictedYears();
+  assert.ok(evicted.includes('2023'), `expected 2023 to be evicted, got ${evicted.join(',')}`);
+  assert.deepEqual(store.consumeEvictedYears(), []);
+});
+
+test('P5: resolveSplashDecision maps all 3 themes and prefers sheetflow_prefs over legacy v1', () => {
+  const r1 = resolveSplashDecision({
+    sessionStorage: createMemoryStorage(),
+    localStorage: createMemoryStorage({
+      sheetflow_prefs_v1: JSON.stringify({ theme: 'dark' }),
+      sheetflow_prefs: JSON.stringify({ theme: 'paper-light' }),
+    }),
+    prefersDark: true,
+    search: '',
+  });
+  assert.equal(r1.theme, 'light');
+
+  const r2 = resolveSplashDecision({
+    sessionStorage: createMemoryStorage(),
+    localStorage: createMemoryStorage({
+      sheetflow_prefs: JSON.stringify({ theme: 'glass-flat' }),
+    }),
+    prefersDark: false,
+    search: '',
+  });
+  assert.equal(r2.theme, 'dark');
+
+  const r3 = resolveSplashDecision({
+    sessionStorage: createMemoryStorage(),
+    localStorage: createMemoryStorage({
+      sheetflow_prefs: JSON.stringify({ theme: 'paper-dark' }),
+    }),
+    prefersDark: false,
+    search: '',
+  });
+  assert.equal(r3.theme, 'dark');
+});
+
+test('P5: writeJson treats Safari error code 1014 as quota error and prunes remoteCache', () => {
+  const map = new Map();
+  const initialCache = {
+    '2023-01': [{ id: '1' }],
+    '2023-02': [{ id: '2' }],
+    '2023-03': [{ id: '3' }],
+    '2023-04': [{ id: '4' }],
+    '2023-05': [{ id: '5' }],
+    '2023-06': [{ id: '6' }],
+    '2023-07': [{ id: '7' }],
+    '2023-08': [{ id: '8' }],
+  };
+  map.set(STORAGE_KEYS.remoteCache, JSON.stringify(initialCache));
+  let prunedOnce = false;
+  const quotaStorage = {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    removeItem: (k) => map.delete(k),
+    setItem: (k, v) => {
+      if (k === STORAGE_KEYS.queue && !prunedOnce) {
+        const err = new Error('Quota reached');
+        err.code = 1014;
+        throw err;
+      }
+      if (k === STORAGE_KEYS.remoteCache) prunedOnce = true;
+      map.set(k, v);
+    },
+  };
+  writeJson(quotaStorage, STORAGE_KEYS.queue, [{ id: 'q1' }]);
+  assert.equal(prunedOnce, true);
+  assert.equal(JSON.parse(map.get(STORAGE_KEYS.queue))[0].id, 'q1');
+  assert.ok(Object.keys(JSON.parse(map.get(STORAGE_KEYS.remoteCache))).length <= 6);
+});
+
 
 
 

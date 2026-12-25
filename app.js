@@ -105,7 +105,7 @@ export {
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.15.6.0';
+export const APP_VERSION = '0.15.7.0';
 import {
   MASKED_AMOUNT,
   EXPENSE_CATEGORIES,
@@ -519,16 +519,20 @@ function initServiceWorker() {
         if (res && res.ok) {
           const remoteVer = parseSwAppVersion(await res.text());
           if (remoteVer && remoteVer !== APP_VERSION) {
-            if (typeof caches !== 'undefined') {
-              const keys = await caches.keys();
-              await Promise.all(
-                keys.filter((k) => k.startsWith('sheetflow-')).map((k) => caches.delete(k)),
-              );
+            await reg.update().catch(() => {});
+            if (reg.waiting) {
+              activateWaiting(reg, { forceReload: true });
+              return { updated: true };
             }
-            await reg.unregister().catch(() => {});
-            swReloading = true;
-            window.setTimeout(() => window.location.reload(), 180);
-            return { updated: true };
+            if (reg.installing) {
+              const installed = await waitForInstallingAndActivate(
+                reg.installing,
+                reg,
+                true,
+              );
+              if (installed) return { updated: true };
+            }
+            return { updated: false, pendingRetry: true, remoteVersion: remoteVer };
           }
         }
       }
@@ -1563,7 +1567,22 @@ function initBrowserApp() {
     if (revealDonut) triggerTransientClass(els.donutSvg, 'is-revealing', 520);
   }
 
+  function pruneSyncedYearsFromCache() {
+    if (typeof store.consumeEvictedYears === 'function') {
+      for (const y of store.consumeEvictedYears()) {
+        state.syncedYears.delete(y);
+      }
+    }
+    if (typeof store.getCachedMonths === 'function') {
+      const cachedYears = new Set(store.getCachedMonths().map((mk) => mk.slice(0, 4)));
+      for (const y of Array.from(state.syncedYears)) {
+        if (!cachedYears.has(y)) state.syncedYears.delete(y);
+      }
+    }
+  }
+
   async function ensureAnalyticsYearSynced(year) {
+    pruneSyncedYearsFromCache();
     if (!/^\d{4}$/.test(String(year || ''))) return;
     if (state.syncedYears.has(year) || state.inflightYears.has(year)) return;
     if (!store.hasValidConfig() || navigator.onLine === false) return;
@@ -4750,6 +4769,10 @@ function initBrowserApp() {
       (e) => {
         if (!swallowOutsideGesture) return;
         consumeEvent(e);
+        if (evtName !== 'contextmenu') {
+          window.clearTimeout(swallowResetTimer);
+          swallowResetTimer = window.setTimeout(disarmOutsideGestureShield, 80);
+        }
       },
       { capture: true, passive: false },
     );
@@ -5174,23 +5197,54 @@ function initBrowserApp() {
 
   const swUpdater = initServiceWorker();
 
+  let lastAutoWakeSyncAt = 0;
+  let wasOfflineEvent = false;
+  function maybeRunAutoWakeSync({ force = false } = {}) {
+    const now = Date.now();
+    if (!force && now - lastAutoWakeSyncAt < 15000) return;
+    lastAutoWakeSyncAt = now;
+    void swUpdater.checkForUpdate({ applyImmediately: false });
+    void runBackgroundSync();
+  }
+
   window.addEventListener('online', () => {
     bgRetryAttempt = 0;
     cancelBgRetry();
+    const force = wasOfflineEvent;
+    wasOfflineEvent = false;
     renderAll();
-    void swUpdater.checkForUpdate({ applyImmediately: false });
-    void runBackgroundSync();
+    maybeRunAutoWakeSync({ force });
   });
-  window.addEventListener('offline', renderAll);
+  window.addEventListener('offline', () => {
+    wasOfflineEvent = true;
+    renderAll();
+  });
   window.addEventListener('pagehide', () => {
     flushPendingDeleteNow();
     flushPendingTemplateNow();
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
-      void swUpdater.checkForUpdate({ applyImmediately: false });
-      void runBackgroundSync();
+      maybeRunAutoWakeSync();
     }
+  });
+  window.addEventListener('storage', (e) => {
+    const watched = [
+      STORAGE_KEYS.queue,
+      STORAGE_KEYS.remoteCache,
+      STORAGE_KEYS.catalogs,
+      STORAGE_KEYS.prefs,
+      STORAGE_KEYS.renames,
+    ];
+    if (e.key && !watched.includes(e.key)) return;
+    pruneSyncedYearsFromCache();
+    if (!e.key || e.key === STORAGE_KEYS.prefs) {
+      applyTheme(store.getTheme(), { persist: false, rerender: false });
+      state.privacy = store.getPrivacyPrefs();
+    }
+    renderAll();
+    if (!els.editModal.hidden) renderEditorSheet();
+    if (!els.settingsModal.hidden) renderCatalogManager();
   });
   document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
 
@@ -5204,6 +5258,8 @@ function initBrowserApp() {
           showToast('目前離線或無法檢查更新');
         } else if (res.updated) {
           showToast('發現新版本，正在套用更新…');
+        } else if (res.pendingRetry) {
+          showToast(`發現新版本 v${res.remoteVersion || ''}，請稍後再點一次或重新開啟 App 套用`);
         } else {
           showToast(`已是最新版本（v${APP_VERSION}）`);
         }
@@ -5346,18 +5402,22 @@ export function resolveSplashDecision({
 } = {}) {
   let theme = '';
   try {
-    theme = lStorage?.getItem?.('sheetflow_theme') || '';
+    const rawPrefs = lStorage?.getItem?.(STORAGE_KEYS.prefs) || lStorage?.getItem?.('sheetflow_prefs_v1');
+    if (rawPrefs) {
+      const parsed = JSON.parse(rawPrefs);
+      if (parsed && typeof parsed.theme === 'string') theme = parsed.theme;
+    }
     if (!theme) {
-      const rawPrefs = lStorage?.getItem?.(STORAGE_KEYS.prefs) || lStorage?.getItem?.('sheetflow_prefs_v1');
-      if (rawPrefs) {
-        const parsed = JSON.parse(rawPrefs);
-        if (parsed && typeof parsed.theme === 'string') theme = parsed.theme;
-      }
+      theme = lStorage?.getItem?.('sheetflow_theme') || '';
     }
   } catch {
     theme = '';
   }
-  if (theme !== 'light' && theme !== 'dark') {
+  if (theme === 'paper-light' || theme === 'light') {
+    theme = 'light';
+  } else if (theme === 'paper-dark' || theme === 'glass-flat' || theme === 'dark') {
+    theme = 'dark';
+  } else {
     theme = prefersDark ? 'dark' : 'light';
   }
   const forceSplash = /(?:^|[?&])splash=1(?:&|$)/.test(String(search || ''));

@@ -1,4 +1,4 @@
-const APP_VERSION = '0.15.6.0';
+const APP_VERSION = '0.15.7.0';
 const CACHE_NAME = `sheetflow-v${APP_VERSION}`;
 
 const PRECACHE_ASSETS = [
@@ -68,9 +68,15 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.endsWith('/sw.js')) return;
 
+  const matchScoped = (req) =>
+    caches
+      .open(CACHE_NAME)
+      .then((cache) => cache.match(req, { ignoreSearch: true }))
+      .then((hit) => hit || caches.match(req, { ignoreSearch: true }));
+
   if (request.mode === 'navigate') {
     event.respondWith(
-      caches.match(request).then((cached) => {
+      matchScoped(request).then((cached) => {
         if (cached) return cached;
         return fetch(request)
           .then((response) => {
@@ -80,22 +86,24 @@ self.addEventListener('fetch', (event) => {
             }
             return response;
           })
-          .catch(() => caches.match(new URL('./index.html', self.registration.scope)));
+          .catch(() => matchScoped(new URL('./index.html', self.registration.scope)));
       }),
     );
     return;
   }
 
   event.respondWith(
-    caches.match(request).then((cached) => {
+    matchScoped(request).then((cached) => {
       if (cached) return cached;
-      return fetch(request).then((response) => {
-        if (response && response.ok) {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-        }
-        return response;
-      });
+      return fetch(request)
+        .then((response) => {
+          if (response && response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          }
+          return response;
+        })
+        .catch(() => Response.error());
     }),
   );
 });

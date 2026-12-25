@@ -84,7 +84,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.15.6.0'));
+  assert.ok(html.includes('SheetFlow v0.15.7.0'));
   assert.ok(html.includes('id="cal-yesterday-btn"'));
   assert.ok(html.includes('id="edit-save-more-btn"'));
   assert.ok(html.includes('id="budget-sync-future-btn"'));
@@ -1035,6 +1035,21 @@ test('Wave 2 (v0.15.7.0): static wave power saving, scoped will-change, scroll f
     '.tx-swipe-circle base rule must not carry permanent will-change',
   );
 });
+
+test('Wave 3 (v0.15.7.0): SW ignoreSearch, offline-safe manual update, and boot theme key precedence', () => {
+  const sw = readText('sw.js');
+  const app = readText('app.js');
+  const html = readText('index.html');
+  assert.ok(sw.includes('ignoreSearch: true'));
+  assert.ok(sw.includes('Response.error()'));
+  assert.equal(app.includes('reg.unregister()'), false, 'Manual SW update must never unregister SW before replacement installs');
+  assert.ok(
+    html.indexOf("getItem('sheetflow_prefs')") < html.indexOf("getItem('sheetflow_prefs_v1')"),
+    'index.html boot script must read sheetflow_prefs before legacy sheetflow_prefs_v1',
+  );
+  assert.ok(app.includes("window.addEventListener('storage'"));
+});
+
 
 
 

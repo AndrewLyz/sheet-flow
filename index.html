@@ -18,7 +18,7 @@
     (function () {
       var theme = '';
       try {
-        var rawPrefs = localStorage.getItem('sheetflow_prefs_v1') || localStorage.getItem('sheetflow_prefs');
+        var rawPrefs = localStorage.getItem('sheetflow_prefs') || localStorage.getItem('sheetflow_prefs_v1');
         if (rawPrefs) {
           var parsed = JSON.parse(rawPrefs);
           if (parsed && typeof parsed.theme === 'string') theme = parsed.theme;
@@ -873,7 +873,7 @@
               </section>
 
               <div class="version-footer">
-                <p id="app-version" class="app-version">SheetFlow v0.15.6.0</p>
+                <p id="app-version" class="app-version">SheetFlow v0.15.7.0</p>
                 <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
               </div>
             </div>
