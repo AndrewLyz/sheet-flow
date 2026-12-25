@@ -52,6 +52,33 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     applyAnalyticsCustomRange,
   } = actions;
 
+  function syncScrollFade(el, axis, cls) {
+    if (!el || !el.classList) return;
+    if (axis === 'x') {
+      const hasMore = (el.scrollWidth || 0) - (el.clientWidth || 0) - (el.scrollLeft || 0) > 4;
+      el.classList.toggle(cls, hasMore);
+    } else {
+      const hasMore = (el.scrollHeight || 0) - (el.clientHeight || 0) - (el.scrollTop || 0) > 4;
+      el.classList.toggle(cls, hasMore);
+    }
+  }
+
+  function scheduleScrollFadeSync(el, axis, cls) {
+    if (!el || !el.classList) return;
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(() => syncScrollFade(el, axis, cls));
+    } else {
+      syncScrollFade(el, axis, cls);
+    }
+  }
+
+  const boundScrollFadeEls = new WeakSet();
+  function bindScrollFadeOnce(el, axis, cls) {
+    if (!el || typeof el.addEventListener !== 'function' || boundScrollFadeEls.has(el)) return;
+    boundScrollFadeEls.add(el);
+    el.addEventListener('scroll', () => syncScrollFade(el, axis, cls), { passive: true });
+  }
+
   function renderMerchantChips() {
     if (!els.merchantChips) return;
     els.merchantChips.replaceChildren();
@@ -184,6 +211,7 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     }
 
     els.sheetCatGrid.replaceChildren();
+    bindScrollFadeOnce(els.sheetCatGrid, 'y', 'has-more-rows');
     if (els.sheetCatGrid.classList) {
       els.sheetCatGrid.classList.toggle('has-more-rows', categories.length > 8);
     }
@@ -233,6 +261,9 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
       });
       els.sheetPaymentPills.appendChild(btn);
     }
+    bindScrollFadeOnce(els.sheetPaymentPills, 'x', 'has-scroll-right');
+    scheduleScrollFadeSync(els.sheetCatGrid, 'y', 'has-more-rows');
+    scheduleScrollFadeSync(els.sheetPaymentPills, 'x', 'has-scroll-right');
 
     if (els.sheetLedgerBtn && els.sheetLedgerMenu) {
       const baseLedgers = catalogs.ledgers;
@@ -542,6 +573,8 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
       });
       els.noteHistoryChips.appendChild(btn);
     }
+    bindScrollFadeOnce(els.noteHistoryChips, 'y', 'has-scroll-bottom');
+    scheduleScrollFadeSync(els.noteHistoryChips, 'y', 'has-scroll-bottom');
   }
 
   function openNoteModal() {

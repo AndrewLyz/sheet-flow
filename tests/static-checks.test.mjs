@@ -84,7 +84,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.15.7.1'));
+  assert.ok(html.includes('SheetFlow v0.15.8.0'));
   assert.ok(html.includes('id="cal-yesterday-btn"'));
   assert.ok(html.includes('id="edit-save-more-btn"'));
   assert.ok(html.includes('id="budget-sync-future-btn"'));
@@ -1072,6 +1072,24 @@ test('Wave 2 (P1+P2): gas/Code.gs guards cache race, surrogate pairs, deleteRows
   assert.ok(gs.includes('SETTINGS_CONFLICT'));
   assert.ok(gs.includes('SETTINGS_CELL_LIMIT'));
   assert.ok(gs.includes('SETTINGS_MAX_CELL_CHARS'));
+});
+
+test('Wave 3 (V1+V4): v0.15.8.0 smoked glass tokens, WebGL badge ink, drag/swipe polish, and conditional fades', () => {
+  const css = readText('styles.css');
+  const optics = readText('src/views/optics-and-gestures.js');
+  const editor = readText('src/views/editor-view.js');
+  assert.ok(css.includes('--glass-island-bg: rgba(14, 15, 20, 0.48);'));
+  assert.ok(css.includes('--wave-opacity: 0.24;'));
+  assert.ok(css.includes('--glass-swipe-active-bg: #1A1C23;'));
+  assert.ok(css.includes('--badge-fg: #FFFFFF;'));
+  assert.ok(css.includes('html[data-theme="glass-flat"] .k-btn.is-submit.is-long-press'));
+  assert.ok(css.includes('.pill-row.has-scroll-right'));
+  assert.ok(css.includes('.note-history-chips.has-scroll-bottom'));
+  assert.ok(css.includes('.budget-cat-more-btn'));
+  assert.ok(css.includes('.catalog-drag-handle::after'));
+  assert.equal(optics.includes("ctx.fillStyle = '#FFFFFF';"), false, 'WebGL badge must not hardcode white ink over orange');
+  assert.ok(optics.includes('bcs.color'));
+  assert.ok(editor.includes('syncScrollFade'));
 });
 
 

@@ -925,9 +925,9 @@ export function createDropletLensRenderer({
         ctx.beginPath();
         ctx.roundRect(bx, by, bw, bh, brRadius);
         ctx.fill();
-        ctx.fillStyle = '#FFFFFF';
         const bcs =
           typeof window.getComputedStyle === 'function' ? window.getComputedStyle(badgeEl) : null;
+        ctx.fillStyle = (bcs && bcs.color) || '#121216';
         ctx.font = bcs
           ? `${bcs.fontWeight || '700'} ${bcs.fontSize || '10px'} ${bcs.fontFamily}`
           : '700 10px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
