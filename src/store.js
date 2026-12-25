@@ -2140,7 +2140,7 @@ export function createLedgerStore({
       list[existingIdx] = normalized;
     } else {
       if (list.length >= MAX_QUICK_TEMPLATES) {
-        list.pop();
+        throw new Error(`最多可儲存 ${MAX_QUICK_TEMPLATES} 筆常用範本，請先刪除舊範本`);
       }
       list.unshift(normalized);
     }
@@ -2151,6 +2151,25 @@ export function createLedgerStore({
       dirty: true,
     });
     return { ...normalized };
+  }
+
+  function reorderQuickTemplate(id, delta) {
+    const cleanId = typeof id === 'string' ? id.trim() : '';
+    const step = Math.trunc(Number(delta) || 0);
+    if (!cleanId || step === 0) return false;
+    const catalogs = getCatalogs();
+    const fromIdx = catalogs.quickTemplates.findIndex((t) => t.id === cleanId);
+    if (fromIdx < 0) return false;
+    const toIdx = Math.max(0, Math.min(catalogs.quickTemplates.length - 1, fromIdx + step));
+    if (toIdx === fromIdx) return false;
+    const next = reorderListItem(catalogs.quickTemplates, fromIdx, toIdx);
+    saveCatalogsState({
+      ...catalogs,
+      quickTemplates: next,
+      updatedAt: clock(),
+      dirty: true,
+    });
+    return true;
   }
 
   function deleteQuickTemplate(id) {
@@ -2342,6 +2361,7 @@ export function createLedgerStore({
     getLatestMerchantDefaults,
     getAllNoteTagsSummary,
     saveQuickTemplate,
+    reorderQuickTemplate,
     deleteQuickTemplate,
     setCategoryVisual,
     resetCategoryVisual,

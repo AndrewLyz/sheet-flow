@@ -6883,6 +6883,65 @@ test('Wave 3: editorView.syncNoteChipActiveStates toggles active classes without
   assert.equal(tagB.classList.contains('is-active'), false);
 });
 
+test('U4: saveQuickTemplate enforces 12-item cap, allows in-place update at cap, and reorderQuickTemplate moves order', () => {
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage, clock: () => '2026-12-24T10:00:00Z' });
+  const ids = [];
+  for (let i = 0; i < MAX_QUICK_TEMPLATES; i += 1) {
+    const saved = store.saveQuickTemplate({
+      type: '支出',
+      ledger: MASTER_LEDGER_NAME,
+      category: '飲食',
+      paymentMethod: '現金',
+      merchant: `店${i}`,
+      note: '',
+      amount: 100 + i,
+    });
+    ids.push(saved.id);
+  }
+  assert.equal(store.getCatalogs().quickTemplates.length, 12);
+
+  // 13th new template must throw instead of silently evicting
+  assert.throws(
+    () =>
+      store.saveQuickTemplate({
+        type: '支出',
+        ledger: MASTER_LEDGER_NAME,
+        category: '交通',
+        paymentMethod: '現金',
+        merchant: '店12',
+        note: '',
+        amount: 50,
+      }),
+    /最多可儲存 12 筆常用範本/,
+  );
+  assert.equal(store.getCatalogs().quickTemplates.length, 12);
+  assert.ok(store.getCatalogs().quickTemplates.some((t) => t.id === ids[0]));
+
+  // Updating an existing template by id still works when at cap
+  const updated = store.saveQuickTemplate({
+    id: ids[0],
+    type: '支出',
+    ledger: MASTER_LEDGER_NAME,
+    category: '飲食',
+    paymentMethod: '現金',
+    merchant: '店0-新',
+    note: '',
+    amount: 199,
+  });
+  assert.equal(updated.id, ids[0]);
+  assert.equal(updated.amount, 199);
+
+  // Reordering moves template up/down cleanly
+  const before = store.getCatalogs().quickTemplates.map((t) => t.id);
+  assert.equal(store.reorderQuickTemplate(before[0], -1), false);
+  assert.equal(store.reorderQuickTemplate(before[0], 1), true);
+  const after = store.getCatalogs().quickTemplates.map((t) => t.id);
+  assert.equal(after[0], before[1]);
+  assert.equal(after[1], before[0]);
+});
+
+
 
 
 

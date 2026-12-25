@@ -807,6 +807,7 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     const catalogs = store.getCatalogs();
     const lastPay = store.getLastPaymentMethod();
     state.editingTx = null;
+    state.editingTemplateId = null;
     state.sheetLedger = state.activeLedger;
     state.sheetType = TX_TYPE.expense;
     state.sheetCategory = store.getLastCategory(TX_TYPE.expense);
@@ -828,6 +829,7 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     closeLedgerPopover();
     closeSheetLedgerMenu();
     state.editingTx = null;
+    state.editingTemplateId = null;
     state.sheetLedger = draft.ledger;
     state.sheetType = draft.type;
     state.sheetCategory = draft.category;
@@ -845,6 +847,7 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
       store.ensureRemoteTransactionCached(tx);
     }
     state.editingTx = tx;
+    state.editingTemplateId = null;
     state.sheetLedger = tx.ledger ? normalizeLedgerName(tx.ledger) : state.activeLedger;
     state.sheetType = tx.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
     state.sheetCategory = tx.category;
@@ -863,6 +866,7 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     closeLedgerPopover();
     closeSheetLedgerMenu();
     state.editingTx = draft.editingTx || null;
+    state.editingTemplateId = null;
     state.sheetLedger = draft.ledger;
     state.sheetType = draft.type;
     state.sheetCategory = draft.category;
@@ -926,6 +930,7 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     closeDateModal();
     closeSheetLedgerMenu();
     state.editingTx = null;
+    state.editingTemplateId = null;
     els.editModal.hidden = true;
     els.editError.hidden = true;
     if (els.settingsModal.hidden && (!els.searchModal || els.searchModal.hidden) && (!els.queueModal || els.queueModal.hidden)) {

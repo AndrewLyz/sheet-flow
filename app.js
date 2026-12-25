@@ -586,6 +586,7 @@ function initBrowserApp() {
     privacy: store.getPrivacyPrefs(),
     isSyncing: false,
     editingTx: null,
+    editingTemplateId: null,
     sheetType: TX_TYPE.expense,
     sheetLedger: store.getActiveLedger(),
     sheetLedgerMenuOpen: false,
@@ -882,6 +883,8 @@ function initBrowserApp() {
     batchDeleteBtn: document.getElementById('batch-delete-btn'),
     batchDoneBtn: document.getElementById('batch-done-btn'),
     batchPickerModal: document.getElementById('batch-picker-modal'),
+    batchPickerPanel: document.getElementById('batch-picker-panel'),
+    batchPickerGrab: document.getElementById('batch-picker-grab'),
     batchPickerTitle: document.getElementById('batch-picker-title'),
     batchPickerList: document.getElementById('batch-picker-list'),
     batchPickerCancelBtn: document.getElementById('batch-picker-cancel-btn'),
@@ -2661,7 +2664,9 @@ function initBrowserApp() {
         }
         if (Math.abs(dx) < 9) return;
         if (rowFg) {
-          const rowOpen = rowFg.style.transform.includes('-92');
+          const rowOpen =
+            Boolean(rowFg.closest('.tx-swipe-wrap.is-open')) ||
+            rowFg.style.transform.includes('-102');
           if (state.currentPage === 0 || dx < 0 || rowOpen) {
             aborted = true;
             active = false;
@@ -2753,7 +2758,14 @@ function initBrowserApp() {
 
     els.topHeader.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
-      if (e.target.closest('#sync-now-btn, #open-settings-btn, #ledger-popover')) return;
+      if (
+        e.target.closest(
+          '#sync-now-btn, #open-settings-btn, #open-search-btn, #ledger-batch-toggle-btn, #ledger-popover',
+        )
+      ) {
+        return;
+      }
+      if (state.activeTab === 'analytics' && state.analyticsScope === 'custom') return;
       startX = e.clientX;
       startY = e.clientY;
       active = true;
@@ -3233,6 +3245,7 @@ function initBrowserApp() {
     closeLedgerPopover();
     closeSheetLedgerMenu();
     state.editingTx = null;
+    state.editingTemplateId = tpl.id;
     state.sheetLedger = tpl.ledger ? normalizeLedgerName(tpl.ledger) : state.activeLedger;
     state.sheetType = tpl.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
     state.sheetCategory = tpl.category;
@@ -3260,7 +3273,8 @@ function initBrowserApp() {
       return;
     }
 
-    for (const tpl of list) {
+    for (let tplIdx = 0; tplIdx < list.length; tplIdx += 1) {
+      const tpl = list[tplIdx];
       const row = createEl('div', 'quick-tpl-row');
       const mainBtn = createEl('button', 'quick-tpl-main');
       mainBtn.type = 'button';
@@ -3347,6 +3361,34 @@ function initBrowserApp() {
       });
 
       const actions = createEl('div', 'quick-tpl-actions');
+      const moveUpBtn = createEl('button', 'quick-tpl-icon-btn');
+      moveUpBtn.type = 'button';
+      moveUpBtn.disabled = tplIdx === 0;
+      moveUpBtn.setAttribute('aria-label', `上移範本 ${tpl.name}`);
+      moveUpBtn.innerHTML =
+        '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>';
+      moveUpBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (store.reorderQuickTemplate(tpl.id, -1)) {
+          renderQuickTemplatesPopover();
+          void runBackgroundSync();
+        }
+      });
+
+      const moveDownBtn = createEl('button', 'quick-tpl-icon-btn');
+      moveDownBtn.type = 'button';
+      moveDownBtn.disabled = tplIdx === list.length - 1;
+      moveDownBtn.setAttribute('aria-label', `下移範本 ${tpl.name}`);
+      moveDownBtn.innerHTML =
+        '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>';
+      moveDownBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (store.reorderQuickTemplate(tpl.id, 1)) {
+          renderQuickTemplatesPopover();
+          void runBackgroundSync();
+        }
+      });
+
       const editBtn = createEl('button', 'quick-tpl-icon-btn');
       editBtn.type = 'button';
       editBtn.setAttribute('aria-label', `帶入編輯 ${tpl.name}`);
@@ -3375,7 +3417,7 @@ function initBrowserApp() {
         renderQuickTemplatesPopover();
         void runBackgroundSync();
       });
-      actions.append(editBtn, delBtn);
+      actions.append(moveUpBtn, moveDownBtn, editBtn, delBtn);
 
       row.append(mainBtn, actions);
       els.quickTemplatesList.appendChild(row);
@@ -3455,25 +3497,48 @@ function initBrowserApp() {
   if (els.editSaveTemplateBtn) {
     els.editSaveTemplateBtn.addEventListener('click', () => {
       const draft = getCurrentEditorTemplateDraft();
-      const existing = findMatchingQuickTemplate(store.getCatalogs().quickTemplates, draft);
+      const allTemplates = store.getCatalogs().quickTemplates;
+      const existing = findMatchingQuickTemplate(allTemplates, draft);
       if (existing) {
         const removed = { ...existing };
         store.deleteQuickTemplate(existing.id);
+        if (state.editingTemplateId === removed.id) state.editingTemplateId = null;
         syncTemplateStarUi();
         void runBackgroundSync();
         showToast(`已移除常用範本「${removed.name}」`, () => {
-          store.saveQuickTemplate(removed);
-          syncTemplateStarUi();
-          void runBackgroundSync();
+          try {
+            store.saveQuickTemplate(removed);
+            syncTemplateStarUi();
+            void runBackgroundSync();
+          } catch (err) {
+            showToast(err.message || '無法復原常用範本');
+          }
         });
         return;
       }
-      const tpl = store.saveQuickTemplate(draft);
-      if (tpl) {
-        syncTemplateStarUi();
-        triggerTransientClass(els.editSaveTemplateBtn, 'is-pop', 220);
-        showToast(`已存為常用範本「${tpl.name}」（長按 ＋ 快速呼叫）`);
-        void runBackgroundSync();
+      if (state.editingTemplateId) {
+        const editingTpl = allTemplates.find((t) => t.id === state.editingTemplateId);
+        if (editingTpl) {
+          const updated = store.saveQuickTemplate({ ...draft, id: editingTpl.id });
+          if (updated) {
+            syncTemplateStarUi();
+            triggerTransientClass(els.editSaveTemplateBtn, 'is-pop', 220);
+            showToast(`已更新常用範本「${updated.name}」`);
+            void runBackgroundSync();
+          }
+          return;
+        }
+      }
+      try {
+        const tpl = store.saveQuickTemplate(draft);
+        if (tpl) {
+          syncTemplateStarUi();
+          triggerTransientClass(els.editSaveTemplateBtn, 'is-pop', 220);
+          showToast(`已存為常用範本「${tpl.name}」（長按 ＋ 快速呼叫）`);
+          void runBackgroundSync();
+        }
+      } catch (err) {
+        showToast(err.message || '無法儲存常用範本');
       }
     });
   }
@@ -3761,7 +3826,12 @@ function initBrowserApp() {
       if (state.editingTx) {
         store.queueEditTransaction(state.editingTx.id, payload);
         triggerHaptic('success');
-        showToast(`已更新「${displayLabel} · ${amtText}」`);
+        const nextMonth = String(payload.date || '').slice(0, 7);
+        if (nextMonth && nextMonth !== state.selectedMonth) {
+          showToast(`已更新「${displayLabel} · ${amtText}」，並移至 ${formatMonthPillLabel(nextMonth)}`);
+        } else {
+          showToast(`已更新「${displayLabel} · ${amtText}」`);
+        }
       } else {
         store.addTransaction(payload);
         store.setLastPaymentMethod(state.sheetPayment);
@@ -4545,56 +4615,114 @@ function initBrowserApp() {
     onSelect: (idx) => setCatalogTabByIndex(idx),
   });
 
-  let swallowNextOutsideClick = false;
+  let swallowOutsideGesture = false;
   let swallowResetTimer = 0;
 
-  function armOutsideClickSwallow() {
-    swallowNextOutsideClick = true;
+  function armOutsideGestureShield() {
+    swallowOutsideGesture = true;
     window.clearTimeout(swallowResetTimer);
     swallowResetTimer = window.setTimeout(() => {
-      swallowNextOutsideClick = false;
-    }, 400);
+      swallowOutsideGesture = false;
+    }, 450);
   }
 
+  function disarmOutsideGestureShield() {
+    swallowOutsideGesture = false;
+    window.clearTimeout(swallowResetTimer);
+    swallowResetTimer = 0;
+  }
+
+  function isOutsideOpenLedgerMenu(target) {
+    if (
+      state.sheetLedgerMenuOpen &&
+      !target?.closest?.('#sheet-ledger-dropdown')
+    ) {
+      return 'sheet';
+    }
+    if (
+      state.ledgerPopoverOpen &&
+      !target?.closest?.('.ledger-switcher-wrap, #compact-ledger-btn, #ledger-popover')
+    ) {
+      return 'header';
+    }
+    return null;
+  }
+
+  function consumeEvent(e) {
+    e.preventDefault();
+    if (typeof e.stopImmediatePropagation === 'function') {
+      e.stopImmediatePropagation();
+    }
+    e.stopPropagation();
+  }
+
+  function handleOutsideLedgerStart(e) {
+    if (swallowOutsideGesture) {
+      consumeEvent(e);
+      return;
+    }
+    const outsideKind = isOutsideOpenLedgerMenu(e.target);
+    if (outsideKind === 'sheet') {
+      closeSheetLedgerMenu();
+      consumeEvent(e);
+      armOutsideGestureShield();
+      if (document.activeElement && typeof document.activeElement.blur === 'function') {
+        document.activeElement.blur();
+      }
+      return;
+    }
+    if (outsideKind === 'header') {
+      closeLedgerPopover();
+      consumeEvent(e);
+      armOutsideGestureShield();
+      return;
+    }
+    if (e.type !== 'pointerdown') return;
+    if (!document.querySelector('.tx-swipe-wrap.is-open')) return;
+    if (e.target.closest('.tx-swipe-wrap.is-open')) return;
+    closeAllOpenSwipeRows();
+  }
+
+  for (const evtName of ['touchstart', 'pointerdown', 'mousedown']) {
+    document.addEventListener(evtName, handleOutsideLedgerStart, { capture: true, passive: false });
+  }
+  for (const evtName of ['touchend', 'pointerup', 'mouseup', 'contextmenu']) {
+    document.addEventListener(
+      evtName,
+      (e) => {
+        if (!swallowOutsideGesture) return;
+        consumeEvent(e);
+      },
+      { capture: true, passive: false },
+    );
+  }
   document.addEventListener(
-    'pointerdown',
+    'focusin',
     (e) => {
-      if (
-        state.sheetLedgerMenuOpen &&
-        !e.target.closest('#sheet-ledger-dropdown')
-      ) {
-        closeSheetLedgerMenu();
-        e.preventDefault();
-        e.stopPropagation();
-        armOutsideClickSwallow();
-        return;
+      if (!swallowOutsideGesture) return;
+      consumeEvent(e);
+      if (e.target && typeof e.target.blur === 'function') {
+        e.target.blur();
       }
-      if (
-        state.ledgerPopoverOpen &&
-        !e.target.closest('.ledger-switcher-wrap, #compact-ledger-btn, #ledger-popover')
-      ) {
-        closeLedgerPopover();
-        e.preventDefault();
-        e.stopPropagation();
-        armOutsideClickSwallow();
-        return;
-      }
-      if (!document.querySelector('.tx-swipe-wrap.is-open')) return;
-      if (e.target.closest('.tx-delete-underlay') || e.target.closest('.tx-swipe-wrap.is-open')) {
-        return;
-      }
-      closeAllOpenSwipeRows();
     },
     true,
   );
   document.addEventListener(
     'click',
     (e) => {
-      if (!swallowNextOutsideClick) return;
-      swallowNextOutsideClick = false;
-      window.clearTimeout(swallowResetTimer);
-      e.preventDefault();
-      e.stopPropagation();
+      if (swallowOutsideGesture) {
+        disarmOutsideGestureShield();
+        consumeEvent(e);
+        return;
+      }
+      const outsideKind = isOutsideOpenLedgerMenu(e.target);
+      if (outsideKind === 'sheet') {
+        closeSheetLedgerMenu();
+        consumeEvent(e);
+      } else if (outsideKind === 'header') {
+        closeLedgerPopover();
+        consumeEvent(e);
+      }
     },
     true,
   );
@@ -4952,6 +5080,15 @@ function initBrowserApp() {
       els.budgetSheetGrab,
       els.budgetSheetPanel,
       closeBudgetModal,
+      null,
+      { fullPanel: true },
+    );
+  }
+  if (els.batchPickerGrab && els.batchPickerPanel) {
+    attachSheetDrag(
+      els.batchPickerGrab,
+      els.batchPickerPanel,
+      closeBatchPickerModal,
       null,
       { fullPanel: true },
     );

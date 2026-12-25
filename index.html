@@ -866,7 +866,7 @@
                   <span class="settings-label">記帳原則與本機資料</span>
                   <ul class="guide-list">
                     <li><strong>儲值卡原則</strong>：悠遊卡、一卡通等票證採「加值不記帳、實際消費才記帳」，避免重複計算支出。</li>
-                    <li><strong>手勢與同步</strong>：左右拖曳底部「明細／分析」玻璃膠囊或畫面空白處可滑動切頁；輕點明細編輯、往左滑動露出「刪除」按鈕後點擊刪除（4 秒內可復原）、點擊右上角同步狀態膠囊立即同步。</li>
+                    <li><strong>手勢與同步</strong>：左右滑動底部「明細／分析／預算」膠囊或空白處可切換分頁；左右滑動頂部標題可切月；輕點明細編輯、左滑可複製或刪除（4 秒內可復原）、長按明細列進入多選；長按右下角「＋」呼叫常用範本、編輯器長按「✓」可連續記帳；點右上角同步膠囊立即同步。</li>
                     <li><strong>隱私安全</strong>：GAS 網址與密鑰僅存於此裝置瀏覽器的 <code>localStorage</code>，不會寫入程式碼。</li>
                   </ul>
                 </div>
@@ -1097,8 +1097,8 @@
 
     <!-- iOS 風格二次確認 Alert Dialog -->
     <div id="batch-picker-modal" class="sheet-backdrop batch-picker-backdrop" role="dialog" aria-modal="true" aria-labelledby="batch-picker-title" hidden>
-      <section class="sheet-panel batch-picker-panel">
-        <div class="sheet-grab-area">
+      <section id="batch-picker-panel" class="sheet-panel batch-picker-panel">
+        <div id="batch-picker-grab" class="sheet-grab-area">
           <span class="sheet-grabber" aria-hidden="true"></span>
           <div class="sheet-nav">
             <button type="button" id="batch-picker-cancel-btn" class="sheet-nav-btn">取消</button>

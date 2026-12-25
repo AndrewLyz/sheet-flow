@@ -760,7 +760,8 @@ export function createSettingsView({ store, state, els, helpers, actions, consta
 
     els.settingsPagerViewport.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
-      if (e.target.closest('button, input, a, .catalog-drag-handle, .segmented')) return;
+      const blocked = e.target.closest('button, input, a, .catalog-drag-handle, .segmented');
+      if (blocked && !blocked.classList.contains('catalog-merchant-trigger')) return;
       startX = e.clientX;
       startY = e.clientY;
       lastX = e.clientX;

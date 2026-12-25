@@ -998,4 +998,22 @@ test('Wave 3: dark-mode CSS hygiene, placeholders, missing classes, and z-index 
   );
 });
 
+test('Wave 1 (v0.15.7.0): ledger outside-tap shield, touch target spacing, gesture fixes, and updated guide', () => {
+  const html = readText('index.html');
+  const css = readText('styles.css');
+  const app = readText('app.js');
+  assert.ok(html.includes('id="batch-picker-grab"'));
+  assert.ok(html.includes('id="batch-picker-panel"'));
+  assert.ok(html.includes('長按明細列進入多選'));
+  assert.ok(app.includes('handleOutsideLedgerStart'));
+  assert.ok(app.includes('stopImmediatePropagation'));
+  assert.ok(app.includes('armOutsideGestureShield'));
+  assert.ok(app.includes('batchPickerGrab'));
+  assert.equal(app.includes("includes('-92')"), false, 'Stale -92 swipe width check must be removed');
+  assert.equal(app.includes('tx-delete-underlay'), false, 'Dead .tx-delete-underlay selector must be removed');
+  assert.ok(css.includes('.sheet-nav-right .sheet-nav-btn::after'));
+  assert.ok(css.includes('.note-editor-card') && css.includes('max-height: calc(100dvh - var(--safe-top) - 36px)'));
+});
+
+
 
