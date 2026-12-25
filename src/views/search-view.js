@@ -221,29 +221,29 @@ export function createSearchView({ store, syncEngine, state, els, helpers, actio
       state.searchCloudRows = null;
       state.searchCloudTruncated = false;
     }
+    scheduleCloudSearch(trimmed, { render: false });
     renderSearchResults();
-    scheduleCloudSearch(trimmed);
     if (focus && els.searchInput) els.searchInput.focus({ preventScroll: true });
   }
 
-  function scheduleCloudSearch(trimmedQuery) {
+  function scheduleCloudSearch(trimmedQuery, { render = true } = {}) {
     window.clearTimeout(state.searchDebounceTimer);
     abortActiveCloudSearch();
     if (!trimmedQuery) return;
     if (!navigator.onLine) {
       state.searchCloudStatus = 'offline';
-      renderSearchResults();
+      if (render) renderSearchResults();
       return;
     }
     if (!store.hasValidConfig()) {
       state.searchCloudStatus = 'unconfigured';
-      renderSearchResults();
+      if (render) renderSearchResults();
       return;
     }
 
     const reqSeq = ++state.searchRequestSeq;
     state.searchCloudStatus = 'loading';
-    renderSearchResults();
+    if (render) renderSearchResults();
 
     state.searchDebounceTimer = window.setTimeout(async () => {
       const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;

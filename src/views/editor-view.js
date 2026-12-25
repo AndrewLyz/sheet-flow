@@ -184,6 +184,9 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     }
 
     els.sheetCatGrid.replaceChildren();
+    if (els.sheetCatGrid.classList) {
+      els.sheetCatGrid.classList.toggle('has-more-rows', categories.length > 8);
+    }
     for (const cat of categories) {
       const isLegacy = !baseCategories.includes(cat);
       const btn = createEl(

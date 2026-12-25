@@ -551,15 +551,22 @@ export function createDropletLensRenderer({
   let srcBadgeSig = '';
   let srcThemeSig = '';
   let srcImgDataCache = null;
+  let cachedCssActiveFg = new Map();
 
+  const isGlassTheme = () => getActiveTheme() === 'glass-flat';
   const isDarkTheme = () => getActiveTheme() !== 'paper-light';
 
   const getPalette = () => {
     const dark = isDarkTheme();
-    const cssActiveFg =
-      typeof window.getComputedStyle === 'function'
-        ? window.getComputedStyle(glassTabsEl).getPropertyValue('--tab-active-fg').trim()
-        : '';
+    const themeKey = dark ? 'dark' : 'light';
+    let cssActiveFg = cachedCssActiveFg.get(themeKey);
+    if (cssActiveFg === undefined) {
+      cssActiveFg =
+        typeof window.getComputedStyle === 'function'
+          ? window.getComputedStyle(glassTabsEl).getPropertyValue('--tab-active-fg').trim()
+          : '';
+      cachedCssActiveFg.set(themeKey, cssActiveFg);
+    }
     return dark
       ? {
           themeKey: 'dark',
@@ -777,19 +784,28 @@ export function createDropletLensRenderer({
     };
   }
 
-  let lensGL = initLensContext();
-  if (lensGL.mode === 'webgl') {
-    activeCanvas.addEventListener('webglcontextlost', (e) => {
-      e.preventDefault();
-      if (lensGL && lensGL.mode === 'webgl') {
-        lensGL.contextLost = true;
-        lensGL.texReady = false;
-      }
-    });
-    activeCanvas.addEventListener('webglcontextrestored', () => {
-      lensGL = initLensContext();
-      srcTrackW = 0;
-    });
+  let lensGL = null;
+  let contextListenersBound = false;
+
+  function ensureLensContext() {
+    if (!isGlassTheme()) return null;
+    if (lensGL) return lensGL;
+    lensGL = initLensContext();
+    if (lensGL && lensGL.mode === 'webgl' && !contextListenersBound) {
+      contextListenersBound = true;
+      activeCanvas.addEventListener('webglcontextlost', (e) => {
+        e.preventDefault();
+        if (lensGL && lensGL.mode === 'webgl') {
+          lensGL.contextLost = true;
+          lensGL.texReady = false;
+        }
+      });
+      activeCanvas.addEventListener('webglcontextrestored', () => {
+        lensGL = initLensContext();
+        srcTrackW = 0;
+      });
+    }
+    return lensGL;
   }
 
   function uploadSourceTexture() {
@@ -943,7 +959,8 @@ export function createDropletLensRenderer({
   }
 
   function render({ curW, curH, cx, cy, swell }) {
-    if (!lensGL || lensGL.contextLost || curW <= 0 || curH <= 0) return;
+    const ctxObj = ensureLensContext();
+    if (!ctxObj || ctxObj.contextLost || curW <= 0 || curH <= 0) return;
     if (!rebuildSourceTexture(false)) return;
 
     const palette = getPalette();
@@ -1130,10 +1147,12 @@ export function createDropletLensRenderer({
 
   return {
     warmup() {
+      if (!ensureLensContext()) return;
       rebuildSourceTexture(false);
     },
     invalidate() {
       srcTrackW = 0;
+      cachedCssActiveFg.clear();
     },
     render,
   };

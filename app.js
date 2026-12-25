@@ -314,12 +314,41 @@ function formatMonthPillLabel(monthKey) {
 
 
 
+const transientClassTimers = new WeakMap();
+
+function scheduleTransientRemoval(el, className, durationMs) {
+  let map = transientClassTimers.get(el);
+  if (!map) {
+    map = new Map();
+    transientClassTimers.set(el, map);
+  }
+  const prev = map.get(className);
+  if (prev) window.clearTimeout(prev);
+  const tid = window.setTimeout(() => {
+    el.classList.remove(className);
+    map.delete(className);
+  }, durationMs);
+  map.set(className, tid);
+}
+
 function triggerTransientClass(el, className, durationMs = 340) {
   if (!el || prefersReducedMotion()) return;
   el.classList.remove(className);
   void el.offsetWidth;
   el.classList.add(className);
-  window.setTimeout(() => el.classList.remove(className), durationMs);
+  scheduleTransientRemoval(el, className, durationMs);
+}
+
+function triggerTransientClasses(elements, className, durationMs = 340) {
+  if (prefersReducedMotion()) return;
+  const list = (Array.isArray(elements) ? elements : []).filter(Boolean);
+  if (list.length === 0) return;
+  for (const el of list) el.classList.remove(className);
+  void list[0].offsetWidth;
+  for (const el of list) {
+    el.classList.add(className);
+    scheduleTransientRemoval(el, className, durationMs);
+  }
 }
 
 
@@ -1166,6 +1195,7 @@ function initBrowserApp() {
     }
 
     const categoryVisuals = store.getCatalogs().categoryVisuals;
+    const frag = typeof document.createDocumentFragment === 'function' ? document.createDocumentFragment() : null;
 
     groups.forEach((group, groupIndex) => {
       const section = createEl('section', `day-group${animateStagger ? ' is-entering' : ''}`);
@@ -1363,8 +1393,10 @@ function initBrowserApp() {
         card.appendChild(wrap);
       }
       section.appendChild(card);
-      container.appendChild(section);
+      if (frag) frag.appendChild(section);
+      else container.appendChild(section);
     });
+    if (frag) container.replaceChildren(frag);
   }
 
   const ANALYTICS_DIM_SVGS = {
@@ -1905,6 +1937,29 @@ function initBrowserApp() {
     els.ledgerPopover.appendChild(manageBtn);
   }
 
+  function renderLedgerPaceBadge(view) {
+    if (!els.ledgerPaceBadge) return;
+    if (state.privacy.hideExpense) {
+      els.ledgerPaceBadge.hidden = true;
+      return;
+    }
+    const prevMonth = shiftYearMonth(state.selectedMonth, -1);
+    const prevView = store.getMonthView(prevMonth, state.activeLedger);
+    const cmp = computeLedgerPeriodComparison({
+      selectedMonth: state.selectedMonth,
+      currentTransactions: view.transactions,
+      prevTransactions: prevView.transactions,
+      todayIso: formatLocalDate(new Date()),
+    });
+    if (cmp.hasComparison) {
+      els.ledgerPaceBadge.hidden = false;
+      els.ledgerPaceBadge.textContent = cmp.label;
+      els.ledgerPaceBadge.className = `ledger-pace-badge tabular is-${cmp.trend}`;
+    } else {
+      els.ledgerPaceBadge.hidden = true;
+    }
+  }
+
   function flushDirtyPages(targets = MAIN_TABS, cachedView = null) {
     const list = Array.isArray(targets) ? targets : [targets];
     const needLedger = list.includes('ledger') && state.dirtyPages.ledger;
@@ -1914,6 +1969,8 @@ function initBrowserApp() {
     const view = cachedView || store.getMonthView(state.selectedMonth, state.activeLedger);
     if (needLedger) {
       state.dirtyPages.ledger = false;
+      renderLedgerPaceBadge(view);
+      renderLedgerBudgetStrip(view, { animate: false });
       renderTxGroupList(
         els.txGroups,
         view.transactions,
@@ -1972,35 +2029,18 @@ function initBrowserApp() {
     }
     els.summaryBalance.classList.toggle('is-negative', !balanceHidden && view.balance < 0);
 
-    if (els.ledgerPaceBadge) {
-      if (state.privacy.hideExpense) {
-        els.ledgerPaceBadge.hidden = true;
-      } else {
-        const prevMonth = shiftYearMonth(state.selectedMonth, -1);
-        const prevView = store.getMonthView(prevMonth, state.activeLedger);
-        const cmp = computeLedgerPeriodComparison({
-          selectedMonth: state.selectedMonth,
-          currentTransactions: view.transactions,
-          prevTransactions: prevView.transactions,
-          todayIso: formatLocalDate(new Date()),
-        });
-        if (cmp.hasComparison) {
-          els.ledgerPaceBadge.hidden = false;
-          els.ledgerPaceBadge.textContent = cmp.label;
-          els.ledgerPaceBadge.className = `ledger-pace-badge tabular is-${cmp.trend}`;
-        } else {
-          els.ledgerPaceBadge.hidden = true;
-        }
-      }
+    function refreshVisibleLedgerExtras(currentView, animateStrip) {
+      renderLedgerPaceBadge(currentView);
+      renderLedgerBudgetStrip(currentView, { animate: animateStrip });
     }
 
     renderStatusBanner(view);
     updateStatusIndicators();
 
-    renderLedgerBudgetStrip(view, { animate: animateCurrency || animateDirection !== 0 });
     // 僅立即重繪目前可見分頁，其餘分頁標記為 dirty，於切頁或滑動時按需更新
     if (state.activeTab === 'ledger') {
       state.dirtyPages.ledger = false;
+      refreshVisibleLedgerExtras(view, animateCurrency || animateDirection !== 0);
       renderTxGroupList(
         els.txGroups,
         view.transactions,
@@ -2027,13 +2067,13 @@ function initBrowserApp() {
 
     if (animateDirection !== 0) {
       const dirCls = animateDirection > 0 ? 'slide-from-right' : 'slide-from-left';
-      triggerTransientClass(els.ledgerSummaryStrip, dirCls, 300);
-      triggerTransientClass(els.txGroups, dirCls, 300);
-      triggerTransientClass(els.analyticsKpiGrid, dirCls, 300);
-      triggerTransientClass(els.analyticsCard, dirCls, 300);
-      triggerTransientClass(els.analyticsTimeCard, dirCls, 300);
-      triggerTransientClass(els.budgetHeroBody, dirCls, 300);
-      triggerTransientClass(els.budgetCatList, dirCls, 300);
+      const targets =
+        state.activeTab === 'ledger'
+          ? [els.ledgerSummaryStrip, els.txGroups]
+          : state.activeTab === 'analytics'
+          ? [els.analyticsKpiGrid, els.analyticsCard, els.analyticsTimeCard]
+          : [els.budgetHeroBody, els.budgetCatList];
+      triggerTransientClasses(targets, dirCls, 300);
     }
     if (revealDonut) {
       triggerTransientClass(els.donutSvg, 'is-revealing', 520);
@@ -2065,10 +2105,20 @@ function initBrowserApp() {
     getActiveTheme,
   });
 
+  let cachedDropletTrackW = 0;
+  let cachedDropletTrackH = 0;
+
+  function refreshDropletTrackMetrics() {
+    if (!els.glassTabs) return;
+    cachedDropletTrackW = els.glassTabs.clientWidth || 220;
+    cachedDropletTrackH = Math.max(40, els.glassTabs.clientHeight || 58);
+  }
+
   function paintDroplet() {
     if (!els.glassTabs || !els.glassTabLens) return;
-    const trackW = els.glassTabs.clientWidth || 220;
-    const trackH = Math.max(40, els.glassTabs.clientHeight || 58);
+    if (!cachedDropletTrackW || !cachedDropletTrackH) refreshDropletTrackMetrics();
+    const trackW = cachedDropletTrackW || 220;
+    const trackH = cachedDropletTrackH || 58;
     const v = computeDropletVisualState({
       x: dropletPhys.x,
       swell: dropletPhys.swell,
@@ -2232,7 +2282,13 @@ function initBrowserApp() {
     if (state.activeTab !== 'ledger' && state.batchMode) {
       exitBatchMode();
     }
-    flushDirtyPages(state.activeTab);
+    const willForceTabRender =
+      (target === 1 && prevPage !== 1) || (target === 2 && prevPage !== 2);
+    if (willForceTabRender) {
+      state.dirtyPages[state.activeTab] = false;
+    } else {
+      flushDirtyPages(state.activeTab);
+    }
     if (els.glassTabs) {
       els.glassTabs.dataset.active = String(target);
     }
@@ -2674,7 +2730,9 @@ function initBrowserApp() {
           }
         }
         lockedHorizontal = true;
-        flushDirtyPages(MAIN_TABS);
+        const adjIdx = dx < 0 ? state.currentPage + 1 : state.currentPage - 1;
+        const adjTab = MAIN_TABS[adjIdx];
+        if (adjTab) flushDirtyPages(adjTab);
         if (typeof els.pagerViewport.setPointerCapture === 'function') {
           try {
             els.pagerViewport.setPointerCapture(e.pointerId);
@@ -5156,19 +5214,30 @@ function initBrowserApp() {
     });
   }
 
+  let resizeRaf = 0;
   window.addEventListener('resize', () => {
-    if (lensRenderer) {
-      lensRenderer.invalidate();
-      lensRenderer.warmup();
+    if (resizeRaf) return;
+    const runResize = () => {
+      resizeRaf = 0;
+      refreshDropletTrackMetrics();
+      if (lensRenderer) {
+        lensRenderer.invalidate();
+        if (getActiveTheme() === 'glass-flat') lensRenderer.warmup();
+      }
+      paintDroplet();
+    };
+    if (typeof window.requestAnimationFrame === 'function') {
+      resizeRaf = window.requestAnimationFrame(runResize);
+    } else {
+      runResize();
     }
-    paintDroplet();
   });
   if (typeof window.matchMedia === 'function') {
     const darkMq = window.matchMedia('(prefers-color-scheme: dark)');
     const onThemeChange = () => {
       if (lensRenderer) {
         lensRenderer.invalidate();
-        lensRenderer.warmup();
+        if (getActiveTheme() === 'glass-flat') lensRenderer.warmup();
       }
       paintDroplet();
     };
@@ -5251,7 +5320,11 @@ function initBrowserApp() {
       showToast(`已更新至 v${APP_VERSION}`, { duration: 3000 });
     }, 650);
   }
-  if (lensRenderer && typeof window.requestAnimationFrame === 'function') {
+  if (
+    lensRenderer &&
+    getActiveTheme() === 'glass-flat' &&
+    typeof window.requestAnimationFrame === 'function'
+  ) {
     window.requestAnimationFrame(() => lensRenderer.warmup());
   }
 

@@ -151,6 +151,11 @@ textarea::placeholder {
   opacity: 1;
 }
 
+:where(button, [role="button"], input, textarea, a):focus-visible {
+  outline: 2px solid var(--blue-text, var(--blue));
+  outline-offset: 2px;
+}
+
 *::-webkit-scrollbar {
   display: none;
 }
@@ -278,7 +283,6 @@ button:active:not(:disabled) {
   width: 100%;
   height: 100%;
   opacity: var(--wave-opacity);
-  animation: waveDrift 18s ease-in-out infinite alternate;
 }
 
 .obsidian-silk-grain {
@@ -290,10 +294,6 @@ button:active:not(:disabled) {
   background-size: 120px 120px;
 }
 
-@keyframes waveDrift {
-  0% { transform: translate3d(-8px, 0, 0) scale(1.02); }
-  100% { transform: translate3d(12px, -16px, 0) scale(1.06); }
-}
 
 /* Status-Bar Safe Luminance & Progressive Header Blur Curtain */
 .status-safe-curtain {
@@ -352,12 +352,12 @@ button:active:not(:disabled) {
   overflow: clip;
   transform-origin: center top;
   transition: transform 320ms var(--spring-glass), border-radius 320ms var(--spring-glass);
-  will-change: transform;
 }
 
 .app-stage.is-sheet-open {
   transform: scale(0.945) translate3d(0, 8px, 0);
   border-radius: 26px;
+  will-change: transform;
 }
 
 /* Liquid Glass Pill Helper */
@@ -666,6 +666,10 @@ button:active:not(:disabled) {
   .ledger-option-btn:hover {
     background: var(--bg-grouped);
   }
+}
+
+.ledger-option-btn:active {
+  background: var(--bg-tertiary);
 }
 
 .ledger-option-btn.is-active {
@@ -1076,8 +1080,11 @@ button:active:not(:disabled) {
   justify-content: center;
   color: #FFFFFF;
   transform-origin: center;
-  will-change: transform, width;
   transition: transform 260ms var(--spring-glass), width 260ms var(--spring-glass);
+}
+
+.tx-swipe-wrap.is-swiping .tx-swipe-circle {
+  will-change: transform, width;
 }
 
 .tx-swipe-wrap.is-swiping .tx-swipe-btn,
@@ -2853,6 +2860,11 @@ button:active:not(:disabled) {
   touch-action: pan-y;
 }
 
+.sheet-cat-grid.has-more-rows {
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 calc(100% - 14px), transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 calc(100% - 14px), transparent 100%);
+}
+
 .sheet-cat-grid::-webkit-scrollbar {
   display: none;
 }
@@ -2911,6 +2923,8 @@ button:active:not(:disabled) {
 .pill-row {
   flex-shrink: 0;
   display: flex;
+  -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 calc(100% - 14px), transparent 100%);
+  mask-image: linear-gradient(90deg, #000 0%, #000 calc(100% - 14px), transparent 100%);
   flex-wrap: nowrap;
   gap: 5px;
   width: 100%;
@@ -5113,6 +5127,8 @@ button:active:not(:disabled) {
 .note-history-chips {
   display: flex;
   flex-wrap: wrap;
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 calc(100% - 10px), transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 calc(100% - 10px), transparent 100%);
   align-items: center;
   gap: 6px;
   max-height: 112px;
@@ -5238,6 +5254,8 @@ button:active:not(:disabled) {
 .cal-year-list {
   position: relative;
   height: 100%;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 12%, #000 88%, transparent 100%);
+  mask-image: linear-gradient(180deg, transparent 0%, #000 12%, #000 88%, transparent 100%);
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -5379,6 +5397,10 @@ button:active:not(:disabled) {
   align-items: center;
   justify-content: center;
   font-variant-numeric: tabular-nums;
+}
+
+.cal-day-btn:active:not(.is-selected) {
+  background: var(--bg-tertiary);
 }
 
 .cal-day-btn.is-outside {
@@ -6469,6 +6491,15 @@ html[data-theme="glass-flat"] .analytics-card.lg-glass,
 html[data-theme="glass-flat"] .quick-templates-popover.lg-glass,
 html[data-theme="glass-flat"] .cat-vis-panel.lg-glass {
   border: 0;
+}
+
+html[data-theme="glass-flat"] .tx-swipe-wrap:not(.is-swiping):not(.is-open) .tx-row-fg:active {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+html[data-theme="glass-flat"] .k-btn:active:not(:disabled) {
+  transform: scale(0.95);
+  filter: brightness(1.28);
 }
 
 /* ===== F7: Ledger Multi-Select Batch Operations ===== */

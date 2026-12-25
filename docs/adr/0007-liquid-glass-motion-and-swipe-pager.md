@@ -24,3 +24,9 @@ status: accepted
 
 - 所有手勢與材質皆採純 CSS + Vanilla JS 實作，維持零外部套件與 100% 離線可用。
 - `gas/Code.gs` 與離線佇列邏輯零更動。
+
+## v0.15.7.0 修訂補充
+
+- **靜態銀絲光影（Q3）**：`glass-flat` 的 `.canvas-wave-svg` 保留銀絲波浪與細顆粒質感，但停用 18 秒無限 `waveDrift` 位移動畫，避免背後多層 `backdrop-filter` 在行動裝置持續 60fps 重算造成耗電發熱。
+- **延遲 WebGL 與動態 GPU 圖層**：`createDropletLensRenderer` 改於 `glass-flat` 主題啟用時才延遲建立 WebGL context（`paper-light` / `paper-dark` 零 WebGL 開銷）；移除 `.app-stage` 與 `.tx-swipe-circle` 的永久 `will-change`，改於開啟彈窗／拖曳滑動期間按需啟用。
+

@@ -6941,6 +6941,89 @@ test('U4: saveQuickTemplate enforces 12-item cap, allows in-place update at cap,
   assert.equal(after[1], before[0]);
 });
 
+test('P4: searchView.setSearchQuery renders search results only once per query', async () => {
+  const { createSearchView } = await import('../src/views/search-view.js');
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage });
+  store.addTransaction({
+    date: '2026-12-20',
+    type: '支出',
+    category: '飲食',
+    amount: 120,
+    merchant: '拉麵店',
+    paymentMethod: '現金',
+    note: '',
+  });
+  let renderCount = 0;
+  const origAppend = () => {};
+  const listEl = createMockDomElement('div');
+  const state = {
+    activeLedger: MASTER_LEDGER_NAME,
+    searchQuery: '',
+    searchType: 'all',
+    searchLedgerScope: 'current',
+    searchCloudRows: null,
+    searchCloudQuery: '',
+    searchCloudStatus: 'idle',
+    searchCloudTruncated: false,
+    searchDebounceTimer: null,
+    searchRequestSeq: 0,
+  };
+  const els = {
+    searchInput: createMockDomElement('input'),
+    searchModal: createMockDomElement('div'),
+    searchResultsList: listEl,
+    searchQuickSection: createMockDomElement('div'),
+    searchSummaryBar: createMockDomElement('div'),
+    searchCloudStatus: createMockDomElement('span'),
+    searchClearBtn: createMockDomElement('button'),
+  };
+  els.searchModal.hidden = false;
+  const searchView = createSearchView({
+    store,
+    syncEngine: { searchCloud: async () => ({ ok: true, transactions: [] }) },
+    state,
+    els,
+    helpers: {
+      createEl: (t, c, x) => createMockDomElement(t, c, x),
+      formatExpenseAmount: (n) => `-${n}`,
+      formatIncomeAmount: (n) => `+${n}`,
+      renderTxGroupList: () => {
+        renderCount += 1;
+        origAppend();
+      },
+    },
+    actions: {
+      closeAllOpenSwipeRows: () => {},
+      closeLedgerPopover: () => {},
+      setStageDepth: () => {},
+      changeMonth: () => {},
+      goToPage: () => {},
+      renderAll: () => {},
+    },
+  });
+  const origNav = globalThis.navigator;
+  const origWin = globalThis.window;
+  try {
+    globalThis.window = {
+      setTimeout: (...args) => setTimeout(...args),
+      clearTimeout: (...args) => clearTimeout(...args),
+    };
+    Object.defineProperty(globalThis, 'navigator', {
+      value: { onLine: false },
+      configurable: true,
+    });
+    searchView.setQuery('拉麵');
+    assert.equal(renderCount, 1);
+  } finally {
+    if (origWin === undefined) delete globalThis.window;
+    else globalThis.window = origWin;
+    if (origNav === undefined) delete globalThis.navigator;
+    else Object.defineProperty(globalThis, 'navigator', { value: origNav, configurable: true });
+  }
+});
+
+
 
 
 

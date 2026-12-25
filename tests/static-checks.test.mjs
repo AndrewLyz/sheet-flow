@@ -1015,5 +1015,27 @@ test('Wave 1 (v0.15.7.0): ledger outside-tap shield, touch target spacing, gestu
   assert.ok(css.includes('.note-editor-card') && css.includes('max-height: calc(100dvh - var(--safe-top) - 36px)'));
 });
 
+test('Wave 2 (v0.15.7.0): static wave power saving, scoped will-change, scroll fades, and focus-visible', () => {
+  const css = readText('styles.css');
+  assert.equal(css.includes('waveDrift'), false, 'Infinite waveDrift animation must be removed for GPU power safety');
+  assert.ok(css.includes(':focus-visible'));
+  assert.ok(css.includes('.sheet-cat-grid.has-more-rows'));
+  const appStageMatch = css.match(/\.app-stage\s*\{([^}]*)\}/);
+  assert.ok(appStageMatch, '.app-stage rule missing');
+  assert.equal(
+    appStageMatch[1].includes('will-change:'),
+    false,
+    '.app-stage base rule must not carry permanent will-change: transform',
+  );
+  const swipeCircleMatch = css.match(/\.tx-swipe-circle\s*\{([^}]*)\}/);
+  assert.ok(swipeCircleMatch, '.tx-swipe-circle rule missing');
+  assert.equal(
+    swipeCircleMatch[1].includes('will-change:'),
+    false,
+    '.tx-swipe-circle base rule must not carry permanent will-change',
+  );
+});
+
+
 
 
