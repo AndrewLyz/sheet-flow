@@ -29,6 +29,8 @@ import {
   validateTransactionFields,
   validateGasUrl,
   STORAGE_KEYS,
+  MAX_CATALOG_MERCHANTS,
+  MAX_HIDDEN_MERCHANTS,
   sanitizeOptionalList,
   sanitizeMerchantNotesMap,
   sanitizeCategoryVisualsMap,
@@ -180,6 +182,7 @@ export function createLedgerStore({
           quickTemplates: [],
           categoryVisuals: {},
           updatedAt: '',
+          syncedUpdatedAt: '',
           dirty: false,
         }
       : {
@@ -188,8 +191,8 @@ export function createLedgerStore({
           expenseCategories: sanitizeCatalogList(raw.expenseCategories, EXPENSE_CATEGORIES),
           incomeCategories: sanitizeCatalogList(raw.incomeCategories, INCOME_CATEGORIES),
           paymentMethods: sanitizeCatalogList(raw.paymentMethods, PAYMENT_METHODS),
-          merchants: sanitizeOptionalList(raw.merchants, 60),
-          hiddenMerchants: sanitizeOptionalList(raw.hiddenMerchants, 60),
+          merchants: sanitizeOptionalList(raw.merchants, 60, MAX_CATALOG_MERCHANTS),
+          hiddenMerchants: sanitizeOptionalList(raw.hiddenMerchants, 60, MAX_HIDDEN_MERCHANTS),
           merchantNotes: sanitizeMerchantNotesMap(raw.merchantNotes),
           hiddenMerchantNotes: sanitizeMerchantNotesMap(raw.hiddenMerchantNotes),
           recurringRules: sanitizeRecurringRules(raw.recurringRules),
@@ -198,6 +201,12 @@ export function createLedgerStore({
           quickTemplates: sanitizeQuickTemplates(raw.quickTemplates),
           categoryVisuals: sanitizeCategoryVisualsMap(raw.categoryVisuals),
           updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
+          syncedUpdatedAt:
+            typeof raw.syncedUpdatedAt === 'string'
+              ? raw.syncedUpdatedAt
+              : !raw.dirty && typeof raw.updatedAt === 'string'
+              ? raw.updatedAt
+              : '',
           dirty: Boolean(raw.dirty),
         };
     cachedCatalogsRaw = rawStr;
@@ -210,6 +219,12 @@ export function createLedgerStore({
   }
 
   function saveCatalogsState(next) {
+    const prevSynced =
+      typeof next.syncedUpdatedAt === 'string'
+        ? next.syncedUpdatedAt
+        : cachedCatalogsObj && typeof cachedCatalogsObj.syncedUpdatedAt === 'string'
+        ? cachedCatalogsObj.syncedUpdatedAt
+        : readCatalogsCached().syncedUpdatedAt || '';
     const ledgers = sanitizeLedgersList(next.ledgers);
     const normalized = {
       ledgers,
@@ -217,8 +232,8 @@ export function createLedgerStore({
       expenseCategories: [...next.expenseCategories],
       incomeCategories: [...next.incomeCategories],
       paymentMethods: [...next.paymentMethods],
-      merchants: sanitizeOptionalList(next.merchants, 60),
-      hiddenMerchants: sanitizeOptionalList(next.hiddenMerchants, 60),
+      merchants: sanitizeOptionalList(next.merchants, 60, MAX_CATALOG_MERCHANTS),
+      hiddenMerchants: sanitizeOptionalList(next.hiddenMerchants, 60, MAX_HIDDEN_MERCHANTS),
       merchantNotes: sanitizeMerchantNotesMap(next.merchantNotes),
       hiddenMerchantNotes: sanitizeMerchantNotesMap(next.hiddenMerchantNotes),
       recurringRules: sanitizeRecurringRules(next.recurringRules),
@@ -227,6 +242,7 @@ export function createLedgerStore({
       quickTemplates: sanitizeQuickTemplates(next.quickTemplates),
       categoryVisuals: sanitizeCategoryVisualsMap(next.categoryVisuals),
       updatedAt: typeof next.updatedAt === 'string' ? next.updatedAt : '',
+      syncedUpdatedAt: prevSynced,
       dirty: Boolean(next.dirty),
     };
     cachedCatalogsRaw = null;
@@ -244,14 +260,20 @@ export function createLedgerStore({
     const raw = readJson(storage, STORAGE_KEYS.renames, []);
     const normalized = !Array.isArray(raw)
       ? []
-      : raw.filter(
-          (r) =>
-            isPlainObject(r) &&
-            typeof r.id === 'string' &&
-            typeof r.kind === 'string' &&
-            typeof r.oldName === 'string' &&
-            typeof r.newName === 'string',
-        );
+      : raw
+          .filter(
+            (r) =>
+              isPlainObject(r) &&
+              typeof r.id === 'string' &&
+              typeof r.kind === 'string' &&
+              typeof r.oldName === 'string' &&
+              typeof r.newName === 'string',
+          )
+          .map((r) => ({
+            ...r,
+            status: r.status === 'failed' ? 'failed' : 'pending',
+            lastError: typeof r.lastError === 'string' ? r.lastError : '',
+          }));
     cachedRenamesRaw = rawStr;
     cachedRenamesArr = normalized;
     return normalized.map((item) => ({ ...item }));
@@ -270,9 +292,27 @@ export function createLedgerStore({
       kind,
       oldName,
       newName,
+      status: 'pending',
+      lastError: '',
       createdAt: clock(),
     });
     writePendingRenames(list);
+  }
+
+  function markPendingRenameFailed(id, message) {
+    const next = getPendingRenames().map((item) =>
+      item.id === id
+        ? { ...item, status: 'failed', lastError: String(message || '更名同步失敗') }
+        : item,
+    );
+    writePendingRenames(next);
+  }
+
+  function retryPendingRename(id) {
+    const next = getPendingRenames().map((item) =>
+      item.id === id ? { ...item, status: 'pending', lastError: '' } : item,
+    );
+    writePendingRenames(next);
   }
 
   function removePendingRename(id) {
@@ -626,10 +666,10 @@ export function createLedgerStore({
         ? sanitizeCatalogList(remote.paymentMethods, PAYMENT_METHODS)
         : local.paymentMethods,
       merchants: Array.isArray(remote.merchants)
-        ? sanitizeOptionalList(remote.merchants, 60)
+        ? sanitizeOptionalList(remote.merchants, 60, MAX_CATALOG_MERCHANTS)
         : local.merchants,
       hiddenMerchants: Array.isArray(remote.hiddenMerchants)
-        ? sanitizeOptionalList(remote.hiddenMerchants, 60)
+        ? sanitizeOptionalList(remote.hiddenMerchants, 60, MAX_HIDDEN_MERCHANTS)
         : local.hiddenMerchants,
       merchantNotes: isPlainObject(remote.merchantNotes)
         ? sanitizeMerchantNotesMap(remote.merchantNotes)
@@ -656,6 +696,7 @@ export function createLedgerStore({
         ? sanitizeCategoryVisualsMap(remote.categoryVisuals)
         : local.categoryVisuals,
       updatedAt: remoteUpdatedAt || local.updatedAt,
+      syncedUpdatedAt: remoteUpdatedAt || local.syncedUpdatedAt || local.updatedAt,
       dirty: false,
     };
     return saveCatalogsState(merged);
@@ -672,6 +713,7 @@ export function createLedgerStore({
     }
     catalogs.dirty = false;
     if (updatedAt) catalogs.updatedAt = String(updatedAt);
+    catalogs.syncedUpdatedAt = catalogs.updatedAt;
     return saveCatalogsState(catalogs);
   }
 
@@ -2412,6 +2454,8 @@ export function createLedgerStore({
     searchLocalTransactions,
     mergeCloudSearchResults,
     getPendingRenames,
+    markPendingRenameFailed,
+    retryPendingRename,
     removePendingRename,
     getQueue,
     addTransaction,

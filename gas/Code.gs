@@ -17,6 +17,12 @@ const DEFAULT_TOKEN_PLACEHOLDER = 'REPLACE_WITH_YOUR_SECRET_TOKEN';
 const API_TOKEN = 'REPLACE_WITH_YOUR_SECRET_TOKEN';
 const TX_CACHE_VER_KEY = 'sf_tx_ver';
 const SETTINGS_CACHE_KEY = 'sf_settings_v1';
+const SETTINGS_CACHE_VER_KEY = 'sf_settings_ver';
+const SETTINGS_MAX_CELL_CHARS = 49500;
+const MAX_CATALOG_MERCHANTS = 400;
+const MAX_HIDDEN_MERCHANTS = 300;
+const MAX_MERCHANT_NOTE_KEYS = 250;
+const MAX_NOTES_PER_MERCHANT = 30;
 const TX_CACHE_TTL_SECONDS = 300;
 const TX_CACHE_CHUNK_BYTES = 85000;
 const TX_CACHE_MAX_CHUNKS = 12;
@@ -33,16 +39,28 @@ function splitUtf8Chunks_(str, maxBytes) {
   let approxChars = Math.max(1000, Math.floor(maxBytes / 3));
   while (idx < len) {
     let end = Math.min(len, idx + approxChars);
+    if (end < len && end > idx + 1) {
+      const hi = str.charCodeAt(end - 1);
+      if (hi >= 0xD800 && hi <= 0xDBFF) end -= 1;
+    }
     let part = str.slice(idx, end);
     let bytes = getUtf8ByteLength_(part);
     while (bytes > maxBytes && end > idx + 1) {
       const shrink = Math.max(1, Math.floor((end - idx) * (maxBytes / bytes) * 0.9));
       end = idx + shrink;
+      if (end < len && end > idx + 1) {
+        const hi = str.charCodeAt(end - 1);
+        if (hi >= 0xD800 && hi <= 0xDBFF) end -= 1;
+      }
       part = str.slice(idx, end);
       bytes = getUtf8ByteLength_(part);
     }
     if (bytes === 0 && end === idx) {
       end = idx + 1;
+      if (end < len) {
+        const hi = str.charCodeAt(end - 1);
+        if (hi >= 0xD800 && hi <= 0xDBFF) end += 1;
+      }
       part = str.slice(idx, end);
     }
     chunks.push(part);
@@ -107,21 +125,54 @@ function removeChunkedCache_(cache, key) {
   cache.remove(key);
 }
 
+function getSettingsCacheVersion_() {
+  try {
+    const cache = CacheService.getScriptCache();
+    let ver = cache.get(SETTINGS_CACHE_VER_KEY);
+    if (!ver) {
+      ver = String(Date.now()) + '_' + Math.floor(Math.random() * 1000000);
+      cache.put(SETTINGS_CACHE_VER_KEY, ver, 21600);
+    }
+    return ver;
+  } catch (_) {
+    return '';
+  }
+}
+
+function bumpSettingsCacheVersion_() {
+  try {
+    const cache = CacheService.getScriptCache();
+    cache.put(
+      SETTINGS_CACHE_VER_KEY,
+      String(Date.now()) + '_' + Math.floor(Math.random() * 1000000),
+      21600,
+    );
+  } catch (_) {}
+}
+
 function readCachedSettingsCatalogs_() {
   try {
+    const currentVer = getSettingsCacheVersion_();
     const raw = getChunkedCache_(CacheService.getScriptCache(), SETTINGS_CACHE_KEY);
     if (!raw) return undefined;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || !('found' in parsed)) return undefined;
+    if (currentVer && parsed.ver !== currentVer) return undefined;
     return parsed.found ? parsed.data : null;
   } catch (_) {
     return undefined;
   }
 }
 
-function writeCachedSettingsCatalogs_(catalogs) {
+function writeCachedSettingsCatalogs_(catalogs, expectedVer) {
   try {
-    const json = JSON.stringify({ found: catalogs !== null, data: catalogs });
+    const currentVer = getSettingsCacheVersion_();
+    if (expectedVer && currentVer && currentVer !== expectedVer) return;
+    const json = JSON.stringify({
+      found: catalogs !== null,
+      data: catalogs,
+      ver: expectedVer || currentVer || '',
+    });
     putChunkedCache_(CacheService.getScriptCache(), SETTINGS_CACHE_KEY, json, TX_CACHE_TTL_SECONDS);
   } catch (_) {}
 }
@@ -137,7 +188,7 @@ function getTxCacheVersion_() {
     const cache = CacheService.getScriptCache();
     let ver = cache.get(TX_CACHE_VER_KEY);
     if (!ver) {
-      ver = String(Date.now());
+      ver = String(Date.now()) + '_' + Math.floor(Math.random() * 1000000);
       cache.put(TX_CACHE_VER_KEY, ver, 21600);
     }
     return ver;
@@ -149,7 +200,11 @@ function getTxCacheVersion_() {
 function bumpTxCacheVersion_() {
   try {
     const cache = CacheService.getScriptCache();
-    cache.put(TX_CACHE_VER_KEY, String(Date.now()), 21600);
+    cache.put(
+      TX_CACHE_VER_KEY,
+      String(Date.now()) + '_' + Math.floor(Math.random() * 1000000),
+      21600,
+    );
   } catch (_) {}
 }
 
@@ -166,10 +221,11 @@ function readCachedTransactionsByPrefix_(datePrefix) {
   }
 }
 
-function writeCachedTransactionsByPrefix_(datePrefix, list) {
+function writeCachedTransactionsByPrefix_(datePrefix, list, expectedVer) {
   try {
     const ver = getTxCacheVersion_();
     if (!ver || !Array.isArray(list)) return;
+    if (expectedVer && ver !== expectedVer) return;
     const json = JSON.stringify(list);
     putChunkedCache_(
       CacheService.getScriptCache(),
@@ -235,7 +291,7 @@ function doGet(e) {
       const transactions =
         cachedTx !== null
           ? cachedTx
-          : readMonthTransactions_(ensureTransactionsSheet_(), month);
+          : readMonthTransactions_(ensureTransactionsSheet_(), month, { skipCache: true });
       return jsonResponse_({
         ok: true,
         action: 'list',
@@ -259,7 +315,7 @@ function doGet(e) {
       const transactions =
         cachedTx !== null
           ? cachedTx
-          : readYearTransactions_(ensureTransactionsSheet_(), year);
+          : readYearTransactions_(ensureTransactionsSheet_(), year, { skipCache: true });
       return jsonResponse_({
         ok: true,
         action: 'listYear',
@@ -361,10 +417,15 @@ function doPost(e) {
   }
 
   try {
-    const sheet = ensureTransactionsSheet_();
     const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone() || 'Asia/Taipei';
     const syncTime = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd HH:mm:ss');
     const action = String((payload && payload.action) || '').trim();
+
+    if (action === 'saveSettings') {
+      return jsonResponse_(handleSaveSettings_(payload, syncTime));
+    }
+
+    const sheet = ensureTransactionsSheet_();
 
     if (action === 'update') {
       return jsonResponse_(handleUpdate_(sheet, payload, syncTime));
@@ -376,10 +437,6 @@ function doPost(e) {
 
     if (action === 'batchMutations') {
       return jsonResponse_(handleBatchMutations_(sheet, payload, syncTime));
-    }
-
-    if (action === 'saveSettings') {
-      return jsonResponse_(handleSaveSettings_(payload, syncTime));
     }
 
     if (action === 'bulkRename') {
@@ -609,9 +666,14 @@ function handleBulkRename_(sheet, payload, syncTime) {
     }
 
     if (updatedCount > 0) {
-      sheet.getRange(2, targetCol, numRows, 1).setValues(colOut);
-      sheet.getRange(2, 8, numRows, 1).setValues(syncOut);
-      bumpTxCacheVersion_();
+      let wroteAny = false;
+      try {
+        wroteAny = true;
+        sheet.getRange(2, targetCol, numRows, 1).setValues(colOut);
+        sheet.getRange(2, 8, numRows, 1).setValues(syncOut);
+      } finally {
+        if (wroteAny) bumpTxCacheVersion_();
+      }
     }
   }
 
@@ -676,52 +738,65 @@ function handleBatchMutations_(sheet, payload, syncTime) {
     }
   }
 
-  for (var u = 0; u < updates.length; u++) {
-    const tx = updates[u] || {};
-    const id = String(tx.id || '').trim();
-    const amount = parseNonNegativeAmount_(tx.amount);
-    if (!id || amount < 0) {
-      if (id) invalidIds.push(id);
-      continue;
+  let anyMutated = false;
+  try {
+    for (var u = 0; u < updates.length; u++) {
+      const tx = updates[u] || {};
+      const id = String(tx.id || '').trim();
+      const amount = parseNonNegativeAmount_(tx.amount);
+      if (!id || amount < 0) {
+        if (id) invalidIds.push(id);
+        continue;
+      }
+      const targetRow = rowById[id] || rowById[sanitizeCell_(id)] || -1;
+      if (targetRow === -1) {
+        notFoundUpdateIds.push(id);
+        continue;
+      }
+      anyMutated = true;
+      sheet.getRange(targetRow, 2, 1, HEADERS.length - 1).setValues([
+        buildTransactionRowCells_(tx, amount, syncTime),
+      ]);
+      updatedIds.push(id);
     }
-    const targetRow = rowById[id] || rowById[sanitizeCell_(id)] || -1;
-    if (targetRow === -1) {
-      notFoundUpdateIds.push(id);
-      continue;
-    }
-    sheet.getRange(targetRow, 2, 1, HEADERS.length - 1).setValues([
-      buildTransactionRowCells_(tx, amount, syncTime),
-    ]);
-    updatedIds.push(id);
-  }
 
-  const rowsToDelete = [];
-  const seenDeleteRows = {};
-  for (var d = 0; d < deleteIds.length; d++) {
-    const delId = String(deleteIds[d] || '').trim();
-    if (!delId) continue;
-    const delRow = rowById[delId] || rowById[sanitizeCell_(delId)] || -1;
-    if (delRow === -1) {
-      notFoundDeleteIds.push(delId);
-      continue;
+    const rowsToDelete = [];
+    const seenDeleteRows = {};
+    for (var d = 0; d < deleteIds.length; d++) {
+      const delId = String(deleteIds[d] || '').trim();
+      if (!delId) continue;
+      const delRow = rowById[delId] || rowById[sanitizeCell_(delId)] || -1;
+      if (delRow === -1) {
+        notFoundDeleteIds.push(delId);
+        continue;
+      }
+      deletedIds.push(delId);
+      if (!seenDeleteRows[delRow]) {
+        seenDeleteRows[delRow] = true;
+        rowsToDelete.push(delRow);
+      }
     }
-    deletedIds.push(delId);
-    if (!seenDeleteRows[delRow]) {
-      seenDeleteRows[delRow] = true;
-      rowsToDelete.push(delRow);
+
+    // 由大到小合併連續列呼叫 deleteRows，減少 RPC 並避免上方列號位移
+    rowsToDelete.sort(function (a, b) {
+      return b - a;
+    });
+    var r = 0;
+    while (r < rowsToDelete.length) {
+      var runEnd = rowsToDelete[r];
+      var runStart = runEnd;
+      while (r + 1 < rowsToDelete.length && rowsToDelete[r + 1] === runStart - 1) {
+        r += 1;
+        runStart = rowsToDelete[r];
+      }
+      anyMutated = true;
+      sheet.deleteRows(runStart, runEnd - runStart + 1);
+      r += 1;
     }
-  }
-
-  // 由大到小刪列，避免刪列後上方列號位移
-  rowsToDelete.sort(function (a, b) {
-    return b - a;
-  });
-  for (var r = 0; r < rowsToDelete.length; r++) {
-    sheet.deleteRow(rowsToDelete[r]);
-  }
-
-  if (updatedIds.length > 0 || deletedIds.length > 0) {
-    bumpTxCacheVersion_();
+  } finally {
+    if (anyMutated) {
+      bumpTxCacheVersion_();
+    }
   }
 
   return {
@@ -768,12 +843,11 @@ function ensureTransactionsSheet_() {
     if (sheet.getMaxColumns() < HEADERS.length) {
       sheet.insertColumnsAfter(sheet.getMaxColumns(), HEADERS.length - sheet.getMaxColumns());
     }
-    const col9Header = String(sheet.getRange(1, 9).getValue() || '').trim();
-    if (!col9Header) {
+    const headerRow = sheet.getRange(1, 1, 1, HEADERS.length).getValues()[0];
+    if (!String(headerRow[8] || '').trim()) {
       sheet.getRange(1, 9).setValue(HEADERS[8]);
     }
-    const col10Header = String(sheet.getRange(1, 10).getValue() || '').trim();
-    if (!col10Header) {
+    if (!String(headerRow[9] || '').trim()) {
       sheet.getRange(1, 10).setValue(HEADERS[9]);
     }
   }
@@ -806,8 +880,9 @@ function sanitizeCatalogList_(list) {
   return result.length > 0 ? result : null;
 }
 
-function sanitizeMerchantList_(list) {
+function sanitizeMerchantList_(list, maxItems) {
   if (!Array.isArray(list)) return [];
+  const limit = Number(maxItems) > 0 ? Math.floor(Number(maxItems)) : MAX_CATALOG_MERCHANTS;
   const seen = {};
   const result = [];
   for (var i = 0; i < list.length; i++) {
@@ -815,6 +890,7 @@ function sanitizeMerchantList_(list) {
     if (!item || seen[item]) continue;
     seen[item] = true;
     result.push(item);
+    if (result.length >= limit) break;
   }
   return result;
 }
@@ -823,7 +899,9 @@ function sanitizeMerchantNotesMap_(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
   const result = {};
   const keys = Object.keys(raw);
+  var keyCount = 0;
   for (var i = 0; i < keys.length; i++) {
+    if (keyCount >= MAX_MERCHANT_NOTE_KEYS) break;
     const merchant = String(keys[i] || '').trim().slice(0, 60);
     if (!merchant) continue;
     const rawList = raw[keys[i]];
@@ -835,9 +913,11 @@ function sanitizeMerchantNotesMap_(raw) {
       if (!note || Object.prototype.hasOwnProperty.call(seen, note)) continue;
       seen[note] = true;
       cleaned.push(note);
+      if (cleaned.length >= MAX_NOTES_PER_MERCHANT) break;
     }
     if (cleaned.length > 0) {
       result[merchant] = cleaned;
+      keyCount += 1;
     }
   }
   return result;
@@ -1031,14 +1111,18 @@ function sanitizeCategoryVisualsMap_(raw) {
   return result;
 }
 
-function readSettingsCatalogs_() {
-  const cached = readCachedSettingsCatalogs_();
-  if (cached !== undefined) return cached;
+function readSettingsCatalogs_(options) {
+  const bypassCache = Boolean(options && options.bypassCache);
+  if (!bypassCache) {
+    const cached = readCachedSettingsCatalogs_();
+    if (cached !== undefined) return cached;
+  }
 
+  const verBefore = getSettingsCacheVersion_();
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = ss.getSheetByName(SETTINGS_SHEET_NAME);
   if (!sheet || sheet.getLastRow() <= 1) {
-    writeCachedSettingsCatalogs_(null);
+    writeCachedSettingsCatalogs_(null, verBefore);
     return null;
   }
 
@@ -1046,7 +1130,7 @@ function readSettingsCatalogs_() {
   const byKey = {};
   for (var i = 0; i < rows.length; i++) {
     const key = String(rows[i][0] || '').trim();
-    if (!key) continue;
+    if (!key || (key in byKey)) continue;
     try {
       const parsed = JSON.parse(String(rows[i][1] || ''));
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
@@ -1059,7 +1143,7 @@ function readSettingsCatalogs_() {
 
   const catalogRow = byKey[SETTINGS_KEYS.catalogs];
   if (!catalogRow) {
-    writeCachedSettingsCatalogs_(null);
+    writeCachedSettingsCatalogs_(null, verBefore);
     return null;
   }
   const parsedCatalog = catalogRow.parsed;
@@ -1080,8 +1164,8 @@ function readSettingsCatalogs_() {
     expenseCategories: sanitizeCatalogList_(parsedCatalog.expenseCategories),
     incomeCategories: sanitizeCatalogList_(parsedCatalog.incomeCategories),
     paymentMethods: sanitizeCatalogList_(parsedCatalog.paymentMethods),
-    merchants: sanitizeMerchantList_(parsedCatalog.merchants),
-    hiddenMerchants: sanitizeMerchantList_(parsedCatalog.hiddenMerchants),
+    merchants: sanitizeMerchantList_(parsedCatalog.merchants, MAX_CATALOG_MERCHANTS),
+    hiddenMerchants: sanitizeMerchantList_(parsedCatalog.hiddenMerchants, MAX_HIDDEN_MERCHANTS),
     merchantNotes: sanitizeMerchantNotesMap_(notesSource.merchantNotes),
     hiddenMerchantNotes: sanitizeMerchantNotesMap_(notesSource.hiddenMerchantNotes),
     recurringRules: sanitizeRecurringRules_(recurringSource.recurringRules),
@@ -1091,11 +1175,27 @@ function readSettingsCatalogs_() {
     categoryVisuals: sanitizeCategoryVisualsMap_(parsedCatalog.categoryVisuals),
     updatedAt: String(parsedCatalog.updatedAt || catalogRow.updatedAt || ''),
   };
-  writeCachedSettingsCatalogs_(result);
+  writeCachedSettingsCatalogs_(result, verBefore);
   return result;
 }
 
 function upsertSettingsRows_(sheet, entries, syncTime) {
+  const serialized = [];
+  for (var s = 0; s < entries.length; s++) {
+    const entry = entries[s];
+    const json = JSON.stringify(entry.value);
+    if (json.length > SETTINGS_MAX_CELL_CHARS) {
+      return {
+        ok: false,
+        error: 'SETTINGS_CELL_LIMIT',
+        key: entry.key,
+        length: json.length,
+        message: '設定欄位 ' + entry.key + ' 長度超過試算表單格上限（' + json.length + ' / ' + SETTINGS_MAX_CELL_CHARS + ' 字元）',
+      };
+    }
+    serialized.push({ key: entry.key, rowValues: [entry.key, json, syncTime] });
+  }
+
   const lastRow = sheet.getLastRow();
   const rowByKey = {};
   if (lastRow > 1) {
@@ -1109,33 +1209,55 @@ function upsertSettingsRows_(sheet, entries, syncTime) {
   }
 
   const toAppend = [];
-  for (var j = 0; j < entries.length; j++) {
-    const entry = entries[j];
-    const rowValues = [entry.key, JSON.stringify(entry.value), syncTime];
-    const targetRow = rowByKey[entry.key];
-    if (targetRow) {
-      sheet.getRange(targetRow, 1, 1, SETTINGS_HEADERS.length).setValues([rowValues]);
-    } else {
-      toAppend.push(rowValues);
+  let wroteAny = false;
+  try {
+    for (var j = 0; j < serialized.length; j++) {
+      const item = serialized[j];
+      const targetRow = rowByKey[item.key];
+      if (targetRow) {
+        wroteAny = true;
+        sheet.getRange(targetRow, 1, 1, SETTINGS_HEADERS.length).setValues([item.rowValues]);
+      } else {
+        toAppend.push(item.rowValues);
+      }
+    }
+
+    if (toAppend.length > 0) {
+      wroteAny = true;
+      const startRow = sheet.getLastRow() + 1;
+      sheet.getRange(startRow, 1, toAppend.length, SETTINGS_HEADERS.length).setValues(toAppend);
+    }
+  } finally {
+    if (wroteAny) {
+      bumpSettingsCacheVersion_();
+      clearCachedSettingsCatalogs_();
     }
   }
-
-  if (toAppend.length > 0) {
-    const startRow = sheet.getLastRow() + 1;
-    sheet.getRange(startRow, 1, toAppend.length, SETTINGS_HEADERS.length).setValues(toAppend);
-  }
+  return { ok: true };
 }
 
 function handleSaveSettings_(payload, syncTime) {
   const incoming = (payload && payload.catalogs) || {};
-  const existing = readSettingsCatalogs_() || {};
+  const existing = readSettingsCatalogs_({ bypassCache: true }) || {};
+  const baseUpdatedAt = String((payload && payload.baseUpdatedAt) || '').trim();
+  const force = Boolean(payload && payload.force);
+  const existingUpdatedAt = String(existing.updatedAt || '').trim();
+  if (!force && baseUpdatedAt && existingUpdatedAt && existingUpdatedAt > baseUpdatedAt) {
+    return {
+      ok: false,
+      error: 'SETTINGS_CONFLICT',
+      message: '雲端設定已有較新版本',
+      serverUpdatedAt: existingUpdatedAt,
+      catalogs: existing,
+    };
+  }
   const ledgers = sanitizeLedgersList_(incoming.ledgers);
   const legacyLedger = DEFAULT_LEDGER_NAME;
   const expenseCategories = sanitizeCatalogList_(incoming.expenseCategories);
   const incomeCategories = sanitizeCatalogList_(incoming.incomeCategories);
   const paymentMethods = sanitizeCatalogList_(incoming.paymentMethods);
-  const merchants = sanitizeMerchantList_(incoming.merchants);
-  const hiddenMerchants = sanitizeMerchantList_(incoming.hiddenMerchants);
+  const merchants = sanitizeMerchantList_(incoming.merchants, MAX_CATALOG_MERCHANTS);
+  const hiddenMerchants = sanitizeMerchantList_(incoming.hiddenMerchants, MAX_HIDDEN_MERCHANTS);
   const merchantNotes =
     incoming.merchantNotes && typeof incoming.merchantNotes === 'object' && !Array.isArray(incoming.merchantNotes)
       ? sanitizeMerchantNotesMap_(incoming.merchantNotes)
@@ -1179,8 +1301,8 @@ function handleSaveSettings_(payload, syncTime) {
   const sheet = ensureSettingsSheet_();
   const updatedAt = String(incoming.updatedAt || new Date().toISOString());
 
-  // 拆分為 4 個獨立 Key，各自享有 Google Sheets 單格 50,000 字元上限，並自動遷移舊版單格資料
-  upsertSettingsRows_(
+  // 拆分為 4 個獨立 Key，各自享有 Google Sheets 單格 50,000 字元上限，並先驗證字元數再寫入
+  const upsertRes = upsertSettingsRows_(
     sheet,
     [
       {
@@ -1219,7 +1341,9 @@ function handleSaveSettings_(payload, syncTime) {
     ],
     syncTime,
   );
-  clearCachedSettingsCatalogs_();
+  if (!upsertRes.ok) {
+    return upsertRes;
+  }
 
   return {
     ok: true,
@@ -1273,13 +1397,17 @@ function getExistingIds_(sheet) {
 /**
  * 依日期前綴（YYYY-MM 或 YYYY）讀取試算表明細。
  */
-function readTransactionsByDatePrefix_(sheet, datePrefix) {
-  const cached = readCachedTransactionsByPrefix_(datePrefix);
-  if (cached !== null) return cached;
+function readTransactionsByDatePrefix_(sheet, datePrefix, options) {
+  const skipCache = Boolean(options && options.skipCache);
+  if (!skipCache) {
+    const cached = readCachedTransactionsByPrefix_(datePrefix);
+    if (cached !== null) return cached;
+  }
 
+  const verBefore = getTxCacheVersion_();
   const lastRow = sheet.getLastRow();
   if (lastRow <= 1) {
-    writeCachedTransactionsByPrefix_(datePrefix, []);
+    writeCachedTransactionsByPrefix_(datePrefix, [], verBefore);
     return [];
   }
 
@@ -1310,22 +1438,22 @@ function readTransactionsByDatePrefix_(sheet, datePrefix) {
     });
   }
 
-  writeCachedTransactionsByPrefix_(datePrefix, result);
+  writeCachedTransactionsByPrefix_(datePrefix, result, verBefore);
   return result;
 }
 
 /**
  * 依指定月份（YYYY-MM）讀取試算表明細。
  */
-function readMonthTransactions_(sheet, month) {
-  return readTransactionsByDatePrefix_(sheet, month);
+function readMonthTransactions_(sheet, month, options) {
+  return readTransactionsByDatePrefix_(sheet, month, options);
 }
 
 /**
  * 依指定年份（YYYY）讀取試算表全年明細。
  */
-function readYearTransactions_(sheet, year) {
-  return readTransactionsByDatePrefix_(sheet, year);
+function readYearTransactions_(sheet, year, options) {
+  return readTransactionsByDatePrefix_(sheet, year, options);
 }
 
 /**

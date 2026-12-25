@@ -24,3 +24,12 @@ status: accepted
 - **4 秒復原暫緩出隊（`holdUntil`）**：刪除與單點快速範本建立於 4 秒復原視窗內標記 `holdUntil`，避免 `visibilitychange` / `online` 在使用者按下「復原」前搶先送出；計時結束、`triggerFullSync()` 或 `pagehide` 時自動解除並補傳。
 - **弱網超時與刪除分批**：`fetchJsonWithTimeout` 將 `AbortController` 延長涵蓋至 `res.text()` 讀取完成；寫入與 `listYear` 預設超時調高至 **25 秒**；刪除每批上限縮為 **20 筆**（保留 `MAX_MUTATION_BATCH_SIZE = 50` 供修改與既有契約使用），並對 `LOCK_TIMEOUT` 與 HTTP 5xx/429 啟用抖動指數退避重試。
 
+---
+
+## v0.15.8.0 修訂補充（批次刪除復原、更名失敗解鎖、GAS 快取防毒化與 Settings 樂觀鎖）
+
+- **批次刪除 `holdUntil` 與 4 秒復原**：批次刪除沿用單筆刪除的 `holdUntil` 延遲出隊視窗與 `flushPendingDeleteNow`（升級支援 `ids` 陣列），避免確認後立即送出雲端而失去復原空間。
+- **`pendingRenames` 失敗態與解除設定封鎖**：`syncPendingRenames` 遇到非暫時性錯誤（含 `OUTDATED_GAS`、`INVALID_RENAME`）時改標記 `status: "failed"` 與錯誤原因，並於同步佇列抽屜提供「重試」與「放棄」按鈕；已失敗的更名不再永久阻擋 `syncSettings()` 上傳其他設定。
+- **GAS 快取版本快照防毒化與分塊安全**：`readTransactionsByDatePrefix_` 與 `readSettingsCatalogs_` 於掃描工作表前先快照快取版本（`verBefore`），寫回快取前確認版本未推進才落盤，防止併發 `doPost` 期間將舊快照寫入新版快取；`splitUtf8Chunks_` 避開 UTF-16 High Surrogate（`0xD800–0xDBFF`）防止 Emoji 跨分塊損毀；批次刪除改合併連續列呼叫 `deleteRows`，並於 `finally` 補上快取版本推進。
+- **`Settings` CAS 樂觀鎖與 50,000 字元上限**：`saveSettings` 帶入上次同步的 `baseUpdatedAt`，若雲端 `updatedAt` 更新則回傳 `SETTINGS_CONFLICT` 並帶回最新設定供前端自動載入；前後端同步套用常用店家／歷史備註數量上限，並於 GAS 寫入前先驗證每格 JSON 長度 `<= 49,500` 字元（超限回傳 `SETTINGS_CELL_LIMIT` 而非留下半套寫入）。
+

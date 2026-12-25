@@ -474,8 +474,10 @@ export function createSyncEngine({
     }
     const catalogs = store.getCatalogs();
     const sentUpdatedAt = catalogs.updatedAt || '';
+    const baseUpdatedAt = catalogs.syncedUpdatedAt || '';
     const data = await postGasWithToken({
       action: 'saveSettings',
+      baseUpdatedAt,
       catalogs: {
         ledgers: catalogs.ledgers,
         legacyLedger: catalogs.legacyLedger,
@@ -498,6 +500,18 @@ export function createSyncEngine({
       if (data.offline) {
         return { ok: false, offline: true, retryable: true };
       }
+      if (data.error === 'SETTINGS_CONFLICT') {
+        if (data.catalogs) {
+          store.applyRemoteCatalogs(data.catalogs, { force: true });
+        }
+        return {
+          ok: false,
+          error: 'SETTINGS_CONFLICT',
+          conflictResolved: true,
+          retryable: false,
+          message: '偵測到另一裝置有較新設定，已載入最新版本',
+        };
+      }
       return {
         ok: false,
         error: data.error || 'SETTINGS_SYNC_FAILED',
@@ -517,7 +531,7 @@ export function createSyncEngine({
   }
 
   async function syncPendingRenames() {
-    const renames = store.getPendingRenames();
+    const renames = store.getPendingRenames().filter((r) => r.status !== 'failed');
     if (renames.length === 0) return { ok: true, skipped: true };
     for (const item of renames) {
       const data = await postGasWithToken({
@@ -535,18 +549,28 @@ export function createSyncEngine({
             message: '目前離線或網路逾時，將於連線恢復後同步更名',
           };
         }
+        const retryable = Boolean(data.retryable || isRetryableServerError(data.error, data.status));
+        const msg = data.message || '歷史明細更名同步失敗';
+        if (!retryable && typeof store.markPendingRenameFailed === 'function') {
+          store.markPendingRenameFailed(item.id, msg);
+        }
         return {
           ok: false,
           error: data.error || 'RENAME_SYNC_FAILED',
-          retryable: Boolean(data.retryable || isRetryableServerError(data.error, data.status)),
-          message: data.message || '歷史明細更名同步失敗',
+          retryable,
+          message: msg,
         };
       }
       if (data.action !== 'bulkRename') {
+        const msg = '雲端 GAS 程式尚未更新，請先更新 Code.gs 並重新部署新版本';
+        if (typeof store.markPendingRenameFailed === 'function') {
+          store.markPendingRenameFailed(item.id, msg);
+        }
         return {
           ok: false,
           error: 'OUTDATED_GAS',
-          message: '雲端 GAS 程式尚未更新，請先更新 Code.gs 並重新部署新版本',
+          retryable: false,
+          message: msg,
         };
       }
       store.removePendingRename(item.id);
@@ -567,9 +591,9 @@ export function createSyncEngine({
       for (let pass = 0; pass < MAX_FOLLOWUP_PASSES; pass += 1) {
         followUpRequested = false;
         const pending = store.getQueue().filter(isReadyPending);
-        const pendingRenames = store.getPendingRenames();
+        const activeRenames = store.getPendingRenames().filter((r) => r.status !== 'failed');
         const catalogsDirty = store.getCatalogs().dirty;
-        if (pending.length === 0 && pendingRenames.length === 0 && !catalogsDirty) {
+        if (pending.length === 0 && activeRenames.length === 0 && !catalogsDirty) {
           if (pass === 0) return { ok: true, syncedCount: 0, skipped: true };
           break;
         }
@@ -602,7 +626,7 @@ export function createSyncEngine({
         let firstFailure = null;
 
         // 先於 create/update 補傳既有的批次更名，避免更名後再以舊名稱記的新交易被誤改
-        if (store.getPendingRenames().length > 0) {
+        if (store.getPendingRenames().some((r) => r.status !== 'failed')) {
           const renameRes = await syncPendingRenames();
           if (!renameRes.ok && !renameRes.skipped) {
             if (renameRes.offline) {
@@ -630,8 +654,8 @@ export function createSyncEngine({
           if (!firstFailure) firstFailure = mutRes;
         }
 
-        // 交易上傳期間若有併發新增的更名請求，補送剩餘 pendingRenames
-        if (!firstFailure && store.getPendingRenames().length > 0) {
+        // 交易上傳期間若有併發新增的更名請求，補送剩餘未失敗之 pendingRenames
+        if (!firstFailure && store.getPendingRenames().some((r) => r.status !== 'failed')) {
           const trailingRenameRes = await syncPendingRenames();
           if (!trailingRenameRes.ok && !trailingRenameRes.skipped) {
             if (trailingRenameRes.offline) {
@@ -641,7 +665,10 @@ export function createSyncEngine({
           }
         }
 
-        if (store.getCatalogs().dirty && store.getPendingRenames().length === 0) {
+        if (
+          store.getCatalogs().dirty &&
+          store.getPendingRenames().every((r) => r.status === 'failed')
+        ) {
           const settingsRes = await syncSettings();
           if (!settingsRes.ok && !settingsRes.skipped) {
             if (settingsRes.offline) {
@@ -658,6 +685,7 @@ export function createSyncEngine({
             ok: false,
             error: firstFailure.error,
             retryable: Boolean(firstFailure.retryable),
+            conflictResolved: Boolean(firstFailure.conflictResolved),
             message: firstFailure.message,
             syncedCount: totalSyncedCount,
           };
@@ -665,7 +693,7 @@ export function createSyncEngine({
 
         const hasMorePending =
           store.getQueue().some(isReadyPending) ||
-          store.getPendingRenames().length > 0 ||
+          store.getPendingRenames().some((r) => r.status !== 'failed') ||
           store.getCatalogs().dirty;
         if (!hasMorePending) {
           break;
@@ -740,6 +768,14 @@ export function createSyncEngine({
     if (data.catalogs) {
       store.applyRemoteCatalogs(data.catalogs);
     }
+    if (syncRes.conflictResolved) {
+      return {
+        ok: true,
+        conflictResolved: true,
+        message: syncRes.message || '偵測到另一裝置有較新設定，已載入最新版本',
+        view: getView(periodKey),
+      };
+    }
     if (
       !syncRes.ok &&
       !syncRes.skipped &&
@@ -748,6 +784,7 @@ export function createSyncEngine({
         'INVALID_RENAME',
         'RENAME_SYNC_FAILED',
         'SETTINGS_SYNC_FAILED',
+        'SETTINGS_CELL_LIMIT',
         'UNAUTHORIZED',
       ].includes(syncRes.error)
     ) {

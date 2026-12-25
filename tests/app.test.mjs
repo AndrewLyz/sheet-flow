@@ -7487,6 +7487,116 @@ test('Wave 1 (U1+U3): budgetView expands past 12 rows and analyticsView uses cus
   assert.ok(filterBanner.children[0].textContent.includes('區間明細'));
 });
 
+test('Wave 2 (P1+P2): syncSettings sends baseUpdatedAt and auto-loads remote on SETTINGS_CONFLICT', async () => {
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage, clock: () => '2026-12-25T10:00:00Z' });
+  store.saveConfig({ gasUrl: 'https://script.google.com/macros/s/abc/exec', token: 'secret' });
+  store.applyRemoteCatalogs({
+    ledgers: [MASTER_LEDGER_NAME],
+    expenseCategories: ['飲食', '交通'],
+    incomeCategories: ['薪資'],
+    paymentMethods: ['現金'],
+    merchants: [],
+    hiddenMerchants: [],
+    updatedAt: '2026-12-25T09:00:00Z',
+  });
+  store.addCatalogItem('expenseCategories', '咖啡');
+  const sentPayloads = [];
+  const syncEngine = createSyncEngine({
+    store,
+    isOnline: () => true,
+    fetchImpl: async (_url, opts) => {
+      sentPayloads.push(JSON.parse(opts.body));
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            ok: false,
+            error: 'SETTINGS_CONFLICT',
+            serverUpdatedAt: '2026-12-25T11:00:00Z',
+            catalogs: {
+              ledgers: [MASTER_LEDGER_NAME],
+              expenseCategories: ['飲食', '旅遊'],
+              incomeCategories: ['薪資'],
+              paymentMethods: ['現金'],
+              merchants: [],
+              hiddenMerchants: [],
+              updatedAt: '2026-12-25T11:00:00Z',
+            },
+          }),
+      };
+    },
+  });
+  const res = await syncEngine.syncSettings();
+  assert.equal(sentPayloads[0].baseUpdatedAt, '2026-12-25T09:00:00Z');
+  assert.equal(res.error, 'SETTINGS_CONFLICT');
+  assert.equal(res.conflictResolved, true);
+  assert.deepEqual(store.getCatalogs().expenseCategories, ['飲食', '旅遊']);
+  assert.equal(store.getCatalogs().dirty, false);
+  assert.equal(store.getCatalogs().syncedUpdatedAt, '2026-12-25T11:00:00Z');
+});
+
+test('Wave 2 (P2): failed pendingRename is marked failed and no longer blocks syncSettings', async () => {
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage, clock: () => '2026-12-25T10:00:00Z' });
+  store.saveConfig({ gasUrl: 'https://script.google.com/macros/s/abc/exec', token: 'secret' });
+  store.renameCatalogItem('expenseCategories', '飲食', '餐飲');
+  const actions = [];
+  const syncEngine = createSyncEngine({
+    store,
+    isOnline: () => true,
+    fetchImpl: async (_url, opts) => {
+      const body = JSON.parse(opts.body);
+      actions.push(body.action);
+      if (body.action === 'bulkRename') {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({ ok: false, error: 'INVALID_RENAME', message: '測試錯誤' }),
+        };
+      }
+      if (body.action === 'saveSettings') {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            JSON.stringify({ ok: true, action: 'saveSettings', updatedAt: '2026-12-25T10:00:00Z' }),
+        };
+      }
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
+    },
+  });
+  const res = await syncEngine.syncPending();
+  assert.equal(res.ok, false);
+  assert.equal(res.error, 'INVALID_RENAME');
+  assert.deepEqual(actions, ['bulkRename', 'saveSettings']);
+  const renames = store.getPendingRenames();
+  assert.equal(renames.length, 1);
+  assert.equal(renames[0].status, 'failed');
+  assert.equal(renames[0].lastError, '測試錯誤');
+  assert.equal(store.getCatalogs().dirty, false);
+
+  store.retryPendingRename(renames[0].id);
+  assert.equal(store.getPendingRenames()[0].status, 'pending');
+  store.removePendingRename(renames[0].id);
+  assert.equal(store.getPendingRenames().length, 0);
+});
+
+test('Wave 2 (P2): sanitizeOptionalList and sanitizeMerchantNotesMap enforce retention caps', async () => {
+  const { sanitizeOptionalList, sanitizeMerchantNotesMap, MAX_CATALOG_MERCHANTS, MAX_MERCHANT_NOTE_KEYS, MAX_NOTES_PER_MERCHANT } = await import('../src/domain.js');
+  const manyMerchants = Array.from({ length: 500 }, (_, i) => `店${i}`);
+  assert.equal(sanitizeOptionalList(manyMerchants, 60, MAX_CATALOG_MERCHANTS).length, MAX_CATALOG_MERCHANTS);
+  const bigNotes = {};
+  for (let i = 0; i < 300; i += 1) {
+    bigNotes[`店${i}`] = Array.from({ length: 50 }, (_, j) => `備註${j}`);
+  }
+  const capped = sanitizeMerchantNotesMap(bigNotes);
+  assert.equal(Object.keys(capped).length, MAX_MERCHANT_NOTE_KEYS);
+  assert.equal(capped['店0'].length, MAX_NOTES_PER_MERCHANT);
+});
+
 
 
 

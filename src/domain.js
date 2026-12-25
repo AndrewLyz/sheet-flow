@@ -1415,7 +1415,12 @@ export const STORAGE_KEYS = Object.freeze({
   renames: 'sheetflow_renames',
 });
 
-export function sanitizeOptionalList(list, maxLen = 60) {
+export const MAX_CATALOG_MERCHANTS = 400;
+export const MAX_HIDDEN_MERCHANTS = 300;
+export const MAX_MERCHANT_NOTE_KEYS = 250;
+export const MAX_NOTES_PER_MERCHANT = 30;
+
+export function sanitizeOptionalList(list, maxLen = 60, maxItems = Infinity) {
   if (!Array.isArray(list)) return [];
   const seen = new Set();
   const res = [];
@@ -1424,19 +1429,26 @@ export function sanitizeOptionalList(list, maxLen = 60) {
     if (!clean || seen.has(clean)) continue;
     seen.add(clean);
     res.push(clean);
+    if (res.length >= maxItems) break;
   }
   return res;
 }
 
-export function sanitizeMerchantNotesMap(raw) {
+export function sanitizeMerchantNotesMap(
+  raw,
+  { maxKeys = MAX_MERCHANT_NOTE_KEYS, maxPerKey = MAX_NOTES_PER_MERCHANT } = {},
+) {
   if (!isPlainObject(raw)) return {};
   const result = {};
+  let keyCount = 0;
   for (const [rawMerchant, rawNotes] of Object.entries(raw)) {
+    if (keyCount >= maxKeys) break;
     const merchant = typeof rawMerchant === 'string' ? rawMerchant.trim().slice(0, 60) : '';
     if (!merchant) continue;
-    const cleaned = sanitizeOptionalList(rawNotes, 200);
+    const cleaned = sanitizeOptionalList(rawNotes, 200, maxPerKey);
     if (cleaned.length > 0) {
       result[merchant] = cleaned;
+      keyCount += 1;
     }
   }
   return result;

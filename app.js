@@ -1086,11 +1086,14 @@ function initBrowserApp() {
 
   function updateStatusIndicators() {
     const queue = store.getQueue();
-    const pendingRenamesCount = store.getPendingRenames().length;
+    const pendingRenames = store.getPendingRenames();
+    const failedRenamesCount = pendingRenames.filter((r) => r.status === 'failed').length;
+    const pendingRenamesCount = pendingRenames.length - failedRenamesCount;
     const pendingCount =
       queue.filter((i) => i.syncStatus === SYNC_STATUS.pending).length + pendingRenamesCount;
-    const failedCount = queue.filter((i) => i.syncStatus === SYNC_STATUS.failed).length;
-    const unsyncedCount = queue.length + pendingRenamesCount;
+    const failedCount =
+      queue.filter((i) => i.syncStatus === SYNC_STATUS.failed).length + failedRenamesCount;
+    const unsyncedCount = queue.length + pendingRenames.length;
 
     els.navQueueBadge.hidden = unsyncedCount === 0;
     els.navQueueBadge.textContent = String(unsyncedCount);
@@ -3185,7 +3188,7 @@ function initBrowserApp() {
         store.getQueue().some(
           (item) => item.syncStatus === SYNC_STATUS.pending && !(Number(item.holdUntil) > now),
         ) ||
-        store.getPendingRenames().length > 0 ||
+        store.getPendingRenames().some((r) => r.status !== 'failed') ||
         store.getCatalogs().dirty;
       if (hasWork) {
         const baseDelay = computeBackoffDelayMs(bgRetryAttempt);
@@ -3199,6 +3202,9 @@ function initBrowserApp() {
           }, delay);
         }
       }
+    }
+    if (result.conflictResolved && result.message) {
+      showToast(result.message);
     }
     if (result.ok && result.skipped) {
       updateStatusIndicators();
@@ -3244,7 +3250,9 @@ function initBrowserApp() {
       const created = runRecurringCheck({ showNotification: false });
       if (!els.settingsModal.hidden) renderRecurringManager();
       renderAll();
-      if (res.ok && created.length > 0) {
+      if (res.conflictResolved && res.message) {
+        showToast(res.message);
+      } else if (res.ok && created.length > 0) {
         showToast(`已同步最新帳本，並補記 ${created.length} 筆固定收支`);
       } else {
         showToast(res.ok ? '已同步最新帳本' : res.message || '同步未完成');
@@ -3268,7 +3276,9 @@ function initBrowserApp() {
     if (!els.queueList || !els.queueSummaryText) return;
     const queue = sortSyncQueueForDisplay(store.getQueue());
     const pendingRenames = store.getPendingRenames();
-    const failedCount = queue.filter((i) => i.syncStatus === SYNC_STATUS.failed).length;
+    const failedRenamesCount = pendingRenames.filter((r) => r.status === 'failed').length;
+    const failedCount =
+      queue.filter((i) => i.syncStatus === SYNC_STATUS.failed).length + failedRenamesCount;
     const pendingCount = queue.filter((i) => i.syncStatus === SYNC_STATUS.pending).length;
 
     const parts = [];
@@ -3372,12 +3382,53 @@ function initBrowserApp() {
     }
 
     for (const rn of pendingRenames) {
-      const card = createEl('div', 'queue-item-card');
+      const isFailed = rn.status === 'failed';
+      const card = createEl('div', `queue-item-card${isFailed ? ' is-failed' : ''}`);
       const top = createEl('div', 'queue-item-top');
       top.appendChild(createEl('span', 'queue-op-badge is-update', '更名'));
-      top.appendChild(createEl('span', 'queue-status-badge is-pending', '待同步'));
+      top.appendChild(
+        createEl(
+          'span',
+          `queue-status-badge ${isFailed ? 'is-failed' : 'is-pending'}`,
+          isFailed ? '失敗' : '待同步',
+        ),
+      );
       card.appendChild(top);
       card.appendChild(createEl('div', 'queue-item-title', `${rn.oldName} → ${rn.newName}`));
+      if (isFailed && rn.lastError) {
+        card.appendChild(createEl('div', 'queue-error-box', rn.lastError));
+      }
+      const actions = createEl('div', 'queue-item-actions');
+      if (isFailed) {
+        const retryBtn = createEl('button', 'queue-action-btn is-primary', '重試');
+        retryBtn.type = 'button';
+        retryBtn.addEventListener('click', () => {
+          store.retryPendingRename?.(rn.id);
+          renderAll();
+          renderQueueSheet();
+          void runBackgroundSync().then(() => {
+            if (els.queueModal && !els.queueModal.hidden) renderQueueSheet();
+          });
+        });
+        actions.appendChild(retryBtn);
+      }
+      const discardBtn = createEl('button', 'queue-action-btn is-danger', '放棄');
+      discardBtn.type = 'button';
+      discardBtn.addEventListener('click', async () => {
+        const ok = await openConfirmDialog({
+          title: `放棄更名「${rn.oldName} → ${rn.newName}」？`,
+          message: '放棄後將移除此待同步更名任務，並解除對設定同步的阻擋（試算表既有歷史列不受影響）。',
+          confirmLabel: '放棄',
+          danger: true,
+        });
+        if (!ok) return;
+        store.removePendingRename(rn.id);
+        renderAll();
+        renderQueueSheet();
+        void runBackgroundSync();
+      });
+      actions.appendChild(discardBtn);
+      card.appendChild(actions);
       els.queueList.appendChild(card);
     }
   }
@@ -3953,6 +4004,9 @@ function initBrowserApp() {
   if (els.queueRetryFailedBtn) {
     els.queueRetryFailedBtn.addEventListener('click', async () => {
       store.retryAllFailed();
+      for (const rn of store.getPendingRenames()) {
+        if (rn.status === 'failed') store.retryPendingRename?.(rn.id);
+      }
       renderAll();
       renderQueueSheet();
       await triggerFullSync();

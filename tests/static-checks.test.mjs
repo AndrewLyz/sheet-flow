@@ -1063,6 +1063,17 @@ test('v0.15.7.1: quick templates use drag-to-reorder handle instead of up/down b
   assert.ok(css.includes('.quick-tpl-row.is-dragging-item'));
 });
 
+test('Wave 2 (P1+P2): gas/Code.gs guards cache race, surrogate pairs, deleteRows, Settings CAS and 50k limit', () => {
+  const gs = readText('gas/Code.gs');
+  assert.ok(gs.includes('verBefore'), 'GAS scans must snapshot cache version before reading sheet');
+  assert.ok(gs.includes('0xD800') && gs.includes('0xDBFF'), 'splitUtf8Chunks_ must avoid splitting surrogate pairs');
+  assert.ok(gs.includes('sheet.deleteRows('), 'handleBatchMutations_ must coalesce contiguous deletes via deleteRows');
+  assert.ok(gs.includes('SETTINGS_CACHE_VER_KEY'));
+  assert.ok(gs.includes('SETTINGS_CONFLICT'));
+  assert.ok(gs.includes('SETTINGS_CELL_LIMIT'));
+  assert.ok(gs.includes('SETTINGS_MAX_CELL_CHARS'));
+});
+
 
 
 
