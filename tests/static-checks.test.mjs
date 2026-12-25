@@ -84,7 +84,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.15.9.0'));
+  assert.ok(html.includes('SheetFlow v0.15.10.0'));
   assert.ok(html.includes('id="cal-yesterday-btn"'));
   assert.ok(html.includes('id="edit-save-more-btn"'));
   assert.ok(html.includes('id="budget-sync-future-btn"'));
@@ -1097,11 +1097,7 @@ test('v0.15.9.0 (U2+P3+V3+F2): modal markup, responsive CSS, glossary, and ADR 0
   const css = readText('styles.css');
   const glossary = readText('GLOSSARY.md');
   const adr17 = readText('docs/adr/0017-analytics-custom-date-range.md');
-  const app = readText('app.js');
-  const sw = readText('sw.js');
 
-  assert.ok(app.includes("export const APP_VERSION = '0.15.9.0';"));
-  assert.ok(sw.includes("const APP_VERSION = '0.15.9.0';"));
   assert.ok(html.includes('id="tag-settle-modal"'));
   assert.ok(html.includes('id="search-summary-actions"'));
   assert.equal(/<select\b/i.test(html), false);
@@ -1118,6 +1114,50 @@ test('v0.15.9.0 (U2+P3+V3+F2): modal markup, responsive CSS, glossary, and ADR 0
   assert.ok(css.includes('.ios-switch'));
   assert.ok(glossary.includes('Note Tag（備註標籤）'));
   assert.ok(adr17.includes('memoryRemoteMonths'));
+});
+
+test('v0.15.10.0 (U4+V2+P4): dock outside #app-stage, adaptive calc key, matte overrides, dynamic shield, batch helpers, and ADR addenda', () => {
+  const html = readText('index.html');
+  const css = readText('styles.css');
+  const app = readText('app.js');
+  const sw = readText('sw.js');
+  const storeSrc = readText('src/store.js');
+  const adr12 = readText('docs/adr/0012-editor-grid-ios-calc-and-ledger-migration-delete.md');
+  const adr07 = readText('docs/adr/0007-liquid-glass-motion-and-swipe-pager.md');
+
+  assert.ok(app.includes("export const APP_VERSION = '0.15.10.0';"));
+  assert.ok(sw.includes("const APP_VERSION = '0.15.10.0';"));
+  assert.ok(html.includes('SheetFlow v0.15.10.0'));
+
+  // Dock, safe curtain, and batch bar must live outside #app-stage (siblings before #quick-templates-backdrop)
+  const stageStart = html.indexOf('<div id="app-stage"');
+  const curtainIdx = html.indexOf('<div class="bottom-safe-curtain"');
+  const dockIdx = html.indexOf('class="bottom-dock"');
+  const batchIdx = html.indexOf('id="batch-action-bar"');
+  const tplIdx = html.indexOf('id="quick-templates-backdrop"');
+  assert.ok(stageStart > 0 && curtainIdx > stageStart && dockIdx > curtainIdx && batchIdx > dockIdx && tplIdx > batchIdx);
+  const between = html.slice(stageStart, curtainIdx);
+  const openDivs = (between.match(/<div\b/g) || []).length;
+  const closeDivs = (between.match(/<\/div>/g) || []).length;
+  assert.equal(openDivs, closeDivs, '#app-stage must close before .bottom-safe-curtain');
+
+  assert.ok(html.includes('id="sheet-quick-date-btn"'));
+  assert.equal(html.includes('data-quick-date'), false);
+  assert.ok(html.includes('id="calc-triple-zero-btn"'));
+  assert.ok(html.includes('data-k="000"'));
+
+  assert.ok(css.includes('#app-stage.is-sheet-open ~ .bottom-dock'));
+  assert.ok(css.includes('.cat-vis-panel.lg-glass::before'));
+  assert.ok(css.includes('html[data-theme="paper-dark"] .glass-pill:not(.sync-pill):not(.ledger-popover):not(.sheet-ledger-menu)'));
+  assert.ok(css.includes('.search-load-more-btn'));
+
+  assert.ok(app.includes('cancelRollAnimations'));
+  assert.ok(app.includes('makeStageDepthInterpolator'));
+  assert.ok(app.includes('syncOutsideLedgerShield'));
+  assert.ok(storeSrc.includes('queueBatchEdits'));
+  assert.ok(storeSrc.includes('queueBatchDeletes'));
+  assert.ok(adr12.includes('v0.15.10.0'));
+  assert.ok(adr07.includes('v0.15.10.0'));
 });
 
 

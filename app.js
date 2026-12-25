@@ -109,7 +109,7 @@ export {
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.15.9.0';
+export const APP_VERSION = '0.15.10.0';
 import {
   MASKED_AMOUNT,
   EXPENSE_CATEGORIES,
@@ -659,6 +659,8 @@ function initBrowserApp() {
     searchQuery: '',
     searchType: 'all', // 'all' | '支出' | '收入'
     searchLedgerScope: 'current', // 'current' | 'all'
+    searchLedgerTarget: '',
+    searchLimit: 40,
     searchCloudRows: null,
     searchCloudQuery: '',
     searchCloudStatus: 'idle', // 'idle' | 'loading' | 'cloud' | 'offline' | 'unconfigured' | 'outdated' | 'error'
@@ -859,6 +861,7 @@ function initBrowserApp() {
     sheetLedgerBtn: document.getElementById('sheet-ledger-btn'),
     sheetLedgerLabel: document.getElementById('sheet-ledger-label'),
     sheetLedgerMenu: document.getElementById('sheet-ledger-menu'),
+    sheetQuickDateBtn: document.getElementById('sheet-quick-date-btn'),
     editMerchant: document.getElementById('edit-merchant'),
     merchantChips: document.getElementById('merchant-chips'),
     editDateBtn: document.getElementById('edit-date-btn'),
@@ -895,6 +898,7 @@ function initBrowserApp() {
     calDoneBtn: document.getElementById('cal-done-btn'),
     editError: document.getElementById('edit-error'),
     calcKeypad: document.getElementById('calc-keypad'),
+    calcTripleZeroBtn: document.getElementById('calc-triple-zero-btn'),
     calcSubmitBtn: document.getElementById('calc-submit-btn'),
     settingsModal: document.getElementById('settings-modal'),
     settingsSheetPanel: document.getElementById('settings-sheet-panel'),
@@ -1807,6 +1811,7 @@ function initBrowserApp() {
           createCategoryBadgeEl,
           createAnalyticsDimBadgeEl,
           getCategoryVisualForUi,
+          getCategoryVisuals: () => store.getCatalogs().categoryVisuals,
           getAnalyticsDimVisual,
           getAnalyticsViewData,
           formatExpenseAmount,
@@ -1832,6 +1837,23 @@ function initBrowserApp() {
 
   const rollRafMap = new Map();
   const rollLastMap = new Map();
+
+  function cancelRollAnimations(keys = null) {
+    if (Array.isArray(keys)) {
+      for (const k of keys) {
+        const rafId = rollRafMap.get(k);
+        if (rafId) {
+          window.cancelAnimationFrame(rafId);
+          rollRafMap.delete(k);
+        }
+      }
+      return;
+    }
+    for (const rafId of rollRafMap.values()) {
+      window.cancelAnimationFrame(rafId);
+    }
+    rollRafMap.clear();
+  }
 
   function animateRollNumber(
     el,
@@ -1999,6 +2021,7 @@ function initBrowserApp() {
     state.ledgerPopoverOpen = false;
     if (els.ledgerPopover) els.ledgerPopover.hidden = true;
     setLedgerPopoverExpanded(false);
+    syncOutsideLedgerShield();
   }
 
   function toggleLedgerPopover() {
@@ -2026,6 +2049,7 @@ function initBrowserApp() {
       }
     }
     setLedgerPopoverExpanded(state.ledgerPopoverOpen);
+    syncOutsideLedgerShield();
   }
 
   let headerCollapseRaf = 0;
@@ -2646,6 +2670,7 @@ function initBrowserApp() {
     helpers: { createEl, createCssCategoryBadgeEl, triggerTransientClass },
     actions: {
       closeLedgerPopover,
+      syncOutsideLedgerShield,
       showToast,
       openConfirmDialog,
       renderCatalogManager: () => renderCatalogManager(),
@@ -3580,6 +3605,7 @@ function initBrowserApp() {
       return;
     }
 
+    const categoryVisuals = store.getCatalogs().categoryVisuals;
     const canReorder = list.length >= 2;
     for (let tplIdx = 0; tplIdx < list.length; tplIdx += 1) {
       const tpl = list[tplIdx];
@@ -3587,7 +3613,7 @@ function initBrowserApp() {
       row.dataset.tplIdx = String(tplIdx);
       const mainBtn = createEl('button', 'quick-tpl-main');
       mainBtn.type = 'button';
-      mainBtn.appendChild(createCategoryBadgeEl(tpl.category, 32, 9));
+      mainBtn.appendChild(createCategoryBadgeEl(tpl.category, 32, 9, categoryVisuals));
       const meta = createEl('div', 'quick-tpl-meta');
       meta.appendChild(createEl('span', 'quick-tpl-name', tpl.name));
       const subParts = [tpl.category, tpl.paymentMethod];
@@ -4046,14 +4072,13 @@ function initBrowserApp() {
       const next = btn.dataset.searchType || 'all';
       if (state.searchType === next) return;
       state.searchType = next;
+      state.searchLimit = 40;
       renderSearchResults();
     });
   }
   if (els.searchLedgerToggleBtn) {
     els.searchLedgerToggleBtn.addEventListener('click', () => {
-      if (state.activeLedger === MASTER_LEDGER_NAME) return;
-      state.searchLedgerScope = state.searchLedgerScope === 'all' ? 'current' : 'all';
-      renderSearchResults();
+      searchView.cycleLedger();
     });
   }
   els.openSettingsBtn.addEventListener('click', () => openSettingsSheet());
@@ -4112,6 +4137,7 @@ function initBrowserApp() {
     eyeBtn.addEventListener('click', () => {
       const target = eyeBtn.dataset.privacyToggle || 'all';
       state.privacy = store.setPrivacyPrefs(toggleAmountPrivacy(state.privacy, target));
+      cancelRollAnimations();
       renderAll();
     });
   }
@@ -4132,6 +4158,19 @@ function initBrowserApp() {
 
   if (els.editDateBtn) {
     els.editDateBtn.addEventListener('click', openDateModal);
+  }
+  if (els.sheetQuickDateBtn) {
+    els.sheetQuickDateBtn.addEventListener('click', () => {
+      const today = formatLocalDate(new Date());
+      const yDate = new Date();
+      yDate.setDate(yDate.getDate() - 1);
+      const yesterday = formatLocalDate(yDate);
+      state.sheetDate = state.sheetDate === today ? yesterday : today;
+      state.calendarMonth = state.sheetDate.slice(0, 7);
+      state.editorBudgetBase = null;
+      renderEditorSheet();
+      triggerHaptic('selection');
+    });
   }
   if (els.ledgerPaceBadge) {
     els.ledgerPaceBadge.addEventListener('click', () => {
@@ -4229,7 +4268,9 @@ function initBrowserApp() {
   els.calcKeypad.addEventListener('click', (e) => {
     const btn = e.target.closest('.k-btn');
     if (!btn || btn.type === 'submit') return;
-    if (btn.dataset.k !== undefined) {
+    if (btn.dataset.adaptiveMode === 'decimal') {
+      calc.pressDecimal();
+    } else if (btn.dataset.k !== undefined) {
       calc.pressDigit(btn.dataset.k);
     } else if (btn.dataset.op) {
       calc.pressOperator(btn.dataset.op);
@@ -4676,19 +4717,76 @@ function initBrowserApp() {
   }
 
   document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape') return;
-    if (els.confirmModal && !els.confirmModal.hidden) resolveConfirmDialog(false);
-    else if (catVisModal && !catVisModal.hidden) closeCategoryVisualModal();
-    else if (els.recurringModal && !els.recurringModal.hidden) closeRecurringModal();
-    else if (els.noteModal && !els.noteModal.hidden) closeNoteModal(true);
-    else if (els.dateModal && !els.dateModal.hidden) closeDateModal();
-    else if (state.sheetLedgerMenuOpen) closeSheetLedgerMenu();
-    else if (state.ledgerPopoverOpen) closeLedgerPopover();
-    else if (!els.editModal.hidden) closeEditSheet();
-    else if (els.queueModal && !els.queueModal.hidden) closeQueueSheet();
-    else if (!els.settingsModal.hidden) closeSettingsSheet();
-    else if (els.budgetModal && !els.budgetModal.hidden) closeBudgetModal();
-    else if (els.searchModal && !els.searchModal.hidden) closeSearchSheet();
+    if (e.key === 'Escape') {
+      if (els.confirmModal && !els.confirmModal.hidden) resolveConfirmDialog(false);
+      else if (catVisModal && !catVisModal.hidden) closeCategoryVisualModal();
+      else if (els.recurringModal && !els.recurringModal.hidden) closeRecurringModal();
+      else if (els.noteModal && !els.noteModal.hidden) closeNoteModal(true);
+      else if (els.dateModal && !els.dateModal.hidden) closeDateModal();
+      else if (state.sheetLedgerMenuOpen) closeSheetLedgerMenu();
+      else if (state.ledgerPopoverOpen) closeLedgerPopover();
+      else if (!els.editModal.hidden) closeEditSheet();
+      else if (els.queueModal && !els.queueModal.hidden) closeQueueSheet();
+      else if (!els.settingsModal.hidden) closeSettingsSheet();
+      else if (els.budgetModal && !els.budgetModal.hidden) closeBudgetModal();
+      else if (els.searchModal && !els.searchModal.hidden) closeSearchSheet();
+      return;
+    }
+
+    if (!els.editModal || els.editModal.hidden) return;
+    if (
+      (els.confirmModal && !els.confirmModal.hidden) ||
+      (catVisModal && !catVisModal.hidden) ||
+      (els.noteModal && !els.noteModal.hidden) ||
+      (els.dateModal && !els.dateModal.hidden) ||
+      (els.quickTemplatesBackdrop && !els.quickTemplatesBackdrop.hidden) ||
+      state.sheetLedgerMenuOpen
+    ) {
+      return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const targetTag = String(e.target?.tagName || '').toUpperCase();
+    if (
+      targetTag === 'INPUT' ||
+      targetTag === 'TEXTAREA' ||
+      targetTag === 'SELECT' ||
+      Boolean(e.target?.isContentEditable)
+    ) {
+      return;
+    }
+
+    let handled = false;
+    if (/^[0-9]$/.test(e.key)) {
+      calc.pressDigit(e.key);
+      handled = true;
+    } else if (e.key === '.') {
+      calc.pressDecimal();
+      handled = true;
+    } else if (e.key === '+' || e.key === '-' || e.key === '*' || e.key === '/') {
+      calc.pressOperator(e.key);
+      handled = true;
+    } else if (e.key === '=') {
+      calc.evaluate();
+      handled = true;
+    } else if (e.key === 'Backspace') {
+      calc.backspace();
+      handled = true;
+    } else if (e.key === 'Delete') {
+      calc.clear();
+      handled = true;
+    } else if (e.key === 'Enter') {
+      if (calc.hasOperator()) {
+        calc.evaluate();
+      } else {
+        void submitEditorTransaction({ keepOpen: false });
+      }
+      handled = true;
+    }
+    if (handled) {
+      e.preventDefault();
+      els.editError.hidden = true;
+      renderCalcAndBudgetHint();
+    }
   });
 
   els.toggleTokenBtn.addEventListener('click', () => {
@@ -4973,11 +5071,21 @@ function initBrowserApp() {
     });
   }
 
+  function makeStageDepthInterpolator(modalEl) {
+    return (dismissRatio) => {
+      const otherOpen = [els.editModal, els.settingsModal, els.queueModal, els.searchModal].some(
+        (m) => m && m !== modalEl && !m.hidden,
+      );
+      if (otherOpen) return;
+      interpolateStageDepth(dismissRatio);
+    };
+  }
+
   attachSheetDrag(
     els.editSheetGrab,
     els.editSheetPanel,
     closeEditSheet,
-    interpolateStageDepth,
+    makeStageDepthInterpolator(els.editModal),
     {
       fullPanel: true,
       ignoreSelector: '#sheet-ledger-menu, #calc-keypad, .merchant-chips, .pill-row, .sheet-cat-grid',
@@ -4987,7 +5095,7 @@ function initBrowserApp() {
     els.settingsSheetGrab,
     els.settingsSheetPanel,
     closeSettingsSheet,
-    interpolateStageDepth,
+    makeStageDepthInterpolator(els.settingsModal),
     { fullPanel: true, ignoreSelector: '.catalog-drag-handle' },
   );
   if (els.queueSheetGrab && els.queueSheetPanel) {
@@ -4995,7 +5103,7 @@ function initBrowserApp() {
       els.queueSheetGrab,
       els.queueSheetPanel,
       closeQueueSheet,
-      interpolateStageDepth,
+      makeStageDepthInterpolator(els.queueModal),
       { fullPanel: true },
     );
   }
@@ -5004,7 +5112,7 @@ function initBrowserApp() {
       els.searchSheetGrab,
       els.searchSheetPanel,
       closeSearchSheet,
-      interpolateStageDepth,
+      makeStageDepthInterpolator(els.searchModal),
       { fullPanel: true },
     );
   }
@@ -5023,6 +5131,7 @@ function initBrowserApp() {
       getIndex: () => Math.max(0, ['all', TX_TYPE.expense, TX_TYPE.income].indexOf(state.searchType)),
       onSelect: (idx) => {
         state.searchType = ['all', TX_TYPE.expense, TX_TYPE.income][idx] || 'all';
+        state.searchLimit = 40;
         renderSearchResults();
       },
     });
@@ -5067,7 +5176,7 @@ function initBrowserApp() {
   }
   if (els.analyticsExpandMoreBtn) {
     els.analyticsExpandMoreBtn.addEventListener('click', () => {
-      state.analyticsLimit = Number.MAX_SAFE_INTEGER;
+      state.analyticsLimit = (Number(state.analyticsLimit) || 25) + 50;
       renderAnalyticsView();
     });
   }
@@ -5129,12 +5238,14 @@ function initBrowserApp() {
 
   let swallowOutsideGesture = false;
   let swallowResetTimer = 0;
+  let outsideLedgerShieldAttached = false;
 
   function armOutsideGestureShield() {
     swallowOutsideGesture = true;
+    syncOutsideLedgerShield();
     window.clearTimeout(swallowResetTimer);
     swallowResetTimer = window.setTimeout(() => {
-      swallowOutsideGesture = false;
+      disarmOutsideGestureShield();
     }, 450);
   }
 
@@ -5142,6 +5253,7 @@ function initBrowserApp() {
     swallowOutsideGesture = false;
     window.clearTimeout(swallowResetTimer);
     swallowResetTimer = 0;
+    syncOutsideLedgerShield();
   }
 
   function isOutsideOpenLedgerMenu(target) {
@@ -5187,60 +5299,68 @@ function initBrowserApp() {
       closeLedgerPopover();
       consumeEvent(e);
       armOutsideGestureShield();
-      return;
     }
-    if (e.type !== 'pointerdown') return;
-    if (!document.querySelector('.tx-swipe-wrap.is-open')) return;
-    if (e.target.closest('.tx-swipe-wrap.is-open')) return;
-    closeAllOpenSwipeRows();
   }
 
-  for (const evtName of ['touchstart', 'pointerdown', 'mousedown']) {
-    document.addEventListener(evtName, handleOutsideLedgerStart, { capture: true, passive: false });
+  function handleOutsideLedgerEnd(e) {
+    if (!swallowOutsideGesture) return;
+    consumeEvent(e);
+    if (e.type !== 'contextmenu') {
+      window.clearTimeout(swallowResetTimer);
+      swallowResetTimer = window.setTimeout(disarmOutsideGestureShield, 80);
+    }
   }
-  for (const evtName of ['touchend', 'pointerup', 'mouseup', 'contextmenu']) {
-    document.addEventListener(
-      evtName,
-      (e) => {
-        if (!swallowOutsideGesture) return;
-        consumeEvent(e);
-        if (evtName !== 'contextmenu') {
-          window.clearTimeout(swallowResetTimer);
-          swallowResetTimer = window.setTimeout(disarmOutsideGestureShield, 80);
-        }
-      },
-      { capture: true, passive: false },
-    );
+
+  function handleOutsideLedgerFocusIn(e) {
+    if (!swallowOutsideGesture) return;
+    consumeEvent(e);
+    if (e.target && typeof e.target.blur === 'function') {
+      e.target.blur();
+    }
   }
-  document.addEventListener(
-    'focusin',
-    (e) => {
-      if (!swallowOutsideGesture) return;
+
+  function handleOutsideLedgerClick(e) {
+    if (swallowOutsideGesture) {
+      disarmOutsideGestureShield();
       consumeEvent(e);
-      if (e.target && typeof e.target.blur === 'function') {
-        e.target.blur();
-      }
-    },
-    true,
-  );
+      return;
+    }
+    const outsideKind = isOutsideOpenLedgerMenu(e.target);
+    if (outsideKind === 'sheet') {
+      closeSheetLedgerMenu();
+      consumeEvent(e);
+    } else if (outsideKind === 'header') {
+      closeLedgerPopover();
+      consumeEvent(e);
+    }
+  }
+
+  function syncOutsideLedgerShield() {
+    const needShield = Boolean(
+      state.ledgerPopoverOpen || state.sheetLedgerMenuOpen || swallowOutsideGesture,
+    );
+    if (needShield === outsideLedgerShieldAttached) return;
+    outsideLedgerShieldAttached = needShield;
+    const method = needShield ? 'addEventListener' : 'removeEventListener';
+    for (const evtName of ['touchstart', 'pointerdown', 'mousedown']) {
+      document[method](evtName, handleOutsideLedgerStart, { capture: true, passive: false });
+    }
+    for (const evtName of ['touchend', 'pointerup', 'mouseup', 'contextmenu']) {
+      document[method](evtName, handleOutsideLedgerEnd, { capture: true, passive: false });
+    }
+    document[method]('focusin', handleOutsideLedgerFocusIn, true);
+    document[method]('click', handleOutsideLedgerClick, true);
+  }
+
   document.addEventListener(
-    'click',
+    'pointerdown',
     (e) => {
-      if (swallowOutsideGesture) {
-        disarmOutsideGestureShield();
-        consumeEvent(e);
-        return;
-      }
-      const outsideKind = isOutsideOpenLedgerMenu(e.target);
-      if (outsideKind === 'sheet') {
-        closeSheetLedgerMenu();
-        consumeEvent(e);
-      } else if (outsideKind === 'header') {
-        closeLedgerPopover();
-        consumeEvent(e);
-      }
+      if (state.sheetLedgerMenuOpen || state.ledgerPopoverOpen || swallowOutsideGesture) return;
+      if (!document.querySelector('.tx-swipe-wrap.is-open')) return;
+      if (e.target?.closest?.('.tx-swipe-wrap.is-open')) return;
+      closeAllOpenSwipeRows();
     },
-    true,
+    { passive: true },
   );
   if (els.viewLedger) {
     els.viewLedger.addEventListener(
@@ -5659,16 +5779,14 @@ function initBrowserApp() {
         };
       }
 
-      let updatedCount = 0;
-      let skippedCount = 0;
+      const editEntries = [];
       for (const tx of transactions) {
         const nextNote = replaceNoteTag(tx.note, sourceTag, normalizedTarget);
         if (nextNote === String(tx.note || '')) continue;
-        try {
-          if (tx.syncStatus === SYNC_STATUS.synced) {
-            store.ensureRemoteTransactionCached(tx);
-          }
-          store.queueEditTransaction(tx.id, {
+        editEntries.push({
+          id: tx.id,
+          remoteTx: tx.syncStatus === SYNC_STATUS.synced ? tx : null,
+          fields: {
             date: tx.date,
             type: tx.type,
             category: tx.category,
@@ -5677,12 +5795,12 @@ function initBrowserApp() {
             merchant: tx.merchant || '',
             note: nextNote,
             ledger: tx.ledger || MASTER_LEDGER_NAME,
-          });
-          updatedCount += 1;
-        } catch {
-          skippedCount += 1;
-        }
+          },
+        });
       }
+      const batchRes = store.queueBatchEdits(editEntries);
+      const updatedCount = batchRes.updated;
+      const skippedCount = batchRes.skipped.length;
 
       if (incomePayload) {
         try {
@@ -5769,7 +5887,7 @@ function initBrowserApp() {
       for (const cat of list) {
         const btn = createEl('button', 'batch-picker-item');
         btn.type = 'button';
-        btn.appendChild(createCategoryBadgeEl(cat, 26, 7));
+        btn.appendChild(createCategoryBadgeEl(cat, 26, 7, catalogs.categoryVisuals));
         btn.appendChild(createEl('span', '', cat));
         btn.addEventListener('click', () => selectDraft(cat, btn));
         els.batchPickerList.appendChild(btn);
@@ -5798,11 +5916,10 @@ function initBrowserApp() {
         closeBatchPickerModal();
         return;
       }
-      for (const tx of meta.items) {
-        if (tx.syncStatus === SYNC_STATUS.synced) {
-          store.ensureRemoteTransactionCached(tx);
-        }
-        store.queueEditTransaction(tx.id, {
+      const editEntries = meta.items.map((tx) => ({
+        id: tx.id,
+        remoteTx: tx.syncStatus === SYNC_STATUS.synced ? tx : null,
+        fields: {
           date: tx.date,
           type: tx.type,
           merchant: tx.merchant || '',
@@ -5816,8 +5933,9 @@ function initBrowserApp() {
               : tx.ledger
               ? normalizeLedgerName(tx.ledger)
               : state.activeLedger,
-        });
-      }
+        },
+      }));
+      store.queueBatchEdits(editEntries);
       closeBatchPickerModal();
       exitBatchMode();
       triggerHaptic('success');
@@ -5883,31 +6001,36 @@ function initBrowserApp() {
       });
       if (!confirmed) return;
       flushPendingDeleteNow();
-      const undoRecords = [];
-      let shouldSync = false;
       const holdUntil = Date.now() + 4500;
-      for (const tx of meta.items) {
-        if (tx.syncStatus === SYNC_STATUS.synced) {
-          store.ensureRemoteTransactionCached(tx);
+      const cloudRowsById = new Map();
+      if (Array.isArray(state.searchCloudRows)) {
+        for (const r of state.searchCloudRows) {
+          if (r && r.id) cloudRowsById.set(r.id, r);
         }
-        const removedCloudRow = Array.isArray(state.searchCloudRows)
-          ? state.searchCloudRows.find((r) => r.id === tx.id) || null
-          : null;
-        if (removedCloudRow) {
-          state.searchCloudRows = state.searchCloudRows.filter((r) => r.id !== tx.id);
-        }
-        const prevQueueItem = store.getQueue().find((q) => q.id === tx.id) || null;
-        const res = store.queueDeleteTransaction(tx.id, { holdUntil });
-        if (res.coalesced === 'noop') {
-          if (removedCloudRow && Array.isArray(state.searchCloudRows)) {
-            state.searchCloudRows = [...state.searchCloudRows, removedCloudRow];
-          }
-          continue;
-        }
-        if (res.coalesced !== 'discarded' || String(tx.id).startsWith('rec_')) {
+      }
+      const deleteEntries = meta.items.map((tx) => ({
+        id: tx.id,
+        remoteTx: tx.syncStatus === SYNC_STATUS.synced ? tx : null,
+      }));
+      const batchRes = store.queueBatchDeletes(deleteEntries, { holdUntil });
+      const undoRecords = [];
+      const removedCloudIds = new Set();
+      let shouldSync = false;
+      for (const res of batchRes.results) {
+        if (res.coalesced === 'noop') continue;
+        if (res.coalesced !== 'discarded' || String(res.id).startsWith('rec_')) {
           shouldSync = true;
         }
-        undoRecords.push({ id: tx.id, prevQueueItem, removedCloudRow });
+        const removedCloudRow = cloudRowsById.get(res.id) || null;
+        if (removedCloudRow) removedCloudIds.add(res.id);
+        undoRecords.push({
+          id: res.id,
+          prevQueueItem: res.prevQueueItem || null,
+          removedCloudRow,
+        });
+      }
+      if (removedCloudIds.size > 0 && Array.isArray(state.searchCloudRows)) {
+        state.searchCloudRows = state.searchCloudRows.filter((r) => !removedCloudIds.has(r.id));
       }
       if (undoRecords.length === 0) return;
       exitBatchMode();

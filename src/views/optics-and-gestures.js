@@ -818,13 +818,31 @@ export function createDropletLensRenderer({
     lensGL.texReady = true;
   }
 
+  let outImgCache = null;
+  let outImgW = 0;
+  let outImgH = 0;
+  const _chanBuf = new Float64Array(2);
+  const _trackR = new Float64Array(4);
+  const _trackG = new Float64Array(4);
+  const _trackB = new Float64Array(4);
+
   function rebuildSourceTexture(force = false) {
+    const palette = getPalette();
+    const badgeSig = badgeEl && !badgeEl.hidden ? badgeEl.textContent.trim() : '';
+    if (
+      !force &&
+      srcTrackW > 0 &&
+      srcTrackH > 0 &&
+      badgeSig === srcBadgeSig &&
+      palette.themeKey === srcThemeSig
+    ) {
+      return true;
+    }
+
     const trackRect = glassTabsEl.getBoundingClientRect();
     const trackW = Math.round(trackRect.width || glassTabsEl.clientWidth || 0);
     if (trackW <= 0) return false;
     const trackH = Math.max(40, Math.round(trackRect.height || glassTabsEl.clientHeight || 58));
-    const palette = getPalette();
-    const badgeSig = badgeEl && !badgeEl.hidden ? badgeEl.textContent.trim() : '';
     if (
       !force &&
       Math.abs(trackW - srcTrackW) <= 1 &&
@@ -994,7 +1012,14 @@ export function createDropletLensRenderer({
       activeCanvas.width = targetW;
       activeCanvas.height = targetH;
     }
-    const outImg = ctx.createImageData(targetW, targetH);
+    if (!outImgCache || outImgW !== targetW || outImgH !== targetH) {
+      outImgCache = ctx.createImageData(targetW, targetH);
+      outImgW = targetW;
+      outImgH = targetH;
+    } else {
+      outImgCache.data.fill(0);
+    }
+    const outImg = outImgCache;
     const out = outImg.data;
     const src = srcImgDataCache.data;
     const sw = srcImgDataCache.width;
@@ -1010,12 +1035,17 @@ export function createDropletLensRenderer({
     const [topR, topG, topB] = palette.trackTopRim;
     const [botR, botG, botB] = palette.trackBotRim;
 
-    const sampleChan = (tx, ty, ch) => {
+    const sampleChanInto = (tx, ty, ch) => {
       const sx = Math.round(tx * srcDpr);
       const sy = Math.round(ty * srcDpr);
-      if (sx < 0 || sx >= sw || sy < 0 || sy >= sh) return [0, 0];
+      if (sx < 0 || sx >= sw || sy < 0 || sy >= sh) {
+        _chanBuf[0] = 0;
+        _chanBuf[1] = 0;
+        return;
+      }
       const idx = (sy * sw + sx) * 4;
-      return [src[idx + ch] / 255, src[idx + 3] / 255];
+      _chanBuf[0] = src[idx + ch] / 255;
+      _chanBuf[1] = src[idx + 3] / 255;
     };
 
     const smoothstep = (e0, e1, v) => {
@@ -1023,13 +1053,19 @@ export function createDropletLensRenderer({
       return t * t * (3 - 2 * t);
     };
 
-    const sampleTrack2D = (tx, ty) => {
+    const sampleTrackInto = (tx, ty, dst) => {
       const tpX = tx - tw * 0.5;
       const tpY = ty - th * 0.5;
       const tqX = tpX - Math.max(-tSpine, Math.min(tSpine, tpX));
       const tDist = Math.hypot(tqX, tpY);
       const fillMask = 1 - smoothstep(tr - 0.8, tr + 0.5, tDist);
-      if (fillMask <= 0.001) return [0, 0, 0, 0];
+      if (fillMask <= 0.001) {
+        dst[0] = 0;
+        dst[1] = 0;
+        dst[2] = 0;
+        dst[3] = 0;
+        return;
+      }
       const rimMask =
         smoothstep(tr - 2.0, tr - 0.9, tDist) * (1 - smoothstep(tr - 0.3, tr + 0.5, tDist));
       const isTop = tpY < 0;
@@ -1038,11 +1074,10 @@ export function createDropletLensRenderer({
       const trG = isTop ? topG : botG;
       const trB = isTop ? topB : botB;
       const mixAmt = rimMask * topHint * 1.45;
-      const rC = tfR + (trR - tfR) * mixAmt;
-      const gC = tfG + (trG - tfG) * mixAmt;
-      const bC = tfB + (trB - tfB) * mixAmt;
-      const a = Math.min(0.85, tfA * fillMask + rimMask * topHint);
-      return [rC, gC, bC, a];
+      dst[0] = tfR + (trR - tfR) * mixAmt;
+      dst[1] = tfG + (trG - tfG) * mixAmt;
+      dst[2] = tfB + (trB - tfB) * mixAmt;
+      dst[3] = Math.min(0.85, tfA * fillMask + rimMask * topHint);
     };
 
     for (let py = 0; py < targetH; py += 1) {
@@ -1100,14 +1135,20 @@ export function createDropletLensRenderer({
         const eBx = nx * (trackPinch + 0.9);
         const eBy = ny * (trackPinch + 0.9);
 
-        const tR = sampleTrack2D(cx + lx + mRx + (eRx - mRx) * endCapZone, cy + ly + mRy + (eRy - mRy) * endCapZone);
-        const tG = sampleTrack2D(cx + lx + mGx + (eGx - mGx) * endCapZone, cy + ly + mGy + (eGy - mGy) * endCapZone);
-        const tB = sampleTrack2D(cx + lx + mBx + (eBx - mBx) * endCapZone, cy + ly + mBy + (eBy - mBy) * endCapZone);
-        const tAlpha = Math.max(tR[3], tG[3], tB[3]);
+        sampleTrackInto(cx + lx + mRx + (eRx - mRx) * endCapZone, cy + ly + mRy + (eRy - mRy) * endCapZone, _trackR);
+        sampleTrackInto(cx + lx + mGx + (eGx - mGx) * endCapZone, cy + ly + mGy + (eGy - mGy) * endCapZone, _trackG);
+        sampleTrackInto(cx + lx + mBx + (eBx - mBx) * endCapZone, cy + ly + mBy + (eBy - mBy) * endCapZone, _trackB);
+        const tAlpha = Math.max(_trackR[3], _trackG[3], _trackB[3]);
 
-        const [sRr, sRa] = sampleChan(pRx, pRy, 0);
-        const [sGg, sGa] = sampleChan(pGx, pGy, 1);
-        const [sBb, sBa] = sampleChan(pBx, pBy, 2);
+        sampleChanInto(pRx, pRy, 0);
+        const sRr = _chanBuf[0];
+        const sRa = _chanBuf[1];
+        sampleChanInto(pGx, pGy, 1);
+        const sGg = _chanBuf[0];
+        const sGa = _chanBuf[1];
+        sampleChanInto(pBx, pBy, 2);
+        const sBb = _chanBuf[0];
+        const sBa = _chanBuf[1];
         const iAlpha = Math.min(1, Math.max(sRa, sGa, sBa));
 
         const rimBand = smoothstep(0.935, 0.99, d) * inside * swell;
@@ -1122,9 +1163,9 @@ export function createDropletLensRenderer({
         const rimB = rimBase;
         const rimAlpha = rimBase;
 
-        const underR = tR[0] * tR[3] * (1 - sRa) + sRr * sRa;
-        const underG = tG[1] * tG[3] * (1 - sGa) + sGg * sGa;
-        const underB = tB[2] * tB[3] * (1 - sBa) + sBb * sBa;
+        const underR = _trackR[0] * _trackR[3] * (1 - sRa) + sRr * sRa;
+        const underG = _trackG[1] * _trackG[3] * (1 - sGa) + sGg * sGa;
+        const underB = _trackB[2] * _trackB[3] * (1 - sBa) + sBb * sBa;
         const underAlpha = Math.min(1, iAlpha + tAlpha * (1 - iAlpha));
 
         const rimFade = 1 - iAlpha * 0.5;

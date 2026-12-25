@@ -443,7 +443,7 @@ export function createSettingsView({ store, state, els, helpers, actions, consta
             iconBtn.type = 'button';
             iconBtn.setAttribute('aria-label', `自定義 ${name} 圖示與顏色`);
             iconBtn.title = '自定義圖示與顏色';
-            iconBtn.appendChild(createCategoryBadgeEl(name, 26, 7));
+            iconBtn.appendChild(createCategoryBadgeEl(name, 26, 7, catalogs.categoryVisuals));
             iconBtn.addEventListener('click', () => openCategoryVisualModal(name));
             left.appendChild(iconBtn);
           }
@@ -1009,11 +1009,12 @@ export function createSettingsView({ store, state, els, helpers, actions, consta
     }
 
     const today = formatLocalDate(new Date());
+    const categoryVisuals = store.getCatalogs().categoryVisuals;
     for (const rule of rules) {
       const row = createEl('div', `recurring-rule-row${rule.enabled === false ? ' is-paused' : ''}`);
       const trigger = createEl('button', 'recurring-rule-trigger');
       trigger.type = 'button';
-      trigger.appendChild(createCategoryBadgeEl(rule.category, 32, 9));
+      trigger.appendChild(createCategoryBadgeEl(rule.category, 32, 9, categoryVisuals));
 
       const main = createEl('div', 'recurring-rule-main');
       const titleRow = createEl('div', 'recurring-rule-title-row');

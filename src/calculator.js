@@ -12,6 +12,7 @@ function formatCurrencyLocal(amount) {
  */
 export function createCalculatorKeypad() {
   const MAX_DIGITS = 8;
+  const MAX_FRACTION_DIGITS = 3;
   const MAX_VALUE = 10 ** MAX_DIGITS - 1;
   const ALLOWED_OPS = new Set(['+', '-', '*', '/']);
   const OP_DISPLAY_MAP = { '+': '+', '-': '−', '*': '×', '/': '÷' };
@@ -26,13 +27,14 @@ export function createCalculatorKeypad() {
   function computeRawValue() {
     const all = getAllTokens();
     if (all.length === 0) return 0;
-    const first = Number.parseInt(all[0], 10);
+    const first = Number.parseFloat(all[0]);
     const addSub = [Number.isFinite(first) ? first : 0];
     for (let i = 1; i < all.length; i += 2) {
       const op = all[i];
       const rhs = all[i + 1];
       if (rhs === undefined) break;
-      const val = Number.parseInt(rhs, 10) || 0;
+      const parsed = Number.parseFloat(rhs);
+      const val = Number.isFinite(parsed) ? parsed : 0;
       if (op === '*') {
         addSub[addSub.length - 1] *= val;
       } else if (op === '/') {
@@ -59,6 +61,13 @@ export function createCalculatorKeypad() {
         currentInput = /^0+$/.test(ch) ? '0' : ch;
         return;
       }
+      if (currentInput.includes('.')) {
+        const frac = currentInput.split('.')[1] || '';
+        const rem = MAX_FRACTION_DIGITS - frac.length;
+        if (rem <= 0) return;
+        currentInput += ch.length <= rem ? ch : ch.slice(0, rem);
+        return;
+      }
       if (currentInput === '0' || currentInput === '') {
         currentInput = /^0+$/.test(ch) ? '0' : ch;
         return;
@@ -67,11 +76,27 @@ export function createCalculatorKeypad() {
       if (remaining <= 0) return;
       currentInput += ch.length <= remaining ? ch : ch.slice(0, remaining);
     },
+    pressDecimal() {
+      if (pendingReplace) {
+        pendingReplace = false;
+        currentInput = '0.';
+        return;
+      }
+      if (currentInput === '') {
+        currentInput = '0.';
+        return;
+      }
+      if (currentInput.includes('.')) return;
+      currentInput += '.';
+    },
     pressOperator(op) {
       if (!ALLOWED_OPS.has(op)) return;
       pendingReplace = false;
       if (currentInput !== '') {
-        tokens.push(currentInput, op);
+        const cleanOperand = currentInput.endsWith('.')
+          ? currentInput.slice(0, -1) || '0'
+          : currentInput;
+        tokens.push(cleanOperand, op);
         currentInput = '';
       } else if (tokens.length >= 2) {
         tokens[tokens.length - 1] = op;
@@ -131,6 +156,10 @@ export function createCalculatorKeypad() {
       return `${getAllTokens().map((t) => OP_DISPLAY_MAP[t] || t).join(' ')} =`;
     },
     formatDisplay() {
+      if (tokens.length === 0 && currentInput.includes('.')) {
+        const [intPart = '0', fracPart = ''] = currentInput.split('.');
+        return `${formatCurrencyLocal(Number.parseInt(intPart, 10) || 0)}.${fracPart}`;
+      }
       return formatCurrencyLocal(computeRawValue());
     },
   };

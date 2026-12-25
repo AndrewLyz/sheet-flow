@@ -7892,6 +7892,352 @@ test('v0.15.9.0 (F2): tag settle helpers, CJK-glued replacement, and share forma
   assert.ok(multiYearMixed.includes('（註：僅含目前已載入的前 2 筆）'));
 });
 
+test('v0.15.10.0 (U4): calculator decimals, adaptive 000/decimal key, single-ledger quick-date toggle, and search ledger cycling', async () => {
+  // 1. Calculator decimal expressions
+  const calc = createCalculatorKeypad();
+  for (const ch of ['3', '8', '0']) calc.pressDigit(ch);
+  calc.pressOperator('*');
+  calc.pressDigit('1');
+  calc.pressDecimal();
+  calc.pressDigit('1');
+  assert.equal(calc.getValue(), 418);
+  assert.equal(calc.evaluate(), 418);
+
+  calc.clear();
+  for (const ch of ['5', '0', '0']) calc.pressDigit(ch);
+  calc.pressOperator('*');
+  calc.pressDigit('0');
+  calc.pressDecimal();
+  calc.pressDigit('8');
+  calc.pressDigit('5');
+  assert.equal(calc.getValue(), 425);
+
+  calc.clear();
+  for (const ch of ['5', '0', '0']) calc.pressDigit(ch);
+  calc.pressOperator('*');
+  calc.pressDecimal();
+  calc.pressDigit('8');
+  calc.pressDigit('5');
+  assert.equal(calc.getValue(), 425);
+
+  // Trailing decimal stripped on operator
+  calc.clear();
+  calc.pressDigit('1');
+  calc.pressDigit('2');
+  calc.pressDecimal();
+  calc.pressOperator('+');
+  assert.equal(calc.getExpression().includes('12 +'), true);
+  assert.equal(calc.getExpression().includes('12.'), false);
+
+  // Direct decimal display + MAX_FRACTION_DIGITS = 3
+  calc.clear();
+  calc.pressDigit('1');
+  calc.pressDigit('2');
+  calc.pressDigit('0');
+  calc.pressDigit('0');
+  calc.pressDecimal();
+  calc.pressDigit('5');
+  calc.pressDigit('6');
+  calc.pressDigit('7');
+  calc.pressDigit('8'); // capped at 3 fractional digits
+  assert.equal(calc.formatDisplay(), '1,200.567');
+
+  // 2. EditorView adaptive 000 / decimal flip + single-ledger quick-date toggle
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage, clock: () => '2026-12-25T08:00:00Z' });
+  const todayIso = (() => {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  })();
+  const calcTripleZeroBtn = createMockDomElement('button', 'k-btn is-multi-zero', '000');
+  const sheetQuickDateBtn = createMockDomElement('button', 'sheet-quick-date-btn', '切到昨天');
+  const sheetLedgerDropdown = createMockDomElement('div');
+  const sheetLedgerBtn = createMockDomElement('button');
+  const editorCalc = createCalculatorKeypad();
+  const editorState = {
+    activeLedger: MASTER_LEDGER_NAME,
+    editingTx: null,
+    editingTemplateId: null,
+    sheetType: '支出',
+    sheetLedger: MASTER_LEDGER_NAME,
+    sheetLedgerMenuOpen: false,
+    sheetCategory: '飲食',
+    sheetCategoryByType: { 支出: '飲食', 收入: '薪資' },
+    sheetCategoryTouchedByType: { 支出: false, 收入: false },
+    sheetPayment: '現金',
+    sheetDate: todayIso,
+    sheetNote: '',
+  };
+  const editorView = createEditorView({
+    store,
+    calc: editorCalc,
+    state: editorState,
+    els: {
+      editModalTitle: createMockDomElement('h2'),
+      editTypeSeg: createMockDomElement('div'),
+      editSegmentBtns: [],
+      editError: createMockDomElement('p'),
+      editNote: createMockDomElement('textarea'),
+      editMerchant: createMockDomElement('input'),
+      noteHistorySection: createMockDomElement('div'),
+      noteHistoryLabel: createMockDomElement('div'),
+      noteHistoryChips: createMockDomElement('div'),
+      noteCharCount: createMockDomElement('span'),
+      noteQuickTags: createMockDomElement('div'),
+      editNotePreview: createMockDomElement('span'),
+      editNoteTrigger: createMockDomElement('button'),
+      calcValue: createMockDomElement('span'),
+      calcExpr: createMockDomElement('span'),
+      calcTripleZeroBtn,
+      calcSubmitBtn: createMockDomElement('button'),
+      editBudgetHint: createMockDomElement('span'),
+      merchantChips: createMockDomElement('div'),
+      sheetCatGrid: createMockDomElement('div'),
+      sheetPaymentPills: createMockDomElement('div'),
+      sheetLedgerDropdown,
+      sheetLedgerBtn,
+      sheetLedgerLabel: createMockDomElement('span'),
+      sheetLedgerMenu: createMockDomElement('div'),
+      sheetQuickDateBtn,
+      editDateLabel: createMockDomElement('span'),
+      editSaveTemplateBtn: createMockDomElement('button'),
+      editSaveMoreBtn: createMockDomElement('button'),
+      editDeleteBtn: createMockDomElement('button'),
+      editDuplicateBtn: createMockDomElement('button'),
+      editRevertBtn: createMockDomElement('button'),
+    },
+    helpers: {
+      createEl: createMockDomElement,
+      createCssCategoryBadgeEl: () => createMockDomElement('span'),
+      triggerTransientClass: () => {},
+    },
+    actions: {
+      closeLedgerPopover: () => {},
+      showToast: () => {},
+      openConfirmDialog: async () => true,
+      renderCatalogManager: () => {},
+      runBackgroundSync: async () => {},
+    },
+  });
+
+  editorView.renderEditorSheet();
+  assert.equal(sheetQuickDateBtn.hidden, false);
+  assert.equal(sheetLedgerDropdown.hidden, true);
+  assert.equal(sheetQuickDateBtn.textContent, '切到昨天');
+  assert.equal(calcTripleZeroBtn.textContent, '000');
+  assert.equal(calcTripleZeroBtn.dataset.adaptiveMode, '000');
+
+  editorCalc.pressDigit('3');
+  editorCalc.pressOperator('*');
+  editorView.renderCalcAndBudgetHint();
+  assert.equal(calcTripleZeroBtn.textContent, '.');
+  assert.equal(calcTripleZeroBtn.dataset.adaptiveMode, 'decimal');
+
+  // Switch date to yesterday -> button flips to 回到今天
+  editorState.sheetDate = '2020-01-01';
+  editorView.renderEditorSheet();
+  assert.equal(sheetQuickDateBtn.textContent, '回到今天');
+
+  // Edit mode hides quick-date and disables ledger button when single-ledger
+  editorState.editingTx = { id: 'tx_1', syncStatus: 'synced' };
+  editorView.renderEditorSheet();
+  assert.equal(sheetQuickDateBtn.hidden, true);
+  assert.equal(sheetLedgerDropdown.hidden, false);
+  assert.equal(sheetLedgerBtn.disabled, true);
+
+  // Adding a 2nd ledger restores dropdown in Create mode
+  store.addCatalogItem('ledgers', '旅遊帳');
+  editorState.editingTx = null;
+  editorView.renderEditorSheet();
+  assert.equal(sheetQuickDateBtn.hidden, true);
+  assert.equal(sheetLedgerDropdown.hidden, false);
+  assert.equal(sheetLedgerBtn.disabled, false);
+
+  // 3. Multi-ledger search cycling + 40-item pagination with full-list totals
+  store.addCatalogItem('ledgers', '工作帳');
+  for (let i = 1; i <= 50; i += 1) {
+    store.addTransaction({
+      date: `2026-12-${String((i % 28) + 1).padStart(2, '0')}`,
+      type: '支出',
+      category: '飲食',
+      amount: 100,
+      paymentMethod: '現金',
+      merchant: `咖啡店${i}`,
+      note: '',
+      ledger: i % 2 === 0 ? '旅遊帳' : '工作帳',
+    });
+  }
+  let renderedRowsCount = 0;
+  const searchSummaryBar = createMockDomElement('div');
+  const searchResultsList = createMockDomElement('div');
+  const searchLedgerToggleBtn = createMockDomElement('button');
+  const searchState = {
+    activeLedger: '旅遊帳',
+    searchQuery: '',
+    searchType: 'all',
+    searchLedgerScope: 'current',
+    searchLedgerTarget: '',
+    searchLimit: 40,
+    searchCloudRows: null,
+    searchCloudQuery: '',
+    searchCloudStatus: 'idle',
+    searchCloudTruncated: false,
+    searchDebounceTimer: null,
+    searchRequestSeq: 0,
+  };
+  const { createSearchView } = await import('../src/views/search-view.js');
+  const searchView = createSearchView({
+    store,
+    syncEngine: { searchCloud: async () => ({ ok: true, transactions: [] }) },
+    state: searchState,
+    els: {
+      searchInput: createMockDomElement('input'),
+      searchModal: createMockDomElement('div'),
+      searchResultsList,
+      searchQuickSection: createMockDomElement('div'),
+      searchSummaryBar,
+      searchCloudStatus: createMockDomElement('span'),
+      searchClearBtn: createMockDomElement('button'),
+      searchLedgerToggleBtn,
+    },
+    helpers: {
+      createEl: createMockDomElement,
+      formatExpenseAmount: (n) => `-${n}`,
+      formatIncomeAmount: (n) => `+${n}`,
+      renderTxGroupList: (_container, rows) => {
+        renderedRowsCount = rows.length;
+      },
+    },
+    actions: {
+      closeAllOpenSwipeRows: () => {},
+      closeLedgerPopover: () => {},
+      setStageDepth: () => {},
+      changeMonth: () => {},
+      goToPage: () => {},
+      renderAll: () => {},
+    },
+  });
+
+  searchState.searchQuery = '咖啡店';
+  searchView.renderResults();
+  assert.equal(searchState.searchLedgerTarget, '');
+  assert.equal(renderedRowsCount, 25); // 旅遊帳 has 25 rows
+
+  searchView.cycleLedger();
+  assert.equal(searchState.searchLedgerTarget, MASTER_LEDGER_NAME);
+  assert.equal(renderedRowsCount, 40); // capped at 40 of 50
+  assert.ok(searchSummaryBar.textContent.includes('50') || searchResultsList.children.some((c) => c.className === 'search-load-more-wrap'));
+  const loadMoreWrap = searchResultsList.children.find((c) => c.className === 'search-load-more-wrap');
+  assert.ok(loadMoreWrap, 'Expected search load-more wrapper when >40 rows match');
+  assert.ok(loadMoreWrap.children[0].textContent.includes('10'));
+  loadMoreWrap.children[0].dispatchEvent('click');
+  assert.equal(renderedRowsCount, 50);
+
+  searchView.cycleLedger();
+  assert.equal(searchState.searchLedgerTarget, '工作帳');
+  assert.equal(searchState.searchLimit, 40);
+  searchView.cycleLedger();
+  assert.equal(searchState.searchLedgerTarget, '旅遊帳');
+});
+
+test('v0.15.10.0 (P4): edit keeps merchant count, batch edits/deletes write queue once, and merchant suggestions cache invalidates', () => {
+  const baseStorage = createMemoryStorage();
+  let queueWrites = 0;
+  const countedStorage = {
+    getItem: (k) => baseStorage.getItem(k),
+    setItem: (k, v) => {
+      if (k === STORAGE_KEYS.queue) queueWrites += 1;
+      baseStorage.setItem(k, v);
+    },
+    removeItem: (k) => baseStorage.removeItem(k),
+    clear: () => baseStorage.clear(),
+  };
+  const store = createLedgerStore({ storage: countedStorage, clock: () => '2026-12-25T08:00:00Z' });
+  const tx1 = store.addTransaction({
+    date: '2026-12-01',
+    type: '支出',
+    category: '飲食',
+    amount: 120,
+    paymentMethod: '現金',
+    merchant: '星巴克',
+    note: '美式',
+    ledger: MASTER_LEDGER_NAME,
+  });
+  const tx2 = store.addTransaction({
+    date: '2026-12-02',
+    type: '支出',
+    category: '飲食',
+    amount: 150,
+    paymentMethod: '現金',
+    merchant: '路易莎',
+    note: '拿鐵',
+    ledger: MASTER_LEDGER_NAME,
+  });
+  const tx3 = store.addTransaction({
+    date: '2026-12-03',
+    type: '支出',
+    category: '飲食',
+    amount: 200,
+    paymentMethod: '現金',
+    merchant: '全家',
+    note: '便當',
+    ledger: MASTER_LEDGER_NAME,
+  });
+
+  const beforeMerchants = JSON.parse(baseStorage.getItem(STORAGE_KEYS.merchants) || '{}');
+  assert.equal(beforeMerchants['星巴克'].count, 1);
+
+  // Single edit does NOT increment merchant count
+  store.queueEditTransaction(tx1.id, {
+    ...tx1,
+    amount: 135,
+  });
+  const afterMerchants = JSON.parse(baseStorage.getItem(STORAGE_KEYS.merchants) || '{}');
+  assert.equal(afterMerchants['星巴克'].count, 1);
+
+  // Merchant suggestions cache returns same items and invalidates on new tx
+  const s1 = store.getMerchantSuggestions({ limit: 10, referenceDate: '2026-12-25' });
+  const s2 = store.getMerchantSuggestions({ limit: 10, referenceDate: '2026-12-25' });
+  assert.deepEqual(s1, s2);
+  store.addTransaction({
+    date: '2026-12-24',
+    type: '支出',
+    category: '飲食',
+    amount: 99,
+    paymentMethod: '現金',
+    merchant: '新店家',
+    note: '',
+    ledger: MASTER_LEDGER_NAME,
+  });
+  const s3 = store.getMerchantSuggestions({ limit: 10, referenceDate: '2026-12-25' });
+  assert.ok(s3.includes('新店家'));
+
+  // Batch edit writes queue once across 3 items
+  queueWrites = 0;
+  const editRes = store.queueBatchEdits([
+    { id: tx1.id, fields: { ...tx1, note: '#已報帳' } },
+    { id: tx2.id, fields: { ...tx2, note: '#已報帳' } },
+    { id: tx3.id, fields: { ...tx3, note: '#已報帳' } },
+  ]);
+  assert.equal(editRes.updated, 3);
+  assert.equal(queueWrites, 1);
+
+  // Batch delete writes queue once across 3 items
+  queueWrites = 0;
+  const delRes = store.queueBatchDeletes([
+    { id: tx1.id },
+    { id: tx2.id },
+    { id: tx3.id },
+  ]);
+  assert.equal(delRes.discardedCount, 3);
+  assert.equal(queueWrites, 1);
+  assert.equal(delRes.results.every((r) => r.prevQueueItem && r.prevQueueItem.id), true);
+});
+
+
 
 
 

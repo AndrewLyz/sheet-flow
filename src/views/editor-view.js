@@ -50,6 +50,7 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     renderCatalogManager,
     runBackgroundSync,
     applyAnalyticsCustomRange,
+    syncOutsideLedgerShield,
   } = actions;
 
   function syncScrollFade(el, axis, cls) {
@@ -166,6 +167,9 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     if (els.sheetLedgerBtn) {
       els.sheetLedgerBtn.setAttribute('aria-expanded', String(state.sheetLedgerMenuOpen));
     }
+    if (typeof syncOutsideLedgerShield === 'function') {
+      syncOutsideLedgerShield();
+    }
   }
 
   function closeSheetLedgerMenu() {
@@ -273,6 +277,24 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     scheduleScrollFadeSync(els.sheetCatGrid, 'y', 'has-more-rows');
     scheduleScrollFadeSync(els.sheetPaymentPills, 'x', 'has-scroll-right');
 
+    const isSingleLedger =
+      catalogs.ledgers.length <= 1 &&
+      (!state.sheetLedger || state.sheetLedger === MASTER_LEDGER_NAME);
+    const showQuickDate = Boolean(isSingleLedger && !state.editingTx && els.sheetQuickDateBtn);
+    if (els.sheetQuickDateBtn) {
+      els.sheetQuickDateBtn.hidden = !showQuickDate;
+      if (showQuickDate) {
+        const todayIso = formatLocalDate(new Date());
+        const isToday = state.sheetDate === todayIso;
+        els.sheetQuickDateBtn.textContent = isToday ? '切到昨天' : '回到今天';
+        els.sheetQuickDateBtn.classList.toggle('is-yesterday', !isToday);
+        els.sheetQuickDateBtn.setAttribute('aria-label', isToday ? '切換日期為昨天' : '切換日期為今天');
+      }
+    }
+    if (els.sheetLedgerDropdown) {
+      els.sheetLedgerDropdown.hidden = showQuickDate;
+    }
+
     if (els.sheetLedgerBtn && els.sheetLedgerMenu) {
       const baseLedgers = catalogs.ledgers;
       const ledgersList = baseLedgers.slice();
@@ -284,7 +306,8 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
       if (els.sheetLedgerLabel) {
         els.sheetLedgerLabel.textContent = state.sheetLedger;
       }
-      setSheetLedgerMenuOpen(state.sheetLedgerMenuOpen);
+      els.sheetLedgerBtn.disabled = Boolean(isSingleLedger && !showQuickDate);
+      setSheetLedgerMenuOpen(showQuickDate || isSingleLedger ? false : state.sheetLedgerMenuOpen);
       els.sheetLedgerMenu.replaceChildren();
       for (const ledgerName of ledgersList) {
         const selected = ledgerName === state.sheetLedger;
@@ -354,6 +377,16 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     }
     if (prevCalcText !== nextCalcText) {
       triggerTransientClass(els.calcValue, 'is-pop', 160);
+    }
+
+    if (els.calcTripleZeroBtn) {
+      const decimalMode = Boolean(calc.hasOperator());
+      els.calcTripleZeroBtn.textContent = decimalMode ? '.' : '000';
+      if (els.calcTripleZeroBtn.dataset) {
+        els.calcTripleZeroBtn.dataset.adaptiveMode = decimalMode ? 'decimal' : '000';
+      }
+      els.calcTripleZeroBtn.setAttribute('aria-label', decimalMode ? '小數點' : '三個零');
+      els.calcTripleZeroBtn.classList?.toggle('is-multi-zero', !decimalMode);
     }
 
     if (els.editBudgetHint) {

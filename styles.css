@@ -1934,6 +1934,7 @@ button:active:not(:disabled) {
   pointer-events: none;
   z-index: 22;
   background: linear-gradient(0deg, var(--status-fade-top) 0%, var(--status-fade-mid) 48%, rgba(0, 0, 0, 0) 100%);
+  transition: opacity 180ms ease;
 }
 
 /* C+ Split Dual-Capsule Dock + Pixel-Aligned App Store Water Droplet Physics */
@@ -3133,6 +3134,49 @@ button:active:not(:disabled) {
 
 .sheet-ledger-btn[aria-expanded="true"] .sheet-ledger-chevron {
   transform: rotate(180deg);
+}
+
+.sheet-ledger-btn:disabled {
+  opacity: 0.78;
+  cursor: default;
+}
+
+.sheet-ledger-btn:disabled .sheet-ledger-chevron {
+  display: none;
+}
+
+.sheet-quick-date-btn {
+  width: 100%;
+  height: 34px;
+  padding: 0 9px;
+  border-radius: 9px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--sheet-pill-bg);
+  border: 0.7px solid var(--sheet-pill-border);
+  box-shadow: var(--sheet-pill-shadow);
+  white-space: nowrap;
+  transition: transform 120ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.sheet-quick-date-btn.is-yesterday {
+  background: var(--blue-tint);
+  border-color: rgba(100, 195, 255, 0.45);
+  color: var(--blue-text, var(--blue));
+}
+
+.sheet-quick-date-btn:active {
+  transform: scale(0.96);
+  opacity: 0.85;
+}
+
+.sheet-quick-date-btn[hidden],
+.sheet-ledger-dropdown[hidden] {
+  display: none;
 }
 
 .sheet-ledger-menu {
@@ -6227,8 +6271,8 @@ html[data-theme="paper-dark"] .lg-glass::before {
   display: none;
 }
 
-html[data-theme="paper-light"] .glass-pill:not(.sync-pill),
-html[data-theme="paper-dark"] .glass-pill:not(.sync-pill),
+html[data-theme="paper-light"] .glass-pill:not(.sync-pill):not(.ledger-popover):not(.sheet-ledger-menu),
+html[data-theme="paper-dark"] .glass-pill:not(.sync-pill):not(.ledger-popover):not(.sheet-ledger-menu),
 html[data-theme="paper-light"] .inset-group,
 html[data-theme="paper-dark"] .inset-group,
 html[data-theme="paper-light"] .strip-cell,
@@ -6244,18 +6288,82 @@ html[data-theme="paper-dark"] .budget-hero-card,
 html[data-theme="paper-light"] .budget-cat-item,
 html[data-theme="paper-dark"] .budget-cat-item,
 html[data-theme="paper-light"] .budget-categories-card,
-html[data-theme="paper-dark"] .budget-categories-card {
+html[data-theme="paper-dark"] .budget-categories-card,
+html[data-theme="paper-light"] .calc-display,
+html[data-theme="paper-dark"] .calc-display,
+html[data-theme="paper-light"] .sheet-panel,
+html[data-theme="paper-dark"] .sheet-panel,
+html[data-theme="paper-light"] .ios-popup-card,
+html[data-theme="paper-dark"] .ios-popup-card,
+html[data-theme="paper-light"] .ios-alert,
+html[data-theme="paper-dark"] .ios-alert,
+html[data-theme="paper-light"] .cat-vis-panel,
+html[data-theme="paper-dark"] .cat-vis-panel,
+html[data-theme="paper-light"] .quick-templates-popover,
+html[data-theme="paper-dark"] .quick-templates-popover,
+html[data-theme="paper-light"] .batch-action-bar,
+html[data-theme="paper-dark"] .batch-action-bar {
   border: 1px solid var(--border-subtle);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
 
-html[data-theme="paper-light"] .glass-pill:not(.sync-pill) {
+html[data-theme="paper-light"] .analytics-kpi-card,
+html[data-theme="paper-light"] .analytics-card,
+html[data-theme="paper-light"] .calc-display,
+html[data-theme="paper-light"] .budget-hero-card,
+html[data-theme="paper-light"] .budget-cat-item,
+html[data-theme="paper-light"] .budget-categories-card,
+html[data-theme="paper-light"] .strip-cell {
+  box-shadow: 0 1px 3px rgba(68, 58, 44, 0.06);
+}
+
+html[data-theme="paper-dark"] .analytics-kpi-card,
+html[data-theme="paper-dark"] .analytics-card,
+html[data-theme="paper-dark"] .calc-display,
+html[data-theme="paper-dark"] .budget-hero-card,
+html[data-theme="paper-dark"] .budget-cat-item,
+html[data-theme="paper-dark"] .budget-categories-card,
+html[data-theme="paper-dark"] .strip-cell {
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+}
+
+html[data-theme="paper-light"] .sheet-panel,
+html[data-theme="paper-light"] .ios-popup-card,
+html[data-theme="paper-light"] .ios-alert,
+html[data-theme="paper-light"] .cat-vis-panel,
+html[data-theme="paper-light"] .quick-templates-popover,
+html[data-theme="paper-light"] .batch-action-bar,
+html[data-theme="paper-light"] .ledger-popover,
+html[data-theme="paper-light"] .sheet-ledger-menu {
+  background: var(--bg-elevated, var(--bg-card));
+  border: 1px solid var(--border-subtle);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: 0 10px 26px rgba(68, 58, 44, 0.16);
+}
+
+html[data-theme="paper-dark"] .sheet-panel,
+html[data-theme="paper-dark"] .ios-popup-card,
+html[data-theme="paper-dark"] .ios-alert,
+html[data-theme="paper-dark"] .cat-vis-panel,
+html[data-theme="paper-dark"] .quick-templates-popover,
+html[data-theme="paper-dark"] .batch-action-bar,
+html[data-theme="paper-dark"] .ledger-popover,
+html[data-theme="paper-dark"] .sheet-ledger-menu {
+  background: var(--bg-elevated, var(--bg-card));
+  border: 1px solid var(--border-subtle);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.36);
+}
+
+html[data-theme="paper-light"] .glass-pill:not(.sync-pill):not(.ledger-popover):not(.sheet-ledger-menu) {
   background: var(--bg-card);
   box-shadow: 0 1px 3px rgba(68, 58, 44, 0.05);
 }
 
-html[data-theme="paper-dark"] .glass-pill:not(.sync-pill) {
+html[data-theme="paper-dark"] .glass-pill:not(.sync-pill):not(.ledger-popover):not(.sheet-ledger-menu) {
   background: var(--bg-card);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.20);
 }
@@ -6795,7 +6903,10 @@ html[data-theme="paper-dark"] .tx-swipe-wrap:not(.is-swiping):not(.is-open) .tx-
 }
 
 /* ===== V8: Glass Theme Modal & Popover Uniformity ===== */
-html[data-theme="glass-flat"] .sheet-backdrop {
+html[data-theme="glass-flat"] .sheet-backdrop,
+html[data-theme="glass-flat"] .note-modal-backdrop,
+html[data-theme="glass-flat"] .calendar-modal-backdrop,
+html[data-theme="glass-flat"] .alert-backdrop {
   background: rgba(4, 4, 8, 0.62);
 }
 
@@ -6809,6 +6920,8 @@ html[data-theme="glass-flat"] .batch-picker-panel {
 }
 
 html[data-theme="glass-flat"] .ios-alert,
+html[data-theme="glass-flat"] .ios-popup-card,
+html[data-theme="glass-flat"] .quick-templates-popover,
 html[data-theme="glass-flat"] .cat-vis-panel,
 html[data-theme="glass-flat"] .ledger-popover,
 html[data-theme="glass-flat"] .sheet-ledger-menu,
@@ -6820,9 +6933,22 @@ html[data-theme="glass-flat"] .batch-action-bar {
   box-shadow: 0 18px 46px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.24);
 }
 
+html[data-theme="glass-flat"] .ios-popup-card,
+html[data-theme="glass-flat"] .quick-templates-popover {
+  border-radius: 22px;
+}
+
+html[data-theme="glass-flat"] .analytics-kpi-card {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24);
+}
+
+html[data-theme="glass-flat"] .cat-vis-panel.lg-glass::before {
+  display: none;
+}
+
 html[data-theme="glass-flat"] .analytics-card.lg-glass,
-html[data-theme="glass-flat"] .quick-templates-popover.lg-glass,
-html[data-theme="glass-flat"] .cat-vis-panel.lg-glass {
+html[data-theme="glass-flat"] .quick-templates-popover.lg-glass {
   border: 0;
 }
 
@@ -6991,11 +7117,42 @@ html[data-theme="glass-flat"] .k-btn.is-submit.is-long-press {
   background: var(--bg-elevated, var(--bg-glass-pill));
   border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.14));
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+  transition: opacity 180ms ease;
   animation: batchBarUp 220ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .batch-action-bar[hidden] {
   display: none;
+}
+
+#app-stage.is-sheet-open ~ .bottom-dock,
+#app-stage.is-sheet-open ~ .bottom-safe-curtain,
+#app-stage.is-sheet-open ~ .batch-action-bar {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.search-load-more-wrap {
+  display: flex;
+  justify-content: center;
+  padding: 12px 0 4px;
+}
+
+.search-load-more-btn {
+  min-height: 38px;
+  padding: 0 18px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--blue-text, var(--color-accent));
+  background: var(--blue-tint, var(--color-accent-tint));
+  border: 1px solid color-mix(in srgb, var(--color-accent, #0A84FF) 28%, transparent);
+  transition: transform 120ms ease-out, opacity 120ms ease-out;
+}
+
+.search-load-more-btn:active {
+  transform: scale(0.96);
+  opacity: 0.78;
 }
 
 @keyframes batchBarUp {

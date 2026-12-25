@@ -17,6 +17,7 @@ export function createAnalyticsView({ state, els, helpers, actions }) {
     createCategoryBadgeEl,
     createAnalyticsDimBadgeEl,
     getCategoryVisualForUi,
+    getCategoryVisuals,
     getAnalyticsDimVisual,
     getAnalyticsViewData,
     formatExpenseAmount,
@@ -259,6 +260,7 @@ export function createAnalyticsView({ state, els, helpers, actions }) {
       return;
     }
 
+    const categoryVisuals = typeof getCategoryVisuals === 'function' ? getCategoryVisuals() : null;
     const maxTot = Math.max(1, model.topMerchants[0]?.total || 1);
     model.topMerchants.forEach((m, idx) => {
       const vis = getCategoryVisualForUi(m.category);
@@ -266,7 +268,7 @@ export function createAnalyticsView({ state, els, helpers, actions }) {
       const row = createEl('button', `breakdown-row${isSel ? ' is-selected' : ''}`);
       row.type = 'button';
       row.appendChild(createEl('span', 'analytics-rank-num tabular', String(idx + 1)));
-      row.appendChild(createCategoryBadgeEl(m.category, 30, 8));
+      row.appendChild(createCategoryBadgeEl(m.category, 30, 8, categoryVisuals));
 
       const info = createEl('div', 'breakdown-info');
       const top = createEl('div', 'breakdown-top');
@@ -410,7 +412,10 @@ export function createAnalyticsView({ state, els, helpers, actions }) {
     if (els.analyticsExpandMoreWrap && els.analyticsExpandMoreBtn) {
       if (remaining > 0) {
         els.analyticsExpandMoreWrap.hidden = false;
-        els.analyticsExpandMoreBtn.textContent = `展開剩餘 ${remaining} 筆（共 ${filteredTxs.length} 筆）`;
+        els.analyticsExpandMoreBtn.textContent =
+          remaining > 50
+            ? `再展開 50 筆（剩餘 ${remaining} 筆）`
+            : `展開剩餘 ${remaining} 筆（共 ${filteredTxs.length} 筆）`;
       } else {
         els.analyticsExpandMoreWrap.hidden = true;
       }

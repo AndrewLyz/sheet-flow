@@ -30,3 +30,8 @@ status: accepted
 - **靜態銀絲光影（Q3）**：`glass-flat` 的 `.canvas-wave-svg` 保留銀絲波浪與細顆粒質感，但停用 18 秒無限 `waveDrift` 位移動畫，避免背後多層 `backdrop-filter` 在行動裝置持續 60fps 重算造成耗電發熱。
 - **延遲 WebGL 與動態 GPU 圖層**：`createDropletLensRenderer` 改於 `glass-flat` 主題啟用時才延遲建立 WebGL context（`paper-light` / `paper-dark` 零 WebGL 開銷）；移除 `.app-stage` 與 `.tx-swipe-circle` 的永久 `will-change`，改於開啟彈窗／拖曳滑動期間按需啟用。
 
+## v0.15.10.0 修訂補充（底部膠囊移出 `#app-stage` 與抽屜淡出）
+
+- 將 `.bottom-dock`、`.bottom-safe-curtain` 與 `#batch-action-bar` 移至 `#app-stage` 外層作為同級元素，避免 `#app-stage.is-sheet-open` 套用 `transform: scale(0.945)` 時破壞 `position: fixed` 的定位基準造成開關抽屜位移跳動。
+- 任一 Bottom Sheet 開啟期間（`#app-stage.is-sheet-open`），底部膠囊與批次列平滑淡出（`opacity: 0; pointer-events: none; 180ms ease`），防止半透明 Liquid Glass 抽屜下緣透出模糊的頁籤圖示幹擾閱讀。
+

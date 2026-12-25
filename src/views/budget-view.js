@@ -247,6 +247,7 @@ export function createBudgetView({ store, state, els, helpers, actions }) {
       return;
     }
 
+    const categoryVisuals = store.getCatalogs().categoryVisuals;
     for (const item of model.categories) {
       const wrap = createEl('div', 'budget-cat-item');
       const row = createEl('button', 'budget-cat-row');
@@ -256,7 +257,7 @@ export function createBudgetView({ store, state, els, helpers, actions }) {
 
       const top = createEl('div', 'budget-cat-top');
       const nameWrap = createEl('div', 'budget-cat-name-wrap');
-      nameWrap.appendChild(createCategoryBadgeEl(item.category, 26, 8));
+      nameWrap.appendChild(createCategoryBadgeEl(item.category, 26, 8, categoryVisuals));
       nameWrap.appendChild(createEl('span', 'budget-cat-name', item.category));
       const amtText = item.hasLimit
         ? `${fmtAmt(item.spent)} / ${fmtAmt(item.limit)}`
@@ -372,7 +373,10 @@ export function createBudgetView({ store, state, els, helpers, actions }) {
     for (const cat of catalogs.expenseCategories) {
       const row = createEl('label', 'budget-cat-input-row');
       const lbl = createEl('span', 'budget-cat-input-label');
-      lbl.append(createCategoryBadgeEl(cat, 24, 7), createEl('span', '', cat));
+      lbl.append(
+        createCategoryBadgeEl(cat, 24, 7, catalogs.categoryVisuals),
+        createEl('span', '', cat),
+      );
       const input = createEl('input', 'text-input tabular');
       input.type = 'number';
       input.inputMode = 'numeric';

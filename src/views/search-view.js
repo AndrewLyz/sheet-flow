@@ -24,12 +24,24 @@ export function createSearchView({ store, syncEngine, state, els, helpers, actio
     onOpenTagSettle,
   } = actions;
   let activeSearchAbort = null;
+  const SEARCH_PAGE_SIZE = 40;
 
   function abortActiveCloudSearch() {
     if (activeSearchAbort) {
       activeSearchAbort.abort();
       activeSearchAbort = null;
     }
+  }
+
+  function resolveEffectiveSearchLedger() {
+    const ledgers = store.getCatalogs().ledgers;
+    if (state.searchLedgerTarget && ledgers.includes(state.searchLedgerTarget)) {
+      return state.searchLedgerTarget;
+    }
+    if (state.searchLedgerScope === 'all' || state.activeLedger === MASTER_LEDGER_NAME) {
+      return MASTER_LEDGER_NAME;
+    }
+    return state.activeLedger;
   }
 
   function syncSearchUi() {
@@ -43,23 +55,43 @@ export function createSearchView({ store, syncEngine, state, els, helpers, actio
       }
     }
     if (els.searchLedgerToggleBtn) {
-      const isAll = state.searchLedgerScope === 'all' || state.activeLedger === MASTER_LEDGER_NAME;
-      const lockedMaster = state.activeLedger === MASTER_LEDGER_NAME;
-      els.searchLedgerToggleBtn.disabled = lockedMaster;
-      els.searchLedgerToggleBtn.classList.toggle('is-all-ledgers', !lockedMaster && state.searchLedgerScope === 'all');
-      els.searchLedgerToggleBtn.setAttribute('aria-pressed', String(!lockedMaster && state.searchLedgerScope === 'all'));
-      els.searchLedgerToggleBtn.textContent = lockedMaster
+      const ledgers = store.getCatalogs().ledgers;
+      const singleLedger = ledgers.length <= 1;
+      const target = resolveEffectiveSearchLedger();
+      const isAll = target === MASTER_LEDGER_NAME;
+      els.searchLedgerToggleBtn.disabled = singleLedger;
+      els.searchLedgerToggleBtn.classList.toggle('is-all-ledgers', !singleLedger && isAll);
+      els.searchLedgerToggleBtn.setAttribute('aria-pressed', String(!singleLedger && !isAll));
+      els.searchLedgerToggleBtn.textContent = singleLedger
         ? `帳本：${MASTER_LEDGER_NAME}`
-        : state.searchLedgerScope === 'all'
+        : isAll
         ? '範圍：全部帳本'
-        : `帳本：${state.activeLedger}`;
-      if (!isAll) {
-        els.searchLedgerToggleBtn.title = '點擊切換至全部帳本';
-      }
+        : `帳本：${target}`;
+      els.searchLedgerToggleBtn.title = singleLedger ? '' : '點擊切換搜尋帳本';
     }
     if (els.searchClearBtn) {
       els.searchClearBtn.hidden = !String(state.searchQuery || '').trim();
     }
+  }
+
+  function cycleLedger() {
+    const ledgers = store.getCatalogs().ledgers;
+    if (ledgers.length <= 1) return;
+    const order =
+      state.activeLedger !== MASTER_LEDGER_NAME && ledgers.includes(state.activeLedger)
+        ? [
+            state.activeLedger,
+            MASTER_LEDGER_NAME,
+            ...ledgers.filter((l) => l !== MASTER_LEDGER_NAME && l !== state.activeLedger),
+          ]
+        : [MASTER_LEDGER_NAME, ...ledgers.filter((l) => l !== MASTER_LEDGER_NAME)];
+    const current = resolveEffectiveSearchLedger();
+    const curIdx = order.indexOf(current);
+    const next = order[(curIdx + 1) % order.length] || MASTER_LEDGER_NAME;
+    state.searchLedgerTarget = next;
+    state.searchLedgerScope = next === MASTER_LEDGER_NAME ? 'all' : 'current';
+    state.searchLimit = SEARCH_PAGE_SIZE;
+    renderSearchResults();
   }
 
   function renderSearchQuickChips() {
@@ -150,10 +182,7 @@ export function createSearchView({ store, syncEngine, state, els, helpers, actio
     }
 
     if (els.searchQuickSection) els.searchQuickSection.hidden = true;
-    const ledgerTarget =
-      state.searchLedgerScope === 'all' || state.activeLedger === MASTER_LEDGER_NAME
-        ? MASTER_LEDGER_NAME
-        : state.activeLedger;
+    const ledgerTarget = resolveEffectiveSearchLedger();
     const hasMatchingCloud = Boolean(
       state.searchCloudRows && state.searchCloudQuery === trimmed,
     );
@@ -234,9 +263,13 @@ export function createSearchView({ store, syncEngine, state, els, helpers, actio
       }
     }
 
+    const limit = Math.max(SEARCH_PAGE_SIZE, Number(state.searchLimit) || SEARCH_PAGE_SIZE);
+    const visibleTxs = result.transactions.slice(0, limit);
+    const remaining = result.transactions.length - visibleTxs.length;
+
     renderTxGroupList(
       els.searchResultsList,
-      result.transactions,
+      visibleTxs,
       `找不到符合「${trimmed}」的紀錄`,
       false,
       {
@@ -252,10 +285,27 @@ export function createSearchView({ store, syncEngine, state, els, helpers, actio
         },
       },
     );
+
+    if (remaining > 0) {
+      const moreWrap = createEl('div', 'search-load-more-wrap');
+      const moreBtn = createEl(
+        'button',
+        'ios-secondary-btn search-load-more-btn',
+        `載入更多（剩餘 ${remaining} 筆）`,
+      );
+      moreBtn.type = 'button';
+      moreBtn.addEventListener('click', () => {
+        state.searchLimit = limit + SEARCH_PAGE_SIZE;
+        renderSearchResults();
+      });
+      moreWrap.appendChild(moreBtn);
+      els.searchResultsList.appendChild(moreWrap);
+    }
   }
 
   function setSearchQuery(nextQuery, { focus = false } = {}) {
     state.searchQuery = String(nextQuery || '');
+    state.searchLimit = SEARCH_PAGE_SIZE;
     if (els.searchInput && els.searchInput.value !== state.searchQuery) {
       els.searchInput.value = state.searchQuery;
     }
@@ -339,7 +389,10 @@ export function createSearchView({ store, syncEngine, state, els, helpers, actio
     if (!els.searchModal) return;
     closeAllOpenSwipeRows();
     closeLedgerPopover();
+    state.searchLedgerTarget =
+      state.activeLedger === MASTER_LEDGER_NAME ? MASTER_LEDGER_NAME : state.activeLedger;
     state.searchLedgerScope = state.activeLedger === MASTER_LEDGER_NAME ? 'all' : 'current';
+    state.searchLimit = SEARCH_PAGE_SIZE;
     els.searchSheetPanel.style.transform = '';
     els.searchModal.hidden = false;
     setStageDepth(true);
@@ -360,6 +413,7 @@ export function createSearchView({ store, syncEngine, state, els, helpers, actio
     abortActiveCloudSearch();
     state.searchRequestSeq += 1;
     state.searchQuery = '';
+    state.searchLimit = SEARCH_PAGE_SIZE;
     state.searchCloudRows = null;
     state.searchCloudQuery = '';
     state.searchCloudStatus = 'idle';
@@ -376,6 +430,7 @@ export function createSearchView({ store, syncEngine, state, els, helpers, actio
 
   return {
     syncUi: syncSearchUi,
+    cycleLedger,
     renderQuickChips: renderSearchQuickChips,
     renderResults: renderSearchResults,
     setQuery: setSearchQuery,

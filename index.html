@@ -443,59 +443,59 @@
           </section>
         </div>
       </div>
+    </div>
 
-      <!-- 底部柔光漸層收邊遮罩（與頂部對稱，避免列表硬切 Home Indicator） -->
-      <div class="bottom-safe-curtain" aria-hidden="true"></div>
+    <!-- 底部柔光漸層收邊遮罩（移出 #app-stage 避免 transform 破壞 position: fixed） -->
+    <div class="bottom-safe-curtain" aria-hidden="true"></div>
 
-      <!-- C+ 底部 Liquid Glass 分離雙膠囊 Dock（App Store 水滴透鏡） -->
-      <nav class="bottom-dock" aria-label="主要導覽">
-        <div id="glass-tabs" class="glass-tabs dock-interactive" data-active="0" role="tablist" aria-label="檢視切換">
-          <div id="glass-tabs-backdrop" class="glass-tabs-backdrop" aria-hidden="true"></div>
-          <div id="glass-tabs-track" class="glass-tabs-track lg-glass" aria-hidden="true"></div>
-          <div id="glass-tab-rest" class="glass-tab-rest" aria-hidden="true"></div>
-          <div id="glass-tabs-base-items" class="glass-tabs-base-items">
-            <button type="button" class="glass-tab-btn is-active" data-tab="ledger" role="tab" aria-selected="true">
-              <span class="tab-inner">
-                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="3.5" cy="6" r="1" fill="currentColor"/><circle cx="3.5" cy="12" r="1" fill="currentColor"/><circle cx="3.5" cy="18" r="1" fill="currentColor"/></svg>
-                <span>明細</span>
-              </span>
-              <span id="nav-queue-badge" class="tab-badge" hidden>0</span>
-            </button>
-            <button type="button" class="glass-tab-btn" data-tab="analytics" role="tab" aria-selected="false">
-              <span class="tab-inner">
-                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>
-                <span>分析</span>
-              </span>
-            </button>
-            <button type="button" class="glass-tab-btn" data-tab="budget" role="tab" aria-selected="false">
-              <span class="tab-inner">
-                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/></svg>
-                <span>預算</span>
-              </span>
-            </button>
-          </div>
-          <div id="glass-tab-lens" class="glass-tab-lens" aria-hidden="true">
-            <canvas id="lens-optics-canvas" class="lens-optics-canvas" aria-hidden="true"></canvas>
-          </div>
+    <!-- C+ 底部 Liquid Glass 分離雙膠囊 Dock（App Store 水滴透鏡） -->
+    <nav class="bottom-dock" aria-label="主要導覽">
+      <div id="glass-tabs" class="glass-tabs dock-interactive" data-active="0" role="tablist" aria-label="檢視切換">
+        <div id="glass-tabs-backdrop" class="glass-tabs-backdrop" aria-hidden="true"></div>
+        <div id="glass-tabs-track" class="glass-tabs-track lg-glass" aria-hidden="true"></div>
+        <div id="glass-tab-rest" class="glass-tab-rest" aria-hidden="true"></div>
+        <div id="glass-tabs-base-items" class="glass-tabs-base-items">
+          <button type="button" class="glass-tab-btn is-active" data-tab="ledger" role="tab" aria-selected="true">
+            <span class="tab-inner">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="3.5" cy="6" r="1" fill="currentColor"/><circle cx="3.5" cy="12" r="1" fill="currentColor"/><circle cx="3.5" cy="18" r="1" fill="currentColor"/></svg>
+              <span>明細</span>
+            </span>
+            <span id="nav-queue-badge" class="tab-badge" hidden>0</span>
+          </button>
+          <button type="button" class="glass-tab-btn" data-tab="analytics" role="tab" aria-selected="false">
+            <span class="tab-inner">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>
+              <span>分析</span>
+            </span>
+          </button>
+          <button type="button" class="glass-tab-btn" data-tab="budget" role="tab" aria-selected="false">
+            <span class="tab-inner">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/></svg>
+              <span>預算</span>
+            </span>
+          </button>
         </div>
-
-        <button type="button" id="open-create-btn" class="fab-circle lg-glass dock-interactive" aria-label="記一筆">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-        </button>
-      </nav>
-
-      <!-- F7: 明細多選批次操作列 -->
-      <div id="batch-action-bar" class="batch-action-bar" role="toolbar" aria-label="批次操作" hidden>
-        <div class="batch-bar-left">
-          <button type="button" id="batch-select-all-btn" class="batch-bar-link">全選</button>
-          <span id="batch-count-label" class="batch-count-label tabular">已選 0 筆</span>
+        <div id="glass-tab-lens" class="glass-tab-lens" aria-hidden="true">
+          <canvas id="lens-optics-canvas" class="lens-optics-canvas" aria-hidden="true"></canvas>
         </div>
-        <div class="batch-bar-actions">
-          <button type="button" id="batch-category-btn" class="batch-bar-btn">分類</button>
-          <button type="button" id="batch-ledger-btn" class="batch-bar-btn">帳本</button>
-          <button type="button" id="batch-delete-btn" class="batch-bar-btn is-danger">刪除</button>
-          <button type="button" id="batch-done-btn" class="batch-bar-btn is-primary">完成</button>
-        </div>
+      </div>
+
+      <button type="button" id="open-create-btn" class="fab-circle lg-glass dock-interactive" aria-label="記一筆">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      </button>
+    </nav>
+
+    <!-- F7: 明細多選批次操作列 -->
+    <div id="batch-action-bar" class="batch-action-bar" role="toolbar" aria-label="批次操作" hidden>
+      <div class="batch-bar-left">
+        <button type="button" id="batch-select-all-btn" class="batch-bar-link">全選</button>
+        <span id="batch-count-label" class="batch-count-label tabular">已選 0 筆</span>
+      </div>
+      <div class="batch-bar-actions">
+        <button type="button" id="batch-category-btn" class="batch-bar-btn">分類</button>
+        <button type="button" id="batch-ledger-btn" class="batch-bar-btn">帳本</button>
+        <button type="button" id="batch-delete-btn" class="batch-bar-btn is-danger">刪除</button>
+        <button type="button" id="batch-done-btn" class="batch-bar-btn is-primary">完成</button>
       </div>
     </div>
 
@@ -665,6 +665,7 @@
               </button>
               <div id="sheet-ledger-menu" class="sheet-ledger-menu glass-pill" role="listbox" aria-label="選擇帳本" hidden></div>
             </div>
+            <button type="button" id="sheet-quick-date-btn" class="sheet-quick-date-btn" hidden>切到昨天</button>
           </div>
 
           <div class="note-bar">
@@ -703,7 +704,7 @@
 
             <button type="button" class="k-btn is-num" data-k="0">0</button>
             <button type="button" class="k-btn is-num is-multi-zero" data-k="00">00</button>
-            <button type="button" class="k-btn is-num is-multi-zero" data-k="000">000</button>
+            <button type="button" id="calc-triple-zero-btn" class="k-btn is-num is-multi-zero" data-k="000" data-adaptive-mode="000" aria-label="三個零">000</button>
             <button type="button" class="k-btn is-op" data-op="+" aria-label="加上">+</button>
             <button type="submit" id="calc-submit-btn" class="k-btn is-submit" aria-label="送出">✓</button>
           </div>
@@ -876,7 +877,7 @@
               </section>
 
               <div class="version-footer">
-                <p id="app-version" class="app-version">SheetFlow v0.15.9.0</p>
+                <p id="app-version" class="app-version">SheetFlow v0.15.10.0</p>
                 <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
               </div>
             </div>
