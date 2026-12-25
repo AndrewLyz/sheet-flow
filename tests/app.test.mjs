@@ -8575,6 +8575,205 @@ test('v0.16.0.0 (P5a): note 200-char slice, merchant stats 500 cap, and quota pr
   assert.equal(store.hasCachedMonth('2025-01'), false);
 });
 
+test('v0.16.1.0 (P5b): extracted syncCoordinator, queueView, templatesView, and shiftIsoDate parity', async () => {
+  const { createSyncCoordinator } = await import('../src/sync-coordinator.js');
+  const { createQueueView } = await import('../src/views/queue-view.js');
+  const { createTemplatesView } = await import('../src/views/templates-view.js');
+  const { shiftIsoDays } = await import('../src/domain.js');
+  const { shiftIsoDate } = await import('../src/analytics.js');
+
+  // 1. shiftIsoDate delegates cleanly to shiftIsoDays across leap-year & year boundaries
+  for (const [iso, delta] of [
+    ['2024-02-28', 1],
+    ['2024-02-28', 2],
+    ['2024-03-01', -1],
+    ['2026-02-28', 1],
+    ['2026-12-31', 1],
+    ['2026-01-01', -1],
+  ]) {
+    assert.equal(shiftIsoDate(iso, delta), shiftIsoDays(iso, delta), `${iso} + ${delta}`);
+  }
+
+  // 2. createSyncCoordinator.withCrossTabSyncLock skips when lock is null and falls back when absent
+  const origNavDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const syncCoord = createSyncCoordinator({
+    store: { getQueue: () => [], getPendingRenames: () => [], getCatalogs: () => ({ dirty: false }), hasValidConfig: () => false },
+    syncEngine: { syncPending: async () => ({ ok: true }) },
+    state: { syncInFlightCount: 0, isSyncing: false, syncedYears: new Set(), syncedMonths: new Set(), inflightYears: new Set() },
+    els: {},
+    helpers: { computeBackoffDelayMs: () => null },
+    actions: {
+      showToast: () => {},
+      renderAll: () => {},
+      flushPendingDeleteNow: () => {},
+      flushPendingTemplateNow: () => {},
+      runRecurringCheck: () => [],
+      renderRecurringManager: () => {},
+      checkForAppUpdate: async () => {},
+    },
+  });
+  try {
+    let called = false;
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {
+        onLine: true,
+        locks: {
+          request: async (_name, _opts, cb) => cb(null),
+        },
+      },
+    });
+    const skippedRes = await syncCoord.withCrossTabSyncLock(async () => {
+      called = true;
+      return { ok: true, skipped: false };
+    });
+    assert.deepEqual(skippedRes, { ok: true, skipped: true });
+    assert.equal(called, false);
+
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { onLine: true },
+    });
+    const fallbackRes = await syncCoord.withCrossTabSyncLock(async () => {
+      called = true;
+      return { ok: true, ran: true };
+    });
+    assert.deepEqual(fallbackRes, { ok: true, ran: true });
+    assert.equal(called, true);
+  } finally {
+    if (origNavDesc) Object.defineProperty(globalThis, 'navigator', origNavDesc);
+    else delete globalThis.navigator;
+  }
+
+  // 3. createQueueView.renderQueueSheet renders pending & failed counts and retry button
+  const qStore = createLedgerStore({ storage: createMemoryStorage(), clock: () => '2026-12-25T10:00:00Z' });
+  const txPending = qStore.addTransaction({
+    date: '2026-12-25',
+    type: '支出',
+    category: '飲食',
+    amount: 100,
+    paymentMethod: '現金',
+    merchant: '早餐店',
+    note: '',
+    ledger: MASTER_LEDGER_NAME,
+  });
+  const txFailed = qStore.addTransaction({
+    date: '2026-12-25',
+    type: '支出',
+    category: '交通',
+    amount: 50,
+    paymentMethod: '儲值卡',
+    merchant: '捷運',
+    note: '',
+    ledger: MASTER_LEDGER_NAME,
+  });
+  qStore.markFailed([txFailed.id], '網路逾時');
+  assert.ok(txPending.id);
+
+  const queueList = createMockDomElement('div');
+  const queueSummaryText = createMockDomElement('p');
+  const queueRetryFailedBtn = createMockDomElement('button');
+  const queueSyncAllBtn = createMockDomElement('button');
+  const queueView = createQueueView({
+    store: qStore,
+    state: { isSyncing: false },
+    els: {
+      queueList,
+      queueSummaryText,
+      queueRetryFailedBtn,
+      queueSyncAllBtn,
+      queueModal: createMockDomElement('div'),
+      settingsModal: { hidden: true },
+      editModal: { hidden: true },
+    },
+    helpers: {
+      createEl: createMockDomElement,
+      formatTxRawAmount: (_t, amt) => `NT$ ${amt}`,
+    },
+    actions: {
+      setStageDepth: () => {},
+      closeLedgerPopover: () => {},
+      closeQuickTemplatesPopover: () => {},
+      renderAll: () => {},
+      runBackgroundSync: async () => {},
+      triggerFullSync: async () => {},
+      openEditSheet: () => {},
+      openConfirmDialog: async () => true,
+    },
+  });
+  queueView.renderQueueSheet();
+  assert.ok(queueSummaryText.textContent.includes('失敗 1 筆'));
+  assert.ok(queueSummaryText.textContent.includes('待同步 1 筆'));
+  assert.equal(queueRetryFailedBtn.hidden, false);
+  assert.equal(queueList.children.length, 2);
+
+  // 4. createTemplatesView.renderQuickTemplatesPopover empty state & saved templates with drag handles
+  const tStore = createLedgerStore({ storage: createMemoryStorage(), clock: () => '2026-12-25T10:00:00Z' });
+  const tplList = createMockDomElement('div');
+  const tplCount = createMockDomElement('span');
+  const templatesView = createTemplatesView({
+    store: tStore,
+    calc: createCalculatorKeypad(),
+    state: { activeLedger: MASTER_LEDGER_NAME, selectedMonth: '2026-12', pendingTemplateFlush: null, editingTemplateId: null },
+    els: {
+      quickTemplatesList: tplList,
+      quickTemplatesCount: tplCount,
+      quickTemplatesBackdrop: createMockDomElement('div'),
+    },
+    helpers: {
+      createEl: createMockDomElement,
+      createCategoryBadgeEl: () => createMockDomElement('span'),
+      formatExpenseAmount: (a) => `NT$ ${a}`,
+      formatIncomeAmount: (a) => `NT$ ${a}`,
+      formatTxRawAmount: (_t, a) => `NT$ ${a}`,
+      triggerTransientClass: () => {},
+    },
+    actions: {
+      closeLedgerPopover: () => {},
+      closeSheetLedgerMenu: () => {},
+      presentEditorSheet: () => {},
+      flushPendingTemplateNow: () => {},
+      renderAll: () => {},
+      runBackgroundSync: async () => {},
+      openConfirmDialog: async () => true,
+      showToast: () => {},
+      openCreateSheet: () => {},
+      getCurrentEditorTemplateDraft: () => ({}),
+      syncTemplateStarUi: () => {},
+    },
+  });
+  templatesView.renderQuickTemplatesPopover();
+  assert.equal(tplCount.textContent, '0 / 12');
+  assert.equal(tplList.children.length, 1);
+  assert.ok(tplList.children[0].className.includes('quick-tpl-empty'));
+
+  tStore.saveQuickTemplate({
+    name: '拿鐵',
+    type: '支出',
+    category: '飲食',
+    paymentMethod: '現金',
+    ledger: MASTER_LEDGER_NAME,
+    merchant: '路易莎',
+    note: '',
+    amount: 120,
+  });
+  tStore.saveQuickTemplate({
+    name: '捷運',
+    type: '支出',
+    category: '交通',
+    paymentMethod: '儲值卡',
+    ledger: MASTER_LEDGER_NAME,
+    merchant: '台北捷運',
+    note: '',
+    amount: 30,
+  });
+  templatesView.renderQuickTemplatesPopover();
+  assert.equal(tplCount.textContent, '2 / 12');
+  assert.equal(tplList.children.length, 2);
+  assert.ok(tplList.children.every((r) => r.className.includes('quick-tpl-row')));
+  assert.ok(tplList.children.every((r) => r.children.some((c) => c.className.includes('quick-tpl-drag-handle'))));
+});
+
 
 
 

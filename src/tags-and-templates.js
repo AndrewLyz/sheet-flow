@@ -2,37 +2,17 @@
  * SheetFlow — 備註 #標籤、快速範本、複製草稿與左滑物理計算模組（純函式 / 無 DOM 依賴）
  */
 
-const TX_TYPE_REF = Object.freeze({
-  expense: '支出',
-  income: '收入',
-});
-
-const SYNC_STATUS_REF = Object.freeze({
-  synced: 'synced',
-  pending: 'pending',
-  failed: 'failed',
-});
+import {
+  TX_TYPE,
+  SYNC_STATUS,
+  MASTER_LEDGER_NAME,
+  isPlainObject,
+  normalizeLedgerName,
+  formatLocalDate,
+} from './domain.js';
 
 const DEFAULT_EXPENSE_CAT_FALLBACK = '飲食';
 const DEFAULT_PAYMENT_FALLBACK = '現金';
-const MASTER_LEDGER_NAME = '總帳本';
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
-
-function normalizeLedgerName(rawLedger) {
-  const clean = String(rawLedger || '').trim().slice(0, 30);
-  if (!clean || clean === '日常帳本') return '總帳本';
-  return clean;
-}
-
-function formatLocalDateFallback(date = new Date()) {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
 
 const NOTE_TAG_REGEX = /#([^\s#.,;:!?，。；：！？、()（）[\]{}]+)/g;
 const SINGLE_TAG_REGEX = /^#([^\s#.,;:!?，。；：！？、()（）[\]{}]+)$/;
@@ -195,7 +175,7 @@ export function formatFilteredTransactionsForShare(
         ? rawDate.replace(/-/g, '/')
         : rawDate.slice(5).replace('-', '/')
       : rawDate || '--/--';
-    const isIncome = tx.type === TX_TYPE_REF.income;
+    const isIncome = tx.type === TX_TYPE.income;
     const amt = Math.max(0, Math.round(Number(tx.amount) || 0));
     if (isIncome) totalIncome += amt;
     else totalExpense += amt;
@@ -237,7 +217,7 @@ export function collectNoteTagsSummary(transactions = []) {
     const tags = extractNoteTags(tx.note);
     if (tags.length === 0) continue;
     const amt = Math.max(0, Math.round(Number(tx.amount) || 0));
-    const isIncome = tx.type === TX_TYPE_REF.income;
+    const isIncome = tx.type === TX_TYPE.income;
     const txDate = String(tx.date || '');
     for (const tag of tags) {
       const cur = map.get(tag) || {
@@ -271,8 +251,8 @@ export const MAX_MUTATION_BATCH_SIZE = 50;
 export function sortSyncQueueForDisplay(queue) {
   if (!Array.isArray(queue)) return [];
   return [...queue].sort((a, b) => {
-    const aFailed = a?.syncStatus === SYNC_STATUS_REF.failed ? 0 : 1;
-    const bFailed = b?.syncStatus === SYNC_STATUS_REF.failed ? 0 : 1;
+    const aFailed = a?.syncStatus === SYNC_STATUS.failed ? 0 : 1;
+    const bFailed = b?.syncStatus === SYNC_STATUS.failed ? 0 : 1;
     if (aFailed !== bFailed) return aFailed - bFailed;
     const dateCmp = String(b?.date || '').localeCompare(String(a?.date || ''));
     if (dateCmp !== 0) return dateCmp;
@@ -301,7 +281,7 @@ export function sanitizeQuickTemplates(list) {
     const id = idRaw || `tpl_${result.length}_${Date.now().toString(36)}`;
     if (seen.has(id)) continue;
     seen.add(id);
-    const type = raw.type === TX_TYPE_REF.income ? TX_TYPE_REF.income : TX_TYPE_REF.expense;
+    const type = raw.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
     const ledger = raw.ledger ? normalizeLedgerName(raw.ledger) : MASTER_LEDGER_NAME;
     const paymentMethod =
       typeof raw.paymentMethod === 'string' && raw.paymentMethod.trim()
@@ -329,7 +309,7 @@ export function sanitizeQuickTemplates(list) {
  */
 export function findMatchingQuickTemplate(templates, draft) {
   if (!Array.isArray(templates) || !isPlainObject(draft)) return null;
-  const dType = draft.type === TX_TYPE_REF.income ? TX_TYPE_REF.income : TX_TYPE_REF.expense;
+  const dType = draft.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
   const dLedger = draft.ledger ? normalizeLedgerName(draft.ledger) : MASTER_LEDGER_NAME;
   const dCategory = String(draft.category || '').trim();
   const dPayment = String(draft.paymentMethod || '').trim();
@@ -338,7 +318,7 @@ export function findMatchingQuickTemplate(templates, draft) {
   const dAmount = Math.max(0, Math.round(Number(draft.amount) || 0));
   for (const tpl of templates) {
     if (!tpl) continue;
-    const tType = tpl.type === TX_TYPE_REF.income ? TX_TYPE_REF.income : TX_TYPE_REF.expense;
+    const tType = tpl.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
     const tLedger = tpl.ledger ? normalizeLedgerName(tpl.ledger) : MASTER_LEDGER_NAME;
     const tCategory = String(tpl.category || '').trim();
     const tPayment = String(tpl.paymentMethod || '').trim();
@@ -380,14 +360,14 @@ export function hasUnsavedCreateDraft({
 /**
  * 依既有交易建立今日的新增草稿（保留收支、帳本、分類、付款方式、店家、備註與金額）。
  */
-export function buildDuplicateDraft(tx, todayIso = formatLocalDateFallback(new Date())) {
+export function buildDuplicateDraft(tx, todayIso = formatLocalDate(new Date())) {
   if (!tx) return null;
   const cleanToday = /^\d{4}-\d{2}-\d{2}$/.test(String(todayIso || ''))
     ? String(todayIso)
-    : formatLocalDateFallback(new Date());
+    : formatLocalDate(new Date());
   return {
     date: cleanToday,
-    type: tx.type === TX_TYPE_REF.income ? TX_TYPE_REF.income : TX_TYPE_REF.expense,
+    type: tx.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense,
     ledger: tx.ledger ? normalizeLedgerName(tx.ledger) : MASTER_LEDGER_NAME,
     category: String(tx.category || '').trim() || DEFAULT_EXPENSE_CAT_FALLBACK,
     paymentMethod: String(tx.paymentMethod || '').trim() || DEFAULT_PAYMENT_FALLBACK,

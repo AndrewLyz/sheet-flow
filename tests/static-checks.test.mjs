@@ -84,7 +84,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.16.0.0'));
+  assert.ok(html.includes('SheetFlow v0.16.1.0'));
   assert.ok(html.includes('id="cal-yesterday-btn"'));
   assert.ok(html.includes('id="edit-save-more-btn"'));
   assert.ok(html.includes('id="budget-sync-future-btn"'));
@@ -547,16 +547,21 @@ test('Slice 6: A3/A4 GAS CacheService, ES modules precache, and silent SW update
     './src/domain.js',
     './src/store.js',
     './src/sync.js',
+    './src/sync-coordinator.js',
     './src/calculator.js',
     './src/gestures-and-motion.js',
     './src/tags-and-templates.js',
     './src/analytics.js',
     './src/views/optics-and-gestures.js',
+    './src/views/ledger-view.js',
     './src/views/analytics-view.js',
     './src/views/budget-view.js',
     './src/views/search-view.js',
     './src/views/settings-view.js',
     './src/views/editor-view.js',
+    './src/views/queue-view.js',
+    './src/views/templates-view.js',
+    './src/views/modals-view.js',
   ]) {
     assert.ok(sw.includes(mod), `sw.js must precache ${mod}`);
     assert.ok(fs.existsSync(path.join(ROOT, mod.slice(2))), `Missing module ${mod}`);
@@ -1051,12 +1056,14 @@ test('Wave 3 (v0.15.7.0): SW ignoreSearch, offline-safe manual update, and boot 
 });
 
 test('v0.15.7.1: quick templates use drag-to-reorder handle instead of up/down buttons', () => {
-  const app = readText('app.js');
+  const tplView = readText('src/views/templates-view.js');
+  const optics = readText('src/views/optics-and-gestures.js');
   const css = readText('styles.css');
-  assert.ok(app.includes('quick-tpl-drag-handle'));
-  assert.ok(app.includes('computeDragTargetIndex'));
-  assert.equal(app.includes('上移範本'), false, 'Legacy up-arrow button must be removed');
-  assert.equal(app.includes('下移範本'), false, 'Legacy down-arrow button must be removed');
+  assert.ok(tplView.includes('quick-tpl-drag-handle'));
+  assert.ok(tplView.includes('attachVerticalListReorder'));
+  assert.ok(optics.includes('computeDragTargetIndex'));
+  assert.equal(tplView.includes('上移範本'), false, 'Legacy up-arrow button must be removed');
+  assert.equal(tplView.includes('下移範本'), false, 'Legacy down-arrow button must be removed');
   const handleRule = css.match(/\.quick-tpl-drag-handle\s*\{([^}]*)\}/);
   assert.ok(handleRule, '.quick-tpl-drag-handle CSS rule must exist');
   assert.ok(handleRule[1].includes('touch-action: none'), '.quick-tpl-drag-handle must set touch-action: none');
@@ -1160,16 +1167,12 @@ test('v0.16.0.0 (F1+F3+P5a): shortcuts, deep-link, installment modal, recurring 
   const html = readText('index.html');
   const css = readText('styles.css');
   const app = readText('app.js');
-  const sw = readText('sw.js');
+  const syncCoord = readText('src/sync-coordinator.js');
   const storeSrc = readText('src/store.js');
   const manifest = JSON.parse(readText('manifest.json'));
   const glossary = readText('GLOSSARY.md');
   const adr16 = readText('docs/adr/0016-recurring-transactions.md');
   const adr19 = readText('docs/adr/0019-shortcuts-deeplink-and-installment-expansion.md');
-
-  assert.ok(app.includes("export const APP_VERSION = '0.16.0.0';"));
-  assert.ok(sw.includes("const APP_VERSION = '0.16.0.0';"));
-  assert.ok(html.includes('SheetFlow v0.16.0.0'));
 
   assert.ok(Array.isArray(manifest.shortcuts) && manifest.shortcuts.length === 3);
   for (const s of manifest.shortcuts) {
@@ -1190,10 +1193,56 @@ test('v0.16.0.0 (F1+F3+P5a): shortcuts, deep-link, installment modal, recurring 
   assert.equal(html.includes('id="sw-update-banner"'), false);
   assert.equal(css.includes('.sw-update-banner'), false);
 
-  assert.ok(app.includes('navigator.locks'));
+  assert.ok(syncCoord.includes('navigator.locks'));
   assert.ok(app.includes('openQuickAddFromParams'));
   assert.ok(storeSrc.includes('addTransactionsBatch'));
   assert.ok(storeSrc.includes('persistJson'));
+});
+
+test('v0.16.1.0 (P5b): modular coordinator/views, shared drag reorder, converged domain helpers, and ADR-0020', () => {
+  const html = readText('index.html');
+  const app = readText('app.js');
+  const sw = readText('sw.js');
+  const settingsView = readText('src/views/settings-view.js');
+  const templatesView = readText('src/views/templates-view.js');
+  const tagsSrc = readText('src/tags-and-templates.js');
+  const analyticsSrc = readText('src/analytics.js');
+  const adr20 = readText('docs/adr/0020-zero-build-view-and-coordinator-boundaries.md');
+
+  assert.ok(app.includes("export const APP_VERSION = '0.16.1.0';"));
+  assert.ok(sw.includes("const APP_VERSION = '0.16.1.0';"));
+  assert.ok(html.includes('SheetFlow v0.16.1.0'));
+
+  for (const mod of [
+    './src/sync-coordinator.js',
+    './src/views/ledger-view.js',
+    './src/views/queue-view.js',
+    './src/views/templates-view.js',
+    './src/views/modals-view.js',
+  ]) {
+    assert.ok(fs.existsSync(path.join(ROOT, mod.slice(2))), `Missing module ${mod}`);
+    assert.ok(sw.includes(mod), `sw.js must precache ${mod}`);
+  }
+
+  assert.ok(settingsView.includes('attachVerticalListReorder'));
+  assert.ok(templatesView.includes('attachVerticalListReorder'));
+
+  for (const forbidden of [
+    'formatLocalDateFallback',
+    'normalizeLedgerNameFallback',
+    'TX_TYPE_REF',
+    'SYNC_STATUS_REF',
+    'MASKED_AMOUNT_REF',
+  ]) {
+    assert.equal(tagsSrc.includes(forbidden), false, `tags-and-templates.js must not contain ${forbidden}`);
+    assert.equal(analyticsSrc.includes(forbidden), false, `analytics.js must not contain ${forbidden}`);
+  }
+
+  const lineCount = app.split('\n').length;
+  assert.ok(lineCount < 4500, `Expected app.js < 4500 lines, got ${lineCount}`);
+
+  assert.ok(adr20.includes('attachVerticalListReorder'));
+  assert.ok(adr20.includes('createSyncCoordinator'));
 });
 
 

@@ -3,25 +3,13 @@
  */
 
 import { extractNoteTags } from './tags-and-templates.js';
-
-const MASKED_AMOUNT_REF = '****';
-const TX_TYPE_REF = Object.freeze({
-  expense: '支出',
-  income: '收入',
-});
-
-function formatLocalDateFallback(date = new Date()) {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
-
-function normalizeLedgerNameFallback(rawLedger) {
-  const clean = String(rawLedger || '').trim().slice(0, 30);
-  if (!clean || clean === '日常帳本') return '總帳本';
-  return clean;
-}
+import {
+  MASKED_AMOUNT,
+  TX_TYPE,
+  formatLocalDate,
+  normalizeLedgerName,
+  shiftIsoDays,
+} from './domain.js';
 
 export const ANALYTICS_DIM_PALETTE = Object.freeze([
   '#3285D4',
@@ -53,7 +41,7 @@ export function formatSavingsRateDisplay({
   hideIncome = false,
 } = {}) {
   if (hideExpense || hideIncome) {
-    return { text: MASKED_AMOUNT_REF, cls: '', masked: true };
+    return { text: MASKED_AMOUNT, cls: '', masked: true };
   }
   const numRate =
     typeof savingsRate === 'number'
@@ -80,7 +68,7 @@ function resolveAnalyticsDimKey(tx, dimension) {
     return String(tx?.paymentMethod || '').trim() || '現金';
   }
   if (dimension === 'ledger') {
-    return normalizeLedgerNameFallback(tx?.ledger);
+    return normalizeLedgerName(tx?.ledger);
   }
   return String(tx?.category || '').trim() || '固定與其他';
 }
@@ -90,21 +78,14 @@ function resolveAnalyticsMerchant(tx) {
   return m || ANALYTICS_UNNAMED_MERCHANT;
 }
 
-function parseIsoDateUtc(isoDate) {
-  const [y, m, d] = String(isoDate || '').split('-').map(Number);
-  return Date.UTC(y || 2026, (m || 1) - 1, d || 1);
-}
-
 /**
  * 將 YYYY-MM-DD 日期依指定天數加減（跨月、跨年、閏年安全）。
  */
 export function shiftIsoDate(isoDate, deltaDays) {
   const clean = /^\d{4}-\d{2}-\d{2}$/.test(String(isoDate || ''))
     ? String(isoDate)
-    : formatLocalDateFallback(new Date());
-  const ms = parseIsoDateUtc(clean) + Math.trunc(Number(deltaDays) || 0) * 86400000;
-  const dt = new Date(ms);
-  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+    : formatLocalDate(new Date());
+  return shiftIsoDays(clean, deltaDays);
 }
 
 /**
@@ -113,11 +94,11 @@ export function shiftIsoDate(isoDate, deltaDays) {
 export function normalizeCustomDateRange(
   startDate = '',
   endDate = '',
-  todayIso = formatLocalDateFallback(new Date()),
+  todayIso = formatLocalDate(new Date()),
 ) {
   const cleanToday = /^\d{4}-\d{2}-\d{2}$/.test(String(todayIso || ''))
     ? String(todayIso)
-    : formatLocalDateFallback(new Date());
+    : formatLocalDate(new Date());
   const validStart = /^\d{4}-\d{2}-\d{2}$/.test(String(startDate || ''))
     ? String(startDate)
     : shiftIsoDate(cleanToday, -29);
@@ -126,9 +107,11 @@ export function normalizeCustomDateRange(
     : cleanToday;
   const start = validStart <= validEnd ? validStart : validEnd;
   const end = validStart <= validEnd ? validEnd : validStart;
+  const [sy, sm, sd] = start.split('-').map(Number);
+  const [ey, em, ed] = end.split('-').map(Number);
   const dayCount = Math.max(
     1,
-    Math.round((parseIsoDateUtc(end) - parseIsoDateUtc(start)) / 86400000) + 1,
+    Math.round((Date.UTC(ey, em - 1, ed) - Date.UTC(sy, sm - 1, sd)) / 86400000) + 1,
   );
   const prevEndDate = shiftIsoDate(start, -1);
   const prevStartDate = shiftIsoDate(prevEndDate, -(dayCount - 1));
@@ -153,10 +136,10 @@ export function normalizeCustomDateRange(
 /**
  * 依快捷鍵代碼（7d / 30d / 90d / ytd）解析起迄日期。
  */
-export function resolveCustomRangePreset(preset, todayIso = formatLocalDateFallback(new Date())) {
+export function resolveCustomRangePreset(preset, todayIso = formatLocalDate(new Date())) {
   const cleanToday = /^\d{4}-\d{2}-\d{2}$/.test(String(todayIso || ''))
     ? String(todayIso)
-    : formatLocalDateFallback(new Date());
+    : formatLocalDate(new Date());
   if (preset === '7d') {
     return { startDate: shiftIsoDate(cleanToday, -6), endDate: cleanToday };
   }
@@ -177,15 +160,15 @@ export function computeAnalyticsModel({
   periodKey = '',
   customStart = '',
   customEnd = '',
-  txType = TX_TYPE_REF.expense,
+  txType = TX_TYPE.expense,
   dimension = 'category',
   selectedDimKey = null,
   transactions = [],
   prevTransactions = [],
-  todayIso = formatLocalDateFallback(new Date()),
+  todayIso = formatLocalDate(new Date()),
 } = {}) {
   const safeScope = scope === 'year' ? 'year' : scope === 'custom' ? 'custom' : 'month';
-  const safeType = txType === TX_TYPE_REF.income ? TX_TYPE_REF.income : TX_TYPE_REF.expense;
+  const safeType = txType === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
   const safeDim = ['category', 'payment', 'ledger'].includes(dimension) ? dimension : 'category';
   const cleanSelectedDimKey =
     typeof selectedDimKey === 'string' && selectedDimKey.trim() ? selectedDimKey.trim() : null;
@@ -198,28 +181,28 @@ export function computeAnalyticsModel({
   for (const tx of list) {
     if (!tx) continue;
     const amt = Math.max(0, Math.round(Number(tx.amount) || 0));
-    if (tx.type === TX_TYPE_REF.income) {
+    if (tx.type === TX_TYPE.income) {
       totalIncome += amt;
     } else {
       totalExpense += amt;
     }
-    if ((tx.type === TX_TYPE_REF.income ? TX_TYPE_REF.income : TX_TYPE_REF.expense) === safeType) {
+    if ((tx.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense) === safeType) {
       scopedList.push({ ...tx, amount: amt });
     }
   }
 
   let prevExpense = 0;
   for (const tx of prevList) {
-    if (!tx || tx.type === TX_TYPE_REF.income) continue;
+    if (!tx || tx.type === TX_TYPE.income) continue;
     prevExpense += Math.max(0, Math.round(Number(tx.amount) || 0));
   }
 
-  const scopedTotal = safeType === TX_TYPE_REF.income ? totalIncome : totalExpense;
+  const scopedTotal = safeType === TX_TYPE.income ? totalIncome : totalExpense;
 
   // Elapsed denominator
   const cleanToday = /^\d{4}-\d{2}-\d{2}$/.test(String(todayIso || ''))
     ? todayIso
-    : formatLocalDateFallback(new Date());
+    : formatLocalDate(new Date());
   const cleanYear = /^\d{4}$/.test(String(periodKey || ''))
     ? periodKey
     : cleanToday.slice(0, 4);
@@ -268,7 +251,7 @@ export function computeAnalyticsModel({
   let prevScopedTotal = 0;
   for (const tx of prevList) {
     if (!tx) continue;
-    if ((tx.type === TX_TYPE_REF.income ? TX_TYPE_REF.income : TX_TYPE_REF.expense) !== safeType) continue;
+    if ((tx.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense) !== safeType) continue;
     const amt = Math.max(0, Math.round(Number(tx.amount) || 0));
     const key = resolveAnalyticsDimKey(tx, safeDim);
     prevDimGroups.set(key, (prevDimGroups.get(key) || 0) + amt);
@@ -525,7 +508,7 @@ export function filterAnalyticsTransactions(
   transactions = [],
   {
     scope = 'month',
-    txType = TX_TYPE_REF.expense,
+    txType = TX_TYPE.expense,
     dimension = 'category',
     selectedDimKey = null,
     selectedBucket = null,
@@ -537,10 +520,10 @@ export function filterAnalyticsTransactions(
   const hasFilter = Boolean(selectedDimKey || selectedBucket || selectedMerchant || selectedTag);
   if (!hasFilter) return list.slice();
 
-  const safeType = txType === TX_TYPE_REF.income ? TX_TYPE_REF.income : TX_TYPE_REF.expense;
+  const safeType = txType === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
   return list.filter((tx) => {
     if (!tx) return false;
-    const type = tx.type === TX_TYPE_REF.income ? TX_TYPE_REF.income : TX_TYPE_REF.expense;
+    const type = tx.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
     if (type !== safeType) return false;
     if (selectedDimKey && resolveAnalyticsDimKey(tx, dimension) !== selectedDimKey) {
       return false;

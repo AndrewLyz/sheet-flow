@@ -1,0 +1,760 @@
+/**
+ * SheetFlow — 視圖層：主帳本清單、隱私切換、狀態橫幅、帳本選單、同期對比與批次操作
+ */
+
+import {
+  TX_TYPE,
+  SYNC_STATUS,
+  MASTER_LEDGER_NAME,
+  formatLocalDate,
+  groupTransactionsByDate,
+  computeLedgerPeriodComparison,
+  shiftYearMonth,
+  resolveBatchSelectionMeta,
+  normalizeLedgerName,
+} from '../domain.js';
+import { extractNoteTags, stripNoteTags } from '../tags-and-templates.js';
+import { getTransactionSyncBadge, triggerHaptic } from '../gestures-and-motion.js';
+import { bindSwipeRow, closeAllOpenSwipeRows } from './optics-and-gestures.js';
+
+const LEDGER_EYE_OPEN_SVG =
+  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>';
+const LEDGER_EYE_OFF_SVG =
+  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-6.5 0-10-7-10-7a18.4 18.4 0 0 1 5.06-5.94"/><path d="M9.9 4.24A10.9 10.9 0 0 1 12 4c6.5 0 10 7 10 7a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
+
+export function createLedgerView({ store, state, els, helpers, actions }) {
+  const {
+    createEl,
+    createCategoryBadgeEl,
+    formatExpenseAmount,
+    formatIncomeAmount,
+    formatTxSignedAmount,
+    formatTxRawAmount,
+  } = helpers;
+  const {
+    closeLedgerPopover,
+    openSettingsSheet,
+    resetAnalyticsSelections,
+    renderAll,
+    runBackgroundSync,
+    openDuplicateSheet,
+    confirmAndDeleteTransaction,
+    openEditSheet,
+    openConfirmDialog,
+    flushPendingDeleteNow,
+    showToast,
+  } = actions;
+
+  function renderPrivacyButtons() {
+    const hideExp = state.privacy.hideExpense;
+    const hideInc = state.privacy.hideIncome;
+    const hideAll = hideExp && hideInc;
+    const specs = [
+      {
+        el: els.toggleHideExpense,
+        hidden: hideExp,
+        hiddenLabel: '顯示支出金額',
+        shownLabel: '隱藏支出金額',
+      },
+      {
+        el: els.toggleHideIncome,
+        hidden: hideInc,
+        hiddenLabel: '顯示收入金額',
+        shownLabel: '隱藏收入金額',
+      },
+      {
+        el: els.toggleHideAll,
+        hidden: hideAll,
+        hiddenLabel: '顯示全部收支金額',
+        shownLabel: '隱藏全部收支金額',
+      },
+    ];
+    for (const item of specs) {
+      if (!item.el) continue;
+      item.el.classList.toggle('is-hidden-active', item.hidden);
+      item.el.setAttribute('aria-pressed', String(item.hidden));
+      item.el.setAttribute('aria-label', item.hidden ? item.hiddenLabel : item.shownLabel);
+      item.el.innerHTML = item.hidden ? LEDGER_EYE_OFF_SVG : LEDGER_EYE_OPEN_SVG;
+    }
+  }
+
+  function renderStatusBanner(view) {
+    els.recordsStatusBanner.replaceChildren();
+    els.recordsStatusBanner.classList.remove('is-danger-banner');
+
+    if (view.failedDeletes.length > 0) {
+      els.recordsStatusBanner.hidden = false;
+      els.recordsStatusBanner.classList.add('is-danger-banner');
+      const reason = view.failedDeletes[0].lastError || '請檢查連線或試算表狀態';
+      els.recordsStatusBanner.appendChild(
+        createEl('span', '', `有 ${view.failedDeletes.length} 筆刪除同步失敗：${reason}`),
+      );
+      const bannerActions = createEl('div', 'banner-actions');
+      const retryBtn = createEl('button', 'banner-btn', '重試刪除');
+      retryBtn.type = 'button';
+      retryBtn.addEventListener('click', () => {
+        for (const item of view.failedDeletes) store.retryQueueItem(item.id);
+        renderAll();
+        void runBackgroundSync();
+      });
+      const cancelBtn = createEl('button', 'banner-btn', '取消刪除');
+      cancelBtn.type = 'button';
+      cancelBtn.addEventListener('click', () => {
+        for (const item of view.failedDeletes) store.discardQueueItem(item.id);
+        renderAll();
+        showToast('已取消刪除並恢復紀錄');
+      });
+      bannerActions.append(retryBtn, cancelBtn);
+      els.recordsStatusBanner.appendChild(bannerActions);
+      return;
+    }
+
+    const failedVisible = view.transactions.filter((t) => t.syncStatus === SYNC_STATUS.failed);
+    if (failedVisible.length > 0) {
+      els.recordsStatusBanner.hidden = false;
+      els.recordsStatusBanner.classList.add('is-danger-banner');
+      els.recordsStatusBanner.appendChild(
+        createEl(
+          'span',
+          '',
+          `有 ${failedVisible.length} 筆紀錄同步失敗：${failedVisible[0].lastError || '請點明細重試'}`,
+        ),
+      );
+      const bannerActions = createEl('div', 'banner-actions');
+      const retryAllBtn = createEl('button', 'banner-btn', '全部重試');
+      retryAllBtn.type = 'button';
+      retryAllBtn.addEventListener('click', () => {
+        store.retryAllFailed();
+        renderAll();
+        void runBackgroundSync();
+      });
+      bannerActions.appendChild(retryAllBtn);
+      els.recordsStatusBanner.appendChild(bannerActions);
+      return;
+    }
+
+    const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+    if (!store.hasValidConfig()) {
+      els.recordsStatusBanner.hidden = false;
+      els.recordsStatusBanner.textContent = '尚未設定 GAS 連線，目前僅暫存於本機；設定後將自動同步。';
+    } else if (!isOnline) {
+      els.recordsStatusBanner.hidden = false;
+      els.recordsStatusBanner.textContent =
+        view.pendingDeletesCount > 0
+          ? `目前離線，另有 ${view.pendingDeletesCount} 筆刪除將於恢復連線後自動同步。`
+          : '目前處於離線狀態，新增、編輯與刪除將於連線恢復後自動同步。';
+    } else if (view.pendingDeletesCount > 0) {
+      els.recordsStatusBanner.hidden = false;
+      els.recordsStatusBanner.textContent = `有 ${view.pendingDeletesCount} 筆刪除作業待同步至 Google Sheets。`;
+    } else {
+      els.recordsStatusBanner.hidden = true;
+    }
+  }
+
+  function updateRecordsCountLabel(view) {
+    els.recordsCount.textContent =
+      state.activeTab === 'analytics'
+        ? state.analyticsScope === 'year'
+          ? '年度分析'
+          : state.analyticsScope === 'custom'
+          ? '區間分析'
+          : '本月分析'
+        : state.activeTab === 'budget'
+        ? '預算管理'
+        : `共 ${view.transactions.length} 筆`;
+    if (els.ledgerBatchToggleBtn) {
+      const showBtn = state.activeTab === 'ledger' && view.transactions.length > 0 && !state.batchMode;
+      els.ledgerBatchToggleBtn.hidden = !showBtn;
+      els.ledgerBatchToggleBtn.textContent = '多選';
+    }
+  }
+
+  function updateBatchActionBar() {
+    if (!els.batchActionBar) return;
+    const view = store.getMonthView(state.selectedMonth, state.activeLedger);
+    const totalIds = view.transactions.map((t) => t.id);
+    const selectedCount = totalIds.filter((id) => state.batchSelectedIds.has(id)).length;
+    if (els.batchCountLabel) {
+      els.batchCountLabel.textContent = `已選 ${selectedCount} 筆`;
+    }
+    if (els.batchSelectAllBtn) {
+      const allSelected = totalIds.length > 0 && selectedCount === totalIds.length;
+      els.batchSelectAllBtn.textContent = allSelected ? '取消全選' : '全選';
+    }
+    const meta = resolveBatchSelectionMeta(view.transactions, state.batchSelectedIds);
+    if (els.batchCategoryBtn) {
+      els.batchCategoryBtn.disabled = meta.count === 0 || !meta.canChangeCategory;
+    }
+    if (els.batchLedgerBtn) {
+      els.batchLedgerBtn.disabled = meta.count === 0;
+    }
+    if (els.batchDeleteBtn) {
+      els.batchDeleteBtn.disabled = meta.count === 0;
+    }
+    if (els.ledgerBatchToggleBtn) {
+      els.ledgerBatchToggleBtn.hidden =
+        state.activeTab !== 'ledger' || totalIds.length === 0 || state.batchMode;
+    }
+  }
+
+  function closeBatchPickerModal() {
+    if (!els.batchPickerModal) return;
+    els.batchPickerModal.hidden = true;
+    state.batchPickerKind = null;
+    state.batchPickerDraftValue = '';
+    if (els.batchPickerApplyBtn) els.batchPickerApplyBtn.disabled = true;
+  }
+
+  function enterBatchMode(initialTxId = null) {
+    closeAllOpenSwipeRows();
+    closeLedgerPopover();
+    state.batchMode = true;
+    state.batchSelectedIds = new Set(initialTxId ? [initialTxId] : []);
+    if (els.bottomDock) els.bottomDock.classList.add('is-batch-mode');
+    if (els.batchActionBar) els.batchActionBar.hidden = false;
+    updateBatchActionBar();
+    renderAll();
+  }
+
+  function exitBatchMode() {
+    if (!state.batchMode && state.batchSelectedIds.size === 0) return;
+    state.batchMode = false;
+    state.batchSelectedIds.clear();
+    closeBatchPickerModal();
+    if (els.bottomDock) els.bottomDock.classList.remove('is-batch-mode');
+    if (els.batchActionBar) els.batchActionBar.hidden = true;
+    renderAll();
+  }
+
+  function renderTxGroupList(
+    container,
+    transactions,
+    emptyMessage,
+    animateStagger = false,
+    { showLedgerBadge = false, onJumpMonth = null, enableBatchSelect = false } = {},
+  ) {
+    container.replaceChildren();
+    const groups = groupTransactionsByDate(transactions, formatLocalDate(new Date()));
+    if (groups.length === 0) {
+      const card = createEl('div', 'inset-card');
+      card.appendChild(createEl('div', 'empty-state', emptyMessage));
+      container.appendChild(card);
+      return;
+    }
+
+    const categoryVisuals = store.getCatalogs().categoryVisuals;
+    const frag =
+      typeof document.createDocumentFragment === 'function' ? document.createDocumentFragment() : null;
+
+    groups.forEach((group, groupIndex) => {
+      const section = createEl('section', `day-group${animateStagger ? ' is-entering' : ''}`);
+      if (animateStagger) {
+        section.style.setProperty('--stagger', String(Math.min(groupIndex, 5)));
+      }
+      const header = createEl('div', 'day-header');
+      if (typeof onJumpMonth === 'function' && /^\d{4}-\d{2}-\d{2}$/.test(group.date || '')) {
+        const targetMonth = group.date.slice(0, 7);
+        const monthNum = Number(targetMonth.slice(5, 7));
+        const leftWrap = createEl('span', 'day-header-left');
+        leftWrap.appendChild(createEl('span', 'day-header-date', group.label));
+        const jumpBtn = createEl('button', 'day-jump-month-btn', `跳至 ${monthNum}月 ↗`);
+        jumpBtn.type = 'button';
+        jumpBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          onJumpMonth(targetMonth);
+        });
+        leftWrap.appendChild(jumpBtn);
+        header.appendChild(leftWrap);
+      } else {
+        header.appendChild(createEl('span', '', group.label));
+      }
+      const hasExpense = group.items.some((tx) => tx.type !== TX_TYPE.income);
+      const hasIncome = group.items.some((tx) => tx.type === TX_TYPE.income);
+      const rightParts = [];
+      if (group.dayExpense > 0 || (hasExpense && !hasIncome)) {
+        rightParts.push(`支出 ${formatExpenseAmount(group.dayExpense)}`);
+      }
+      if (group.dayIncome > 0 || (hasIncome && !hasExpense)) {
+        rightParts.push(`收入 ${formatIncomeAmount(group.dayIncome)}`);
+      }
+      if (rightParts.length === 0) {
+        if (hasExpense) rightParts.push(`支出 ${formatExpenseAmount(0)}`);
+        if (hasIncome) rightParts.push(`收入 ${formatIncomeAmount(0)}`);
+      }
+      header.appendChild(createEl('span', 'tabular', rightParts.join(' · ')));
+      section.appendChild(header);
+
+      const card = createEl('div', 'tx-card-stack');
+      for (const tx of group.items) {
+        const wrap = createEl('div', 'tx-swipe-wrap');
+        const swipeActions = createEl('div', 'tx-swipe-actions');
+
+        const dupBtn = createEl('button', 'tx-swipe-btn is-duplicate');
+        dupBtn.type = 'button';
+        dupBtn.setAttribute(
+          'aria-label',
+          `複製 ${tx.merchant || tx.category} ${formatTxRawAmount(tx.type, tx.amount)}`,
+        );
+        dupBtn.innerHTML =
+          '<span class="tx-swipe-circle" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2.5"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></span><span class="tx-swipe-label">複製</span>';
+        dupBtn.addEventListener('click', () => {
+          closeAllOpenSwipeRows();
+          openDuplicateSheet(tx);
+        });
+
+        const delBtn = createEl('button', 'tx-swipe-btn is-delete');
+        delBtn.type = 'button';
+        delBtn.setAttribute(
+          'aria-label',
+          `刪除 ${tx.merchant || tx.category} ${formatTxRawAmount(tx.type, tx.amount)}`,
+        );
+        delBtn.innerHTML =
+          '<span class="tx-swipe-circle" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg></span><span class="tx-swipe-label">刪除</span>';
+        delBtn.addEventListener('click', () =>
+          void confirmAndDeleteTransaction(tx, { fromSwipeRow: true }),
+        );
+        swipeActions.append(dupBtn, delBtn);
+
+        const isBatchRow = enableBatchSelect && state.batchMode;
+        const isBatchSelected = isBatchRow && state.batchSelectedIds.has(tx.id);
+        const fg = createEl('div', `tx-row-fg${isBatchSelected ? ' is-batch-selected' : ''}`);
+        if (isBatchRow) {
+          const check = createEl('span', `tx-batch-check${isBatchSelected ? ' is-checked' : ''}`);
+          check.setAttribute('aria-hidden', 'true');
+          fg.appendChild(check);
+        }
+        fg.appendChild(createCategoryBadgeEl(tx.category, 36, 10, categoryVisuals));
+
+        const main = createEl('div', 'tx-main');
+        const titleLine = createEl('div', 'tx-title-line');
+        if (tx.merchant) {
+          titleLine.appendChild(createEl('span', 'tx-merchant', tx.merchant));
+          titleLine.appendChild(createEl('span', 'tx-cat-chip', tx.category));
+        } else {
+          titleLine.appendChild(createEl('span', 'tx-merchant', tx.category));
+        }
+        titleLine.appendChild(createEl('span', 'tx-pay-chip', tx.paymentMethod));
+        if (
+          (showLedgerBadge || state.activeLedger === MASTER_LEDGER_NAME) &&
+          tx.ledger &&
+          tx.ledger !== MASTER_LEDGER_NAME
+        ) {
+          titleLine.appendChild(createEl('span', 'tx-ledger-chip', tx.ledger));
+        }
+        main.appendChild(titleLine);
+        if (tx.note) {
+          const cleanNote = stripNoteTags(tx.note);
+          const tags = extractNoteTags(tx.note);
+          if (cleanNote) {
+            main.appendChild(createEl('span', 'tx-note', cleanNote));
+          }
+          if (tags.length > 0) {
+            const tagRow = createEl('div', 'tx-tag-row');
+            for (const tag of tags.slice(0, 4)) {
+              tagRow.appendChild(createEl('span', 'tx-tag-chip', tag));
+            }
+            main.appendChild(tagRow);
+          }
+        }
+        fg.appendChild(main);
+
+        const right = createEl('div', 'tx-right');
+        const isInc = tx.type === TX_TYPE.income;
+        const amt = createEl(
+          'span',
+          `tx-amt tabular${isInc ? ' is-income' : ''}`,
+          formatTxSignedAmount(tx),
+        );
+        right.appendChild(amt);
+        const tagMeta = getTransactionSyncBadge(tx.syncStatus);
+        if (tagMeta) {
+          const tag = createEl('span', `tx-sync-tag${tagMeta.cls}`);
+          tag.appendChild(createEl('span', 'tx-sync-dot'));
+          tag.appendChild(document.createTextNode(tagMeta.label));
+          right.appendChild(tag);
+        }
+        fg.appendChild(right);
+
+        fg.addEventListener('click', () => {
+          if (fg.dataset.justLongPressed) {
+            delete fg.dataset.justLongPressed;
+            return;
+          }
+          if (isBatchRow) {
+            triggerHaptic('selection');
+            if (state.batchSelectedIds.has(tx.id)) {
+              state.batchSelectedIds.delete(tx.id);
+            } else {
+              state.batchSelectedIds.add(tx.id);
+            }
+            const checked = state.batchSelectedIds.has(tx.id);
+            fg.classList.toggle('is-batch-selected', checked);
+            const checkEl = fg.querySelector('.tx-batch-check');
+            if (checkEl) checkEl.classList.toggle('is-checked', checked);
+            updateBatchActionBar();
+            return;
+          }
+          if (fg.dataset.justSwiped) return;
+          if (wrap.classList.contains('is-open')) {
+            closeAllOpenSwipeRows();
+            return;
+          }
+          openEditSheet(tx);
+        });
+        if (!isBatchRow) {
+          bindSwipeRow(wrap, fg);
+          if (enableBatchSelect) {
+            let lpTimer = null;
+            let lpStartX = 0;
+            let lpStartY = 0;
+            const cancelLp = () => {
+              if (lpTimer) {
+                window.clearTimeout(lpTimer);
+                lpTimer = null;
+              }
+            };
+            fg.addEventListener('pointerdown', (e) => {
+              if (e.button !== 0 && e.pointerType === 'mouse') return;
+              lpStartX = e.clientX;
+              lpStartY = e.clientY;
+              cancelLp();
+              lpTimer = window.setTimeout(() => {
+                lpTimer = null;
+                if (wrap.classList.contains('is-open')) return;
+                fg.dataset.justLongPressed = '1';
+                triggerHaptic('selection');
+                enterBatchMode(tx.id);
+              }, 450);
+            });
+            fg.addEventListener('pointermove', (e) => {
+              if (!lpTimer) return;
+              if (Math.hypot(e.clientX - lpStartX, e.clientY - lpStartY) > 10) {
+                cancelLp();
+              }
+            });
+            fg.addEventListener('pointerup', cancelLp);
+            fg.addEventListener('pointercancel', cancelLp);
+            fg.addEventListener('pointerleave', cancelLp);
+          }
+        }
+
+        wrap.append(swipeActions, fg);
+        card.appendChild(wrap);
+      }
+      section.appendChild(card);
+      if (frag) frag.appendChild(section);
+      else container.appendChild(section);
+    });
+    if (frag) container.replaceChildren(frag);
+  }
+
+  function renderLedgerPopover() {
+    if (!els.ledgerPopover) return;
+    const catalogs = store.getCatalogs();
+    els.ledgerPopover.replaceChildren();
+    for (const ledgerName of catalogs.ledgers) {
+      const active = ledgerName === state.activeLedger;
+      const opt = createEl('button', `ledger-option-btn${active ? ' is-active' : ''}`);
+      opt.type = 'button';
+      opt.setAttribute('role', 'option');
+      opt.setAttribute('aria-selected', String(active));
+      opt.appendChild(createEl('span', '', ledgerName));
+      if (active) {
+        const check = createEl('span', '', '✓');
+        check.setAttribute('aria-hidden', 'true');
+        opt.appendChild(check);
+      }
+      opt.addEventListener('click', () => {
+        closeLedgerPopover();
+        if (ledgerName !== state.activeLedger) {
+          state.activeLedger = store.setActiveLedger(ledgerName);
+          state.ledgerBudgetExpanded = false;
+          exitBatchMode();
+          resetAnalyticsSelections();
+          renderAll({ animateCurrency: true });
+        }
+      });
+      els.ledgerPopover.appendChild(opt);
+    }
+    const manageBtn = createEl('button', 'ledger-option-btn is-manage', '管理帳本…');
+    manageBtn.type = 'button';
+    manageBtn.addEventListener('click', () => {
+      closeLedgerPopover();
+      state.catalogTab = 'ledgers';
+      openSettingsSheet(1);
+    });
+    els.ledgerPopover.appendChild(manageBtn);
+  }
+
+  function renderLedgerPaceBadge(view) {
+    if (!els.ledgerPaceBadge) return;
+    if (state.privacy.hideExpense) {
+      els.ledgerPaceBadge.hidden = true;
+      return;
+    }
+    const prevMonth = shiftYearMonth(state.selectedMonth, -1);
+    const prevView = store.getMonthView(prevMonth, state.activeLedger);
+    const cmp = computeLedgerPeriodComparison({
+      selectedMonth: state.selectedMonth,
+      currentTransactions: view.transactions,
+      prevTransactions: prevView.transactions,
+      todayIso: formatLocalDate(new Date()),
+    });
+    if (cmp.hasComparison) {
+      els.ledgerPaceBadge.hidden = false;
+      els.ledgerPaceBadge.textContent = cmp.label;
+      els.ledgerPaceBadge.className = `ledger-pace-badge tabular is-${cmp.trend}`;
+    } else {
+      els.ledgerPaceBadge.hidden = true;
+    }
+  }
+
+  function openBatchPickerModal(kind, uniformType = TX_TYPE.expense) {
+    if (!els.batchPickerModal || !els.batchPickerList) return;
+    state.batchPickerKind = kind;
+    state.batchPickerDraftValue = '';
+    if (els.batchPickerApplyBtn) els.batchPickerApplyBtn.disabled = true;
+    const catalogs = store.getCatalogs();
+    els.batchPickerList.replaceChildren();
+    const selectDraft = (val, btnEl) => {
+      state.batchPickerDraftValue = val;
+      for (const el of els.batchPickerList.querySelectorAll('.batch-picker-item')) {
+        el.classList.toggle('is-selected', el === btnEl);
+      }
+      if (els.batchPickerApplyBtn) els.batchPickerApplyBtn.disabled = false;
+      triggerHaptic('selection');
+    };
+    if (kind === 'category') {
+      if (els.batchPickerTitle) {
+        els.batchPickerTitle.textContent =
+          uniformType === TX_TYPE.income ? '批次變更收入分類' : '批次變更支出分類';
+      }
+      const list =
+        uniformType === TX_TYPE.income ? catalogs.incomeCategories : catalogs.expenseCategories;
+      for (const cat of list) {
+        const btn = createEl('button', 'batch-picker-item');
+        btn.type = 'button';
+        btn.appendChild(createCategoryBadgeEl(cat, 26, 7, catalogs.categoryVisuals));
+        btn.appendChild(createEl('span', '', cat));
+        btn.addEventListener('click', () => selectDraft(cat, btn));
+        els.batchPickerList.appendChild(btn);
+      }
+    } else if (kind === 'ledger') {
+      if (els.batchPickerTitle) els.batchPickerTitle.textContent = '批次移動至帳本';
+      for (const ledgerName of catalogs.ledgers) {
+        const btn = createEl('button', 'batch-picker-item');
+        btn.type = 'button';
+        btn.appendChild(createEl('span', '', ledgerName));
+        btn.addEventListener('click', () => selectDraft(ledgerName, btn));
+        els.batchPickerList.appendChild(btn);
+      }
+    }
+    els.batchPickerModal.hidden = false;
+  }
+
+  function bindBatchEvents() {
+    if (els.ledgerBatchToggleBtn) {
+      els.ledgerBatchToggleBtn.addEventListener('click', () => {
+        triggerHaptic('selection');
+        if (state.batchMode) {
+          exitBatchMode();
+        } else {
+          enterBatchMode();
+        }
+      });
+    }
+
+    if (els.batchDoneBtn) {
+      els.batchDoneBtn.addEventListener('click', () => {
+        triggerHaptic('selection');
+        exitBatchMode();
+      });
+    }
+
+    if (els.batchSelectAllBtn) {
+      els.batchSelectAllBtn.addEventListener('click', () => {
+        const view = store.getMonthView(state.selectedMonth, state.activeLedger);
+        const ids = view.transactions.map((t) => t.id);
+        const allSelected = ids.length > 0 && ids.every((id) => state.batchSelectedIds.has(id));
+        state.batchSelectedIds = allSelected ? new Set() : new Set(ids);
+        triggerHaptic('selection');
+        updateBatchActionBar();
+        renderAll();
+      });
+    }
+
+    if (els.batchPickerApplyBtn) {
+      els.batchPickerApplyBtn.addEventListener('click', () => {
+        const kind = state.batchPickerKind;
+        const targetVal = state.batchPickerDraftValue;
+        if (!kind || !targetVal) return;
+        const view = store.getMonthView(state.selectedMonth, state.activeLedger);
+        const meta = resolveBatchSelectionMeta(view.transactions, state.batchSelectedIds);
+        if (meta.count === 0) {
+          closeBatchPickerModal();
+          return;
+        }
+        const editEntries = meta.items.map((tx) => ({
+          id: tx.id,
+          remoteTx: tx.syncStatus === SYNC_STATUS.synced ? tx : null,
+          fields: {
+            date: tx.date,
+            type: tx.type,
+            merchant: tx.merchant || '',
+            category: kind === 'category' ? targetVal : tx.category,
+            amount: tx.amount,
+            paymentMethod: tx.paymentMethod,
+            note: tx.note || '',
+            ledger:
+              kind === 'ledger'
+                ? targetVal
+                : tx.ledger
+                ? normalizeLedgerName(tx.ledger)
+                : state.activeLedger,
+          },
+        }));
+        store.queueBatchEdits(editEntries);
+        closeBatchPickerModal();
+        exitBatchMode();
+        triggerHaptic('success');
+        showToast(
+          kind === 'category'
+            ? `已將 ${meta.count} 筆分類改為「${targetVal}」`
+            : `已將 ${meta.count} 筆移至「${targetVal}」`,
+        );
+        void runBackgroundSync();
+      });
+    }
+
+    if (els.batchPickerCancelBtn) {
+      els.batchPickerCancelBtn.addEventListener('click', closeBatchPickerModal);
+    }
+    if (els.batchPickerModal) {
+      els.batchPickerModal.addEventListener('click', (e) => {
+        if (e.target === els.batchPickerModal) closeBatchPickerModal();
+      });
+    }
+
+    if (els.batchCategoryBtn) {
+      els.batchCategoryBtn.addEventListener('click', () => {
+        const view = store.getMonthView(state.selectedMonth, state.activeLedger);
+        const meta = resolveBatchSelectionMeta(view.transactions, state.batchSelectedIds);
+        if (meta.count === 0) {
+          showToast('請先勾選紀錄');
+          return;
+        }
+        if (!meta.canChangeCategory) {
+          showToast('請僅勾選同類型（全支出或全收入）再批次改分類');
+          return;
+        }
+        openBatchPickerModal('category', meta.uniformType);
+      });
+    }
+
+    if (els.batchLedgerBtn) {
+      els.batchLedgerBtn.addEventListener('click', () => {
+        const view = store.getMonthView(state.selectedMonth, state.activeLedger);
+        const meta = resolveBatchSelectionMeta(view.transactions, state.batchSelectedIds);
+        if (meta.count === 0) {
+          showToast('請先勾選紀錄');
+          return;
+        }
+        openBatchPickerModal('ledger');
+      });
+    }
+
+    if (els.batchDeleteBtn) {
+      els.batchDeleteBtn.addEventListener('click', async () => {
+        const view = store.getMonthView(state.selectedMonth, state.activeLedger);
+        const meta = resolveBatchSelectionMeta(view.transactions, state.batchSelectedIds);
+        if (meta.count === 0) {
+          showToast('請先勾選紀錄');
+          return;
+        }
+        const confirmed = await openConfirmDialog({
+          title: '批次刪除紀錄？',
+          message: `確定刪除已選的 ${meta.count} 筆紀錄嗎？`,
+          confirmLabel: '刪除',
+          danger: true,
+        });
+        if (!confirmed) return;
+        flushPendingDeleteNow();
+        const holdUntil = Date.now() + 4500;
+        const cloudRowsById = new Map();
+        if (Array.isArray(state.searchCloudRows)) {
+          for (const r of state.searchCloudRows) {
+            if (r && r.id) cloudRowsById.set(r.id, r);
+          }
+        }
+        const deleteEntries = meta.items.map((tx) => ({
+          id: tx.id,
+          remoteTx: tx.syncStatus === SYNC_STATUS.synced ? tx : null,
+        }));
+        const batchRes = store.queueBatchDeletes(deleteEntries, { holdUntil });
+        const undoRecords = [];
+        const removedCloudIds = new Set();
+        let shouldSync = false;
+        for (const res of batchRes.results) {
+          if (res.coalesced === 'noop') continue;
+          if (res.coalesced !== 'discarded' || String(res.id).startsWith('rec_')) {
+            shouldSync = true;
+          }
+          const removedCloudRow = cloudRowsById.get(res.id) || null;
+          if (removedCloudRow) removedCloudIds.add(res.id);
+          undoRecords.push({
+            id: res.id,
+            prevQueueItem: res.prevQueueItem || null,
+            removedCloudRow,
+          });
+        }
+        if (removedCloudIds.size > 0 && Array.isArray(state.searchCloudRows)) {
+          state.searchCloudRows = state.searchCloudRows.filter((r) => !removedCloudIds.has(r.id));
+        }
+        if (undoRecords.length === 0) return;
+        exitBatchMode();
+        triggerHaptic('warning');
+        const queuedIds = undoRecords.map((rec) => rec.id);
+        const flushTimer = window.setTimeout(() => {
+          state.pendingDeleteFlush = null;
+          if (typeof store.releaseQueueHold === 'function') {
+            store.releaseQueueHold(queuedIds);
+          }
+          if (shouldSync) void runBackgroundSync();
+        }, 4000);
+        state.pendingDeleteFlush = { ids: queuedIds, timer: flushTimer, shouldSync };
+        showToast(`已刪除 ${undoRecords.length} 筆紀錄`, () => {
+          window.clearTimeout(flushTimer);
+          state.pendingDeleteFlush = null;
+          const restoredCloudRows = [];
+          for (const rec of undoRecords) {
+            if (rec.removedCloudRow) restoredCloudRows.push(rec.removedCloudRow);
+            if (rec.prevQueueItem) {
+              store.restoreQueueItem(rec.prevQueueItem);
+            } else {
+              store.discardQueueItem(rec.id);
+            }
+          }
+          if (restoredCloudRows.length > 0 && Array.isArray(state.searchCloudRows)) {
+            state.searchCloudRows = [...state.searchCloudRows, ...restoredCloudRows];
+          }
+          renderAll();
+        });
+      });
+    }
+  }
+
+  return {
+    renderPrivacyButtons,
+    renderStatusBanner,
+    renderTxGroupList,
+    updateRecordsCountLabel,
+    renderLedgerPopover,
+    renderLedgerPaceBadge,
+    updateBatchActionBar,
+    closeBatchPickerModal,
+    enterBatchMode,
+    exitBatchMode,
+    openBatchPickerModal,
+    bindBatchEvents,
+  };
+}

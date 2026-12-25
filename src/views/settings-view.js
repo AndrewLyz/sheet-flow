@@ -8,7 +8,6 @@ import {
   EXPENSE_CATEGORIES,
   INCOME_CATEGORIES,
   PAYMENT_METHODS,
-  computeDragTargetIndex,
   formatLocalDate,
   shiftIsoDays,
   formatCurrency,
@@ -20,9 +19,8 @@ import {
 import {
   computeSettingsTabPage,
   computeSegmentedDragTarget,
-  prefersReducedMotion,
 } from '../gestures-and-motion.js';
-import { closeAllOpenSwipeRows } from './optics-and-gestures.js';
+import { closeAllOpenSwipeRows, attachVerticalListReorder } from './optics-and-gestures.js';
 
 export function createSettingsView({ store, state, els, helpers, actions, constants }) {
   let activeCatalogDragCancel = null;
@@ -332,159 +330,18 @@ export function createSettingsView({ store, state, els, helpers, actions, consta
           handle.setAttribute('aria-label', `拖曳排序 ${name}`);
           handle.innerHTML =
             '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="2" y="3.5" width="12" height="1.6" rx="0.8"/><rect x="2" y="7.2" width="12" height="1.6" rx="0.8"/><rect x="2" y="10.9" width="12" height="1.6" rx="0.8"/></svg>';
-          handle.addEventListener('pointerdown', (e) => {
-            if (e.button !== 0 && e.pointerType === 'mouse') return;
-            if (els.catalogItemsList.classList.contains('is-reordering')) return;
-            e.preventDefault();
-            e.stopPropagation();
-
-            const allRows = Array.from(
-              els.catalogItemsList.querySelectorAll('.catalog-item-row[data-catalog-idx]'),
-            );
-            const dragPos = allRows.indexOf(row);
-            const fromCatalogIdx = i;
-            if (dragPos === -1 || !allRows[dragPos]) return;
-
-            const activePointerId = e.pointerId;
-            if (typeof handle.setPointerCapture === 'function' && activePointerId !== undefined) {
-              try {
-                handle.setPointerCapture(activePointerId);
-              } catch {}
-            }
-
-            const rowRects = allRows.map((el) => {
-              const r = el.getBoundingClientRect();
-              return { top: r.top, bottom: r.bottom, height: r.height, midY: r.top + r.height / 2 };
-            });
-            const fromRect = rowRects[dragPos];
-            const draggedHeight = fromRect.height;
-            const minDy = rowRects[0].top - fromRect.top - 10;
-            const maxDy = rowRects[rowRects.length - 1].bottom - fromRect.bottom + 10;
-            const startY = e.clientY;
-            let targetPos = dragPos;
-            let finished = false;
-            let settleTimer = 0;
-
-            els.catalogItemsList.classList.add('is-reordering');
-            for (let k = 0; k < allRows.length; k += 1) {
-              if (k === dragPos) allRows[k].classList.add('is-dragging-item');
-              else allRows[k].classList.add('is-reorder-sibling');
-            }
-            row.style.transform = 'translate3d(0, 0, 0) scale(1.025)';
-
-            const onMove = (ev) => {
-              if (activePointerId !== undefined && ev.pointerId !== activePointerId) return;
-              const dy = Math.max(minDy, Math.min(maxDy, ev.clientY - startY));
-              row.style.transform = `translate3d(0, ${dy.toFixed(1)}px, 0) scale(1.025)`;
-              targetPos = computeDragTargetIndex({
-                fromIndex: dragPos,
-                draggedCenterY: fromRect.midY + dy,
-                rowRects,
-              });
-              for (let k = 0; k < allRows.length; k += 1) {
-                if (k === dragPos) continue;
-                let shiftY = 0;
-                if (targetPos > dragPos && k > dragPos && k <= targetPos) {
-                  shiftY = -draggedHeight;
-                } else if (targetPos < dragPos && k >= targetPos && k < dragPos) {
-                  shiftY = draggedHeight;
-                }
-                allRows[k].style.transform = `translate3d(0, ${shiftY}px, 0)`;
-              }
-            };
-
-            const cleanupListeners = () => {
-              window.removeEventListener('pointermove', onMove);
-              window.removeEventListener('pointerup', onUp);
-              window.removeEventListener('pointercancel', onCancel);
-              window.removeEventListener('blur', onCancel);
-              document.removeEventListener('visibilitychange', onVisibilityCancel);
-              if (activeCatalogDragCancel === onImmediateCancel) {
-                activeCatalogDragCancel = null;
-              }
-              if (typeof handle.releasePointerCapture === 'function' && activePointerId !== undefined) {
-                try {
-                  handle.releasePointerCapture(activePointerId);
-                } catch {}
-              }
-            };
-
-            const resetClasses = () => {
-              els.catalogItemsList.classList.remove('is-reordering');
-              for (const r of allRows) {
-                r.classList.remove('is-dragging-item', 'is-settling-item', 'is-reorder-sibling');
-                r.style.transform = '';
-              }
-            };
-
-            const finishDrag = (cancelled, immediate = false) => {
-              if (finished) return;
-              finished = true;
-              cleanupListeners();
-              if (settleTimer) {
-                window.clearTimeout(settleTimer);
-                settleTimer = 0;
-              }
-              if (immediate) {
-                resetClasses();
-                return;
-              }
-
-              const finalPos = cancelled ? dragPos : targetPos;
-              const finalCatalogIdx = Number(allRows[finalPos]?.dataset.catalogIdx ?? fromCatalogIdx);
-              const settleDy =
-                finalPos === dragPos
-                  ? 0
-                  : finalPos > dragPos
-                  ? rowRects[finalPos].bottom - fromRect.bottom
-                  : rowRects[finalPos].top - fromRect.top;
-
-              row.classList.remove('is-dragging-item');
-              row.classList.add('is-settling-item');
-              row.style.transform = `translate3d(0, ${settleDy.toFixed(1)}px, 0) scale(1)`;
-
-              if (cancelled) {
-                for (let k = 0; k < allRows.length; k += 1) {
-                  if (k !== dragPos) allRows[k].style.transform = 'translate3d(0, 0, 0)';
-                }
-              }
-
-              const settleMs = prefersReducedMotion() ? 0 : 220;
-              settleTimer = window.setTimeout(() => {
-                settleTimer = 0;
-                resetClasses();
-                if (!cancelled && finalCatalogIdx !== fromCatalogIdx) {
-                  applyCatalogReorder(fromCatalogIdx, finalCatalogIdx);
-                }
-              }, settleMs);
-            };
-
-            const onUp = (ev) => {
-              if (activePointerId !== undefined && ev.pointerId !== activePointerId) return;
-              finishDrag(false);
-            };
-            const onCancel = (ev) => {
-              if (
-                ev &&
-                ev.type === 'pointercancel' &&
-                activePointerId !== undefined &&
-                ev.pointerId !== activePointerId
-              ) {
-                return;
-              }
-              finishDrag(true);
-            };
-            const onVisibilityCancel = () => {
-              if (document.visibilityState === 'hidden') finishDrag(true, true);
-            };
-            const onImmediateCancel = () => finishDrag(true, true);
-            activeCatalogDragCancel = onImmediateCancel;
-
-            window.addEventListener('pointermove', onMove);
-            window.addEventListener('pointerup', onUp);
-            window.addEventListener('pointercancel', onCancel);
-            window.addEventListener('blur', onCancel);
-            document.addEventListener('visibilitychange', onVisibilityCancel);
+          attachVerticalListReorder({
+            handleEl: handle,
+            rowEl: row,
+            listEl: els.catalogItemsList,
+            rowSelector: '.catalog-item-row[data-catalog-idx]',
+            indexAttr: 'catalogIdx',
+            fromIndex: i,
+            autoScroll: false,
+            onReorder: applyCatalogReorder,
+            onRegisterCancel: (fn) => {
+              activeCatalogDragCancel = fn;
+            },
           });
           left.appendChild(handle);
         }

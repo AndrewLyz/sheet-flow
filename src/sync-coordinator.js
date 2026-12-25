@@ -1,0 +1,345 @@
+/**
+ * SheetFlow — 同步協調器（重試退避、跨分頁互斥鎖、月份／年度按需同步與喚醒同步）
+ */
+
+import { SYNC_STATUS } from './domain.js';
+import { normalizeCustomDateRange } from './analytics.js';
+
+export function createSyncCoordinator({ store, syncEngine, state, els, helpers, actions }) {
+  const { computeBackoffDelayMs } = helpers;
+  const {
+    showToast,
+    renderAll,
+    flushPendingDeleteNow,
+    flushPendingTemplateNow,
+    runRecurringCheck,
+    renderRecurringManager,
+    checkForAppUpdate,
+  } = actions;
+
+  let bgRetryAttempt = 0;
+  let bgRetryTimer = 0;
+  let lastAutoWakeSyncAt = 0;
+  let wasOfflineEvent = false;
+
+  function cancelBgRetry() {
+    if (bgRetryTimer) {
+      window.clearTimeout(bgRetryTimer);
+      bgRetryTimer = 0;
+    }
+  }
+
+  function resetRetryState() {
+    bgRetryAttempt = 0;
+    cancelBgRetry();
+  }
+
+  function beginSyncActivity() {
+    state.syncInFlightCount = (Number(state.syncInFlightCount) || 0) + 1;
+    state.isSyncing = state.syncInFlightCount > 0;
+    updateStatusIndicators();
+  }
+
+  function endSyncActivity() {
+    state.syncInFlightCount = Math.max(0, (Number(state.syncInFlightCount) || 0) - 1);
+    state.isSyncing = state.syncInFlightCount > 0;
+    updateStatusIndicators();
+  }
+
+  function updateStatusIndicators() {
+    const queue = store.getQueue();
+    const pendingRenames = store.getPendingRenames();
+    const failedRenamesCount = pendingRenames.filter((r) => r.status === 'failed').length;
+    const pendingRenamesCount = pendingRenames.length - failedRenamesCount;
+    const pendingCount =
+      queue.filter((i) => i.syncStatus === SYNC_STATUS.pending).length + pendingRenamesCount;
+    const failedCount =
+      queue.filter((i) => i.syncStatus === SYNC_STATUS.failed).length + failedRenamesCount;
+    const unsyncedCount = queue.length + pendingRenames.length;
+
+    if (els.navQueueBadge) {
+      els.navQueueBadge.hidden = unsyncedCount === 0;
+      els.navQueueBadge.textContent = String(unsyncedCount);
+    }
+
+    if (!els.syncNowBtn || !els.syncPillText) return;
+    els.syncNowBtn.classList.remove('has-pending', 'is-failed', 'is-offline', 'is-syncing', 'is-synced');
+    const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+    let pillText = '已同步';
+    if (state.isSyncing) {
+      els.syncNowBtn.classList.add('is-syncing', 'has-pending');
+      pillText = '同步中…';
+    } else if (failedCount > 0) {
+      els.syncNowBtn.classList.add('is-failed');
+      pillText = `失敗 ${failedCount}`;
+    } else if (!isOnline) {
+      els.syncNowBtn.classList.add('is-offline');
+      pillText = pendingCount > 0 ? `離線 ${pendingCount}` : '離線';
+    } else if (!store.hasValidConfig()) {
+      els.syncNowBtn.classList.add('has-pending');
+      pillText = pendingCount > 0 ? `未連線 ${pendingCount}` : '未設定';
+    } else if (pendingCount > 0) {
+      els.syncNowBtn.classList.add('has-pending');
+      pillText = `待同步 ${pendingCount}`;
+    } else {
+      els.syncNowBtn.classList.add('is-synced');
+      pillText = '已同步';
+    }
+    els.syncPillText.textContent = pillText;
+    els.syncNowBtn.setAttribute('aria-label', pillText);
+  }
+
+  function pruneSyncedYearsFromCache() {
+    const effectiveList =
+      typeof store.getEffectiveCachedMonths === 'function'
+        ? store.getEffectiveCachedMonths()
+        : typeof store.getCachedMonths === 'function'
+        ? store.getCachedMonths()
+        : [];
+    const effectiveMonths = new Set(effectiveList);
+    const effectiveYears = new Set(effectiveList.map((mk) => mk.slice(0, 4)));
+    if (typeof store.consumeEvictedYears === 'function') {
+      for (const y of store.consumeEvictedYears()) {
+        if (!effectiveYears.has(y)) state.syncedYears.delete(y);
+      }
+    }
+    if (typeof store.consumeEvictedMonths === 'function') {
+      for (const m of store.consumeEvictedMonths()) {
+        if (!effectiveMonths.has(m)) state.syncedMonths.delete(m);
+      }
+    }
+    if (effectiveList.length > 0 || typeof store.getCachedMonths === 'function') {
+      for (const y of Array.from(state.syncedYears)) {
+        if (!effectiveYears.has(y)) state.syncedYears.delete(y);
+      }
+    }
+  }
+
+  function scheduleMonthAutoFetch(targetMonth) {
+    if (state.monthAutoSyncTimer) {
+      window.clearTimeout(state.monthAutoSyncTimer);
+      state.monthAutoSyncTimer = 0;
+    }
+    pruneSyncedYearsFromCache();
+    const hasMonthCached =
+      typeof store.hasEffectiveCachedMonth === 'function'
+        ? store.hasEffectiveCachedMonth(targetMonth)
+        : typeof store.hasCachedMonth === 'function' && store.hasCachedMonth(targetMonth);
+    const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+    if (
+      !targetMonth ||
+      state.syncedMonths.has(targetMonth) ||
+      hasMonthCached ||
+      !store.hasValidConfig() ||
+      !isOnline
+    ) {
+      if (state.loadingMonth) state.loadingMonth = '';
+      return;
+    }
+    state.loadingMonth = targetMonth;
+    if (state.activeTab === 'ledger') {
+      renderAll();
+    }
+    const reqSeq = ++state.monthAutoSyncSeq;
+    state.monthAutoSyncTimer = window.setTimeout(async () => {
+      state.monthAutoSyncTimer = 0;
+      if (reqSeq !== state.monthAutoSyncSeq || state.selectedMonth !== targetMonth) return;
+      const res = await syncEngine.refreshMonth(targetMonth);
+      if (res.ok) {
+        state.syncedMonths.add(targetMonth);
+      }
+      if (reqSeq === state.monthAutoSyncSeq && state.loadingMonth === targetMonth) {
+        state.loadingMonth = '';
+      }
+      if (state.selectedMonth === targetMonth) {
+        renderAll();
+      }
+    }, 350);
+  }
+
+  async function ensureAnalyticsYearSynced(year) {
+    pruneSyncedYearsFromCache();
+    if (!/^\d{4}$/.test(String(year || ''))) return;
+    if (state.syncedYears.has(year) || state.inflightYears.has(year)) return;
+    const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+    if (!store.hasValidConfig() || !isOnline) return;
+    state.inflightYears.add(year);
+    beginSyncActivity();
+    try {
+      const res = await syncEngine.refreshYear(year);
+      if (res.ok) {
+        state.syncedYears.add(year);
+      } else if (res.error === 'OUTDATED_GAS') {
+        state.syncedYears.add(year);
+        showToast(res.message);
+      }
+    } finally {
+      state.inflightYears.delete(year);
+      endSyncActivity();
+      renderAll();
+    }
+  }
+
+  async function ensureAnalyticsYearsSynced(years) {
+    const list = Array.isArray(years) ? years : [];
+    for (const y of list) {
+      await ensureAnalyticsYearSynced(y);
+    }
+  }
+
+  function collectCustomRangeSyncYears(range) {
+    const prevRange = normalizeCustomDateRange(range.prevStartDate, range.prevEndDate);
+    return Array.from(new Set([...prevRange.years, ...range.years]));
+  }
+
+  async function withCrossTabSyncLock(fn) {
+    if (
+      typeof navigator !== 'undefined' &&
+      navigator.locks &&
+      typeof navigator.locks.request === 'function'
+    ) {
+      return navigator.locks.request(
+        'sheetflow-sync-lock',
+        { ifAvailable: true },
+        async (lock) => {
+          if (!lock) return { ok: true, skipped: true };
+          return fn();
+        },
+      );
+    }
+    return fn();
+  }
+
+  async function runBackgroundSync({ isAutoRetry = false } = {}) {
+    if (!isAutoRetry) {
+      resetRetryState();
+    }
+    const result = await withCrossTabSyncLock(() => syncEngine.syncPending());
+    const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+    if (result.ok) {
+      resetRetryState();
+    } else if (
+      (result.offline || result.retryable) &&
+      !['UNAUTHORIZED', 'OUTDATED_GAS'].includes(result.error) &&
+      isOnline
+    ) {
+      const now = Date.now();
+      const hasWork =
+        store.getQueue().some(
+          (item) => item.syncStatus === SYNC_STATUS.pending && !(Number(item.holdUntil) > now),
+        ) ||
+        store.getPendingRenames().some((r) => r.status !== 'failed') ||
+        store.getCatalogs().dirty;
+      if (hasWork) {
+        const baseDelay = computeBackoffDelayMs(bgRetryAttempt);
+        if (baseDelay !== null) {
+          const delay = Math.round(baseDelay * (1 + Math.random() * 0.15));
+          bgRetryAttempt += 1;
+          cancelBgRetry();
+          bgRetryTimer = window.setTimeout(() => {
+            bgRetryTimer = 0;
+            void runBackgroundSync({ isAutoRetry: true });
+          }, delay);
+        }
+      }
+    }
+    if (result.conflictResolved && result.message) {
+      showToast(result.message);
+    }
+    if (result.ok && result.skipped) {
+      updateStatusIndicators();
+      return result;
+    }
+    renderAll();
+    return result;
+  }
+
+  async function triggerFullSync() {
+    if (state.fullSyncInFlight) return;
+    flushPendingDeleteNow();
+    flushPendingTemplateNow();
+    state.fullSyncInFlight = true;
+    beginSyncActivity();
+    try {
+      const isCustomScope = state.activeTab === 'analytics' && state.analyticsScope === 'custom';
+      const isYearScope = state.activeTab === 'analytics' && state.analyticsScope === 'year';
+      const targetYear = state.selectedMonth.slice(0, 4);
+      let res;
+      if (isCustomScope) {
+        const range = normalizeCustomDateRange(
+          state.analyticsCustomStart,
+          state.analyticsCustomEnd,
+        );
+        const years = collectCustomRangeSyncYears(range);
+        res = { ok: true };
+        for (const y of years) {
+          const yrRes = await syncEngine.refreshYear(y);
+          if (yrRes.ok) state.syncedYears.add(y);
+          else res = yrRes;
+        }
+      } else {
+        res = isYearScope
+          ? await syncEngine.refreshYear(targetYear)
+          : await syncEngine.refreshMonth(state.selectedMonth);
+        if (isYearScope && res.ok) {
+          state.syncedYears.add(targetYear);
+        } else if (!isYearScope && res.ok) {
+          state.syncedMonths.add(state.selectedMonth);
+        }
+      }
+      const created = runRecurringCheck({ showNotification: false });
+      if (els.settingsModal && !els.settingsModal.hidden) renderRecurringManager();
+      renderAll();
+      if (res.conflictResolved && res.message) {
+        showToast(res.message);
+      } else if (res.ok && created.length > 0) {
+        showToast(`已同步最新帳本，並補記 ${created.length} 筆固定收支`);
+      } else {
+        showToast(res.ok ? '已同步最新帳本' : res.message || '同步未完成');
+      }
+    } finally {
+      state.fullSyncInFlight = false;
+      endSyncActivity();
+    }
+  }
+
+  function maybeRunAutoWakeSync({ force = false } = {}) {
+    const now = Date.now();
+    if (!force && now - lastAutoWakeSyncAt < 15000) return;
+    lastAutoWakeSyncAt = now;
+    if (typeof checkForAppUpdate === 'function') void checkForAppUpdate();
+    void runBackgroundSync();
+  }
+
+  function handleOnline() {
+    resetRetryState();
+    const force = wasOfflineEvent;
+    wasOfflineEvent = false;
+    renderAll();
+    maybeRunAutoWakeSync({ force });
+  }
+
+  function handleOffline() {
+    wasOfflineEvent = true;
+    renderAll();
+  }
+
+  return {
+    cancelBgRetry,
+    resetRetryState,
+    beginSyncActivity,
+    endSyncActivity,
+    updateStatusIndicators,
+    pruneSyncedYearsFromCache,
+    scheduleMonthAutoFetch,
+    ensureAnalyticsYearSynced,
+    ensureAnalyticsYearsSynced,
+    collectCustomRangeSyncYears,
+    withCrossTabSyncLock,
+    runBackgroundSync,
+    triggerFullSync,
+    maybeRunAutoWakeSync,
+    handleOnline,
+    handleOffline,
+  };
+}

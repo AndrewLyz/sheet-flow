@@ -2,8 +2,10 @@
  * SheetFlow — 視圖層：水滴透鏡 Canvas 渲染、圓餅圖 SVG、Bottom Sheet 拖曳與左滑手勢
  */
 
+import { computeDragTargetIndex } from '../domain.js';
 import {
   computeSheetDismissState,
+  prefersReducedMotion,
   shouldPreventSheetPullTouchMove,
   triggerHaptic,
 } from '../gestures-and-motion.js';
@@ -1197,4 +1199,225 @@ export function createDropletLensRenderer({
     },
     render,
   };
+}
+
+/**
+ * 共用垂直清單拖曳排序引擎（供設定頁目錄與常用範本共用）。
+ * - 支援 pointerId 隔離、setPointerCapture、間距感知 dragStep、可選邊緣自動捲動
+ * - 支援視窗失焦／切背景／外部 cancel() 完整清理監聽器與樣式，避免雙重結算
+ */
+export function attachVerticalListReorder({
+  handleEl,
+  rowEl,
+  listEl,
+  rowSelector,
+  indexAttr,
+  fromIndex,
+  autoScroll = true,
+  onReorder,
+  onRegisterCancel,
+}) {
+  if (!handleEl || !rowEl || !listEl || !rowSelector) return;
+  handleEl.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    if (listEl.classList.contains('is-reordering')) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const allRows = Array.from(listEl.querySelectorAll(rowSelector));
+    const dragPos = allRows.indexOf(rowEl);
+    const fromIdx = Number.isFinite(fromIndex) ? fromIndex : dragPos;
+    if (dragPos === -1 || allRows.length < 2) return;
+
+    const listRect = listEl.getBoundingClientRect();
+    const initialScrollTop = listEl.scrollTop || 0;
+    const rowRects = allRows.map((el) => {
+      const r = el.getBoundingClientRect();
+      const top = r.top - listRect.top + initialScrollTop;
+      const bottom = r.bottom - listRect.top + initialScrollTop;
+      return { top, bottom, height: r.height, midY: (top + bottom) / 2 };
+    });
+    const fromRect = rowRects[dragPos];
+    const rowGap = rowRects.length >= 2 ? Math.max(0, rowRects[1].top - rowRects[0].bottom) : 0;
+    const dragStep = fromRect.height + rowGap;
+    const minDy = rowRects[0].top - fromRect.top - 10;
+    const maxDy = rowRects[rowRects.length - 1].bottom - fromRect.bottom + 10;
+    const startY = e.clientY;
+    const pointerId = e.pointerId;
+    let lastClientY = e.clientY;
+    let targetPos = dragPos;
+    let dragging = true;
+    let finished = false;
+    let autoScrollRaf = 0;
+    let settleTimerId = 0;
+
+    if (typeof handleEl.setPointerCapture === 'function' && pointerId !== undefined) {
+      try {
+        handleEl.setPointerCapture(pointerId);
+      } catch {}
+    }
+    triggerHaptic('selection');
+
+    listEl.classList.add('is-reordering');
+    for (let k = 0; k < allRows.length; k += 1) {
+      if (k === dragPos) allRows[k].classList.add('is-dragging-item');
+      else allRows[k].classList.add('is-reorder-sibling');
+    }
+    rowEl.style.transform = 'translate3d(0, 0, 0) scale(1.025)';
+
+    const updateDragLayout = () => {
+      const scrollDelta = (listEl.scrollTop || 0) - initialScrollTop;
+      const dy = Math.max(minDy, Math.min(maxDy, lastClientY - startY + scrollDelta));
+      rowEl.style.transform = `translate3d(0, ${dy.toFixed(1)}px, 0) scale(1.025)`;
+      const nextTarget = computeDragTargetIndex({
+        fromIndex: dragPos,
+        draggedCenterY: fromRect.midY + dy,
+        rowRects,
+      });
+      if (nextTarget !== targetPos) {
+        targetPos = nextTarget;
+        triggerHaptic('selection');
+      }
+      for (let k = 0; k < allRows.length; k += 1) {
+        if (k === dragPos) continue;
+        let shiftY = 0;
+        if (targetPos > dragPos && k > dragPos && k <= targetPos) {
+          shiftY = -dragStep;
+        } else if (targetPos < dragPos && k >= targetPos && k < dragPos) {
+          shiftY = dragStep;
+        }
+        allRows[k].style.transform = `translate3d(0, ${shiftY}px, 0)`;
+      }
+    };
+
+    const EDGE_ZONE = 36;
+    const MAX_SCROLL_SPEED = 8;
+    const stepAutoScroll = () => {
+      if (!dragging) return;
+      if (listEl.scrollHeight > listEl.clientHeight + 2) {
+        let delta = 0;
+        if (lastClientY < listRect.top + EDGE_ZONE) {
+          delta = -Math.ceil(((listRect.top + EDGE_ZONE - lastClientY) / EDGE_ZONE) * MAX_SCROLL_SPEED);
+        } else if (lastClientY > listRect.bottom - EDGE_ZONE) {
+          delta = Math.ceil(((lastClientY - (listRect.bottom - EDGE_ZONE)) / EDGE_ZONE) * MAX_SCROLL_SPEED);
+        }
+        if (delta !== 0) {
+          const prevScrollTop = listEl.scrollTop;
+          listEl.scrollTop = prevScrollTop + delta;
+          if (listEl.scrollTop !== prevScrollTop) updateDragLayout();
+        }
+      }
+      autoScrollRaf = window.requestAnimationFrame(stepAutoScroll);
+    };
+    if (autoScroll && typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      autoScrollRaf = window.requestAnimationFrame(stepAutoScroll);
+    }
+
+    const cleanupVisuals = () => {
+      listEl.classList.remove('is-reordering');
+      for (const r of allRows) {
+        r.classList.remove('is-dragging-item', 'is-settling-item', 'is-reorder-sibling');
+        r.style.transform = '';
+      }
+    };
+
+    const onMove = (ev) => {
+      if (pointerId !== undefined && ev.pointerId !== pointerId) return;
+      lastClientY = ev.clientY;
+      updateDragLayout();
+    };
+
+    const cleanupListeners = () => {
+      if (autoScrollRaf) {
+        window.cancelAnimationFrame(autoScrollRaf);
+        autoScrollRaf = 0;
+      }
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('blur', onCancel);
+      document.removeEventListener('visibilitychange', onVisibilityCancel);
+      if (typeof handleEl.releasePointerCapture === 'function' && pointerId !== undefined) {
+        try {
+          handleEl.releasePointerCapture(pointerId);
+        } catch {}
+      }
+    };
+
+    const finishDrag = (cancelled, immediate = false) => {
+      if (finished) return;
+      finished = true;
+      dragging = false;
+      cleanupListeners();
+      if (settleTimerId) {
+        window.clearTimeout(settleTimerId);
+        settleTimerId = 0;
+      }
+      if (immediate) {
+        if (typeof onRegisterCancel === 'function') onRegisterCancel(null);
+        cleanupVisuals();
+        return;
+      }
+
+      const finalPos = cancelled ? dragPos : targetPos;
+      const finalDataIdx =
+        indexAttr && allRows[finalPos]?.dataset
+          ? Number(allRows[finalPos].dataset[indexAttr] ?? fromIdx)
+          : finalPos;
+      const settleDy =
+        finalPos === dragPos
+          ? 0
+          : finalPos > dragPos
+          ? rowRects[finalPos].bottom - fromRect.bottom
+          : rowRects[finalPos].top - fromRect.top;
+
+      rowEl.classList.remove('is-dragging-item');
+      rowEl.classList.add('is-settling-item');
+      rowEl.style.transform = `translate3d(0, ${settleDy.toFixed(1)}px, 0) scale(1)`;
+
+      if (cancelled) {
+        for (let k = 0; k < allRows.length; k += 1) {
+          if (k !== dragPos) allRows[k].style.transform = 'translate3d(0, 0, 0)';
+        }
+      }
+
+      const settleMs = prefersReducedMotion() ? 0 : 220;
+      settleTimerId = window.setTimeout(() => {
+        settleTimerId = 0;
+        if (typeof onRegisterCancel === 'function') onRegisterCancel(null);
+        cleanupVisuals();
+        if (!cancelled && finalDataIdx !== fromIdx && typeof onReorder === 'function') {
+          onReorder(fromIdx, finalDataIdx);
+        }
+      }, settleMs);
+    };
+
+    const onUp = (ev) => {
+      if (pointerId !== undefined && ev.pointerId !== pointerId) return;
+      finishDrag(false);
+    };
+    const onCancel = (ev) => {
+      if (
+        ev &&
+        ev.type === 'pointercancel' &&
+        pointerId !== undefined &&
+        ev.pointerId !== pointerId
+      ) {
+        return;
+      }
+      finishDrag(true);
+    };
+    const onVisibilityCancel = () => {
+      if (document.visibilityState === 'hidden') finishDrag(true, true);
+    };
+    if (typeof onRegisterCancel === 'function') {
+      onRegisterCancel(() => finishDrag(true, true));
+    }
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('blur', onCancel);
+    document.addEventListener('visibilitychange', onVisibilityCancel);
+  });
 }
