@@ -84,7 +84,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.15.10.0'));
+  assert.ok(html.includes('SheetFlow v0.16.0.0'));
   assert.ok(html.includes('id="cal-yesterday-btn"'));
   assert.ok(html.includes('id="edit-save-more-btn"'));
   assert.ok(html.includes('id="budget-sync-future-btn"'));
@@ -1125,10 +1125,6 @@ test('v0.15.10.0 (U4+V2+P4): dock outside #app-stage, adaptive calc key, matte o
   const adr12 = readText('docs/adr/0012-editor-grid-ios-calc-and-ledger-migration-delete.md');
   const adr07 = readText('docs/adr/0007-liquid-glass-motion-and-swipe-pager.md');
 
-  assert.ok(app.includes("export const APP_VERSION = '0.15.10.0';"));
-  assert.ok(sw.includes("const APP_VERSION = '0.15.10.0';"));
-  assert.ok(html.includes('SheetFlow v0.15.10.0'));
-
   // Dock, safe curtain, and batch bar must live outside #app-stage (siblings before #quick-templates-backdrop)
   const stageStart = html.indexOf('<div id="app-stage"');
   const curtainIdx = html.indexOf('<div class="bottom-safe-curtain"');
@@ -1158,6 +1154,46 @@ test('v0.15.10.0 (U4+V2+P4): dock outside #app-stage, adaptive calc key, matte o
   assert.ok(storeSrc.includes('queueBatchDeletes'));
   assert.ok(adr12.includes('v0.15.10.0'));
   assert.ok(adr07.includes('v0.15.10.0'));
+});
+
+test('v0.16.0.0 (F1+F3+P5a): shortcuts, deep-link, installment modal, recurring convert, SW update dot, and storage guards', () => {
+  const html = readText('index.html');
+  const css = readText('styles.css');
+  const app = readText('app.js');
+  const sw = readText('sw.js');
+  const storeSrc = readText('src/store.js');
+  const manifest = JSON.parse(readText('manifest.json'));
+  const glossary = readText('GLOSSARY.md');
+  const adr16 = readText('docs/adr/0016-recurring-transactions.md');
+  const adr19 = readText('docs/adr/0019-shortcuts-deeplink-and-installment-expansion.md');
+
+  assert.ok(app.includes("export const APP_VERSION = '0.16.0.0';"));
+  assert.ok(sw.includes("const APP_VERSION = '0.16.0.0';"));
+  assert.ok(html.includes('SheetFlow v0.16.0.0'));
+
+  assert.ok(Array.isArray(manifest.shortcuts) && manifest.shortcuts.length === 3);
+  for (const s of manifest.shortcuts) {
+    assert.ok(typeof s.url === 'string' && s.url.startsWith('./?action='));
+    assert.ok(s.icons?.[0]?.src === './icons/icon-192.png');
+  }
+
+  assert.ok(glossary.includes('Installment Expansion（分期展開）'));
+  assert.ok(adr16.includes('v0.16.0.0'));
+  assert.ok(adr19.includes('URL Deep-Link'));
+
+  assert.ok(html.includes('id="settings-update-dot"'));
+  assert.ok(html.includes('id="installment-modal"'));
+  assert.ok(html.includes('id="edit-installment-btn"'));
+  assert.ok(html.includes('id="edit-to-recurring-btn"'));
+  assert.ok(html.includes('id="copy-shortcut-url-btn"'));
+  assert.equal(/<select\b/i.test(html), false);
+  assert.equal(html.includes('id="sw-update-banner"'), false);
+  assert.equal(css.includes('.sw-update-banner'), false);
+
+  assert.ok(app.includes('navigator.locks'));
+  assert.ok(app.includes('openQuickAddFromParams'));
+  assert.ok(storeSrc.includes('addTransactionsBatch'));
+  assert.ok(storeSrc.includes('persistJson'));
 });
 
 

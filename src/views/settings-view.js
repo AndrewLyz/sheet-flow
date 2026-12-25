@@ -10,6 +10,7 @@ import {
   PAYMENT_METHODS,
   computeDragTargetIndex,
   formatLocalDate,
+  shiftIsoDays,
   formatCurrency,
   formatDateDisplayLabel,
   getMaxDayForRecurringMonth,
@@ -24,6 +25,15 @@ import {
 import { closeAllOpenSwipeRows } from './optics-and-gestures.js';
 
 export function createSettingsView({ store, state, els, helpers, actions, constants }) {
+  let activeCatalogDragCancel = null;
+  function cancelActiveCatalogDrag() {
+    if (typeof activeCatalogDragCancel === 'function') {
+      const fn = activeCatalogDragCancel;
+      activeCatalogDragCancel = null;
+      fn();
+    }
+  }
+
   const {
     CATALOG_TAB_ORDER,
     SETTINGS_TAB_ORDER,
@@ -173,6 +183,7 @@ export function createSettingsView({ store, state, els, helpers, actions, consta
 
   /* ===== Settings Sheet & Custom Catalog Manager ===== */
   function renderCatalogManager() {
+    cancelActiveCatalogDrag();
     if (!els.catalogSeg || !els.catalogItemsList) return;
     const catalogs = store.getCatalogs();
     const idx = Math.max(0, CATALOG_TAB_ORDER.indexOf(state.catalogTab));
@@ -334,6 +345,13 @@ export function createSettingsView({ store, state, els, helpers, actions, consta
             const fromCatalogIdx = i;
             if (dragPos === -1 || !allRows[dragPos]) return;
 
+            const activePointerId = e.pointerId;
+            if (typeof handle.setPointerCapture === 'function' && activePointerId !== undefined) {
+              try {
+                handle.setPointerCapture(activePointerId);
+              } catch {}
+            }
+
             const rowRects = allRows.map((el) => {
               const r = el.getBoundingClientRect();
               return { top: r.top, bottom: r.bottom, height: r.height, midY: r.top + r.height / 2 };
@@ -344,6 +362,8 @@ export function createSettingsView({ store, state, els, helpers, actions, consta
             const maxDy = rowRects[rowRects.length - 1].bottom - fromRect.bottom + 10;
             const startY = e.clientY;
             let targetPos = dragPos;
+            let finished = false;
+            let settleTimer = 0;
 
             els.catalogItemsList.classList.add('is-reordering');
             for (let k = 0; k < allRows.length; k += 1) {
@@ -353,6 +373,7 @@ export function createSettingsView({ store, state, els, helpers, actions, consta
             row.style.transform = 'translate3d(0, 0, 0) scale(1.025)';
 
             const onMove = (ev) => {
+              if (activePointerId !== undefined && ev.pointerId !== activePointerId) return;
               const dy = Math.max(minDy, Math.min(maxDy, ev.clientY - startY));
               row.style.transform = `translate3d(0, ${dy.toFixed(1)}px, 0) scale(1.025)`;
               targetPos = computeDragTargetIndex({
@@ -372,10 +393,42 @@ export function createSettingsView({ store, state, els, helpers, actions, consta
               }
             };
 
-            const finishDrag = (cancelled) => {
+            const cleanupListeners = () => {
               window.removeEventListener('pointermove', onMove);
               window.removeEventListener('pointerup', onUp);
               window.removeEventListener('pointercancel', onCancel);
+              window.removeEventListener('blur', onCancel);
+              document.removeEventListener('visibilitychange', onVisibilityCancel);
+              if (activeCatalogDragCancel === onImmediateCancel) {
+                activeCatalogDragCancel = null;
+              }
+              if (typeof handle.releasePointerCapture === 'function' && activePointerId !== undefined) {
+                try {
+                  handle.releasePointerCapture(activePointerId);
+                } catch {}
+              }
+            };
+
+            const resetClasses = () => {
+              els.catalogItemsList.classList.remove('is-reordering');
+              for (const r of allRows) {
+                r.classList.remove('is-dragging-item', 'is-settling-item', 'is-reorder-sibling');
+                r.style.transform = '';
+              }
+            };
+
+            const finishDrag = (cancelled, immediate = false) => {
+              if (finished) return;
+              finished = true;
+              cleanupListeners();
+              if (settleTimer) {
+                window.clearTimeout(settleTimer);
+                settleTimer = 0;
+              }
+              if (immediate) {
+                resetClasses();
+                return;
+              }
 
               const finalPos = cancelled ? dragPos : targetPos;
               const finalCatalogIdx = Number(allRows[finalPos]?.dataset.catalogIdx ?? fromCatalogIdx);
@@ -397,24 +450,41 @@ export function createSettingsView({ store, state, els, helpers, actions, consta
               }
 
               const settleMs = prefersReducedMotion() ? 0 : 220;
-              window.setTimeout(() => {
-                els.catalogItemsList.classList.remove('is-reordering');
-                for (const r of allRows) {
-                  r.classList.remove('is-dragging-item', 'is-settling-item', 'is-reorder-sibling');
-                  r.style.transform = '';
-                }
-                if (finalCatalogIdx !== fromCatalogIdx) {
+              settleTimer = window.setTimeout(() => {
+                settleTimer = 0;
+                resetClasses();
+                if (!cancelled && finalCatalogIdx !== fromCatalogIdx) {
                   applyCatalogReorder(fromCatalogIdx, finalCatalogIdx);
                 }
               }, settleMs);
             };
 
-            const onUp = () => finishDrag(false);
-            const onCancel = () => finishDrag(true);
+            const onUp = (ev) => {
+              if (activePointerId !== undefined && ev.pointerId !== activePointerId) return;
+              finishDrag(false);
+            };
+            const onCancel = (ev) => {
+              if (
+                ev &&
+                ev.type === 'pointercancel' &&
+                activePointerId !== undefined &&
+                ev.pointerId !== activePointerId
+              ) {
+                return;
+              }
+              finishDrag(true);
+            };
+            const onVisibilityCancel = () => {
+              if (document.visibilityState === 'hidden') finishDrag(true, true);
+            };
+            const onImmediateCancel = () => finishDrag(true, true);
+            activeCatalogDragCancel = onImmediateCancel;
 
             window.addEventListener('pointermove', onMove);
             window.addEventListener('pointerup', onUp);
             window.addEventListener('pointercancel', onCancel);
+            window.addEventListener('blur', onCancel);
+            document.addEventListener('visibilitychange', onVisibilityCancel);
           });
           left.appendChild(handle);
         }
@@ -1155,7 +1225,9 @@ export function createSettingsView({ store, state, els, helpers, actions, consta
     const currentPeriodDate = isYearly
       ? resolveMonthlyOccurrenceDate(todayY, monthVal, dayVal)
       : resolveMonthlyOccurrenceDate(todayY, todayM, dayVal);
-    const passedCurrent = !state.editingRecurringRule && currentPeriodDate < today;
+    const hasPrefillStart = Boolean(!state.editingRecurringRule && state.recurringPrefillStartDate);
+    const passedCurrent =
+      !state.editingRecurringRule && !hasPrefillStart && currentPeriodDate < today;
     if (els.recurringIncludeCurrentWrap) {
       els.recurringIncludeCurrentWrap.hidden = !passedCurrent;
     }
@@ -1165,12 +1237,13 @@ export function createSettingsView({ store, state, els, helpers, actions, consta
         : `本月 ${currentPeriodDate} 已過，立即補記本月一筆`;
     }
 
-    const previewStart =
-      passedCurrent && els.recurringIncludeCurrent?.checked
-        ? currentPeriodDate
-        : state.editingRecurringRule
-        ? state.editingRecurringRule.startDate
-        : today;
+    const previewStart = hasPrefillStart
+      ? state.recurringPrefillStartDate
+      : passedCurrent && els.recurringIncludeCurrent?.checked
+      ? currentPeriodDate
+      : state.editingRecurringRule
+      ? state.editingRecurringRule.startDate
+      : today;
     const nextDate = computeNextRecurringOccurrenceDate(
       {
         frequency: state.recurringFormFreq,
@@ -1192,30 +1265,63 @@ export function createSettingsView({ store, state, els, helpers, actions, consta
     }
   }
 
-  function openRecurringModal(rule = null) {
+  function openRecurringModal(rule = null, { prefillFromTx = null } = {}) {
     if (!els.recurringModal) return;
     const catalogs = store.getCatalogs();
     const today = formatLocalDate(new Date());
     const [, todayM, todayD] = today.split('-').map(Number);
-    state.editingRecurringRule = rule;
-    state.recurringFormType = rule ? rule.type : TX_TYPE.expense;
-    state.recurringFormFreq = rule ? rule.frequency : 'monthly';
-    state.recurringFormCategory = rule
-      ? rule.category
-      : catalogs.expenseCategories[0] || EXPENSE_CATEGORIES[0];
-    state.recurringFormPayment = rule
-      ? rule.paymentMethod
-      : store.getLastPaymentMethod() || catalogs.paymentMethods[0] || PAYMENT_METHODS[0];
-    state.recurringFormLedger = rule ? rule.ledger : state.activeLedger;
+    const src = rule || prefillFromTx || null;
+    const isPrefillNew = Boolean(!rule && prefillFromTx);
 
-    if (els.recurringModalTitle) {
-      els.recurringModalTitle.textContent = rule ? '編輯固定收支' : '新增固定收支';
+    state.editingRecurringRule = rule;
+    if (isPrefillNew) {
+      const txDate =
+        typeof prefillFromTx.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(prefillFromTx.date)
+          ? prefillFromTx.date
+          : today;
+      state.recurringPrefillStartDate = shiftIsoDays(txDate, 1);
+      const [, txM, txD] = txDate.split('-').map(Number);
+      state.recurringFormType =
+        prefillFromTx.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
+      state.recurringFormFreq = 'monthly';
+      state.recurringFormCategory =
+        prefillFromTx.category || catalogs.expenseCategories[0] || EXPENSE_CATEGORIES[0];
+      state.recurringFormPayment =
+        prefillFromTx.paymentMethod ||
+        store.getLastPaymentMethod() ||
+        catalogs.paymentMethods[0] ||
+        PAYMENT_METHODS[0];
+      state.recurringFormLedger = prefillFromTx.ledger || state.activeLedger;
+
+      if (els.recurringModalTitle) els.recurringModalTitle.textContent = '設為固定收支';
+      if (els.recurringAmountInput) {
+        els.recurringAmountInput.value =
+          Number(prefillFromTx.amount) > 0 ? String(Math.round(Number(prefillFromTx.amount))) : '';
+      }
+      if (els.recurringMonthInput) els.recurringMonthInput.value = String(txM || todayM);
+      if (els.recurringDayInput) els.recurringDayInput.value = String(txD || todayD);
+    } else {
+      state.recurringPrefillStartDate = null;
+      state.recurringFormType = src ? src.type : TX_TYPE.expense;
+      state.recurringFormFreq = rule ? rule.frequency : 'monthly';
+      state.recurringFormCategory = rule
+        ? rule.category
+        : catalogs.expenseCategories[0] || EXPENSE_CATEGORIES[0];
+      state.recurringFormPayment = rule
+        ? rule.paymentMethod
+        : store.getLastPaymentMethod() || catalogs.paymentMethods[0] || PAYMENT_METHODS[0];
+      state.recurringFormLedger = rule ? rule.ledger : state.activeLedger;
+
+      if (els.recurringModalTitle) {
+        els.recurringModalTitle.textContent = rule ? '編輯固定收支' : '新增固定收支';
+      }
+      if (els.recurringAmountInput) els.recurringAmountInput.value = rule ? String(rule.amount) : '';
+      if (els.recurringMonthInput) els.recurringMonthInput.value = String(rule ? rule.monthOfYear : todayM);
+      if (els.recurringDayInput) els.recurringDayInput.value = String(rule ? rule.dayOfMonth : todayD);
     }
-    if (els.recurringAmountInput) els.recurringAmountInput.value = rule ? String(rule.amount) : '';
-    if (els.recurringMonthInput) els.recurringMonthInput.value = String(rule ? rule.monthOfYear : todayM);
-    if (els.recurringDayInput) els.recurringDayInput.value = String(rule ? rule.dayOfMonth : todayD);
-    if (els.recurringMerchantInput) els.recurringMerchantInput.value = rule ? rule.merchant || '' : '';
-    if (els.recurringNoteInput) els.recurringNoteInput.value = rule ? rule.note || '' : '';
+
+    if (els.recurringMerchantInput) els.recurringMerchantInput.value = src ? src.merchant || '' : '';
+    if (els.recurringNoteInput) els.recurringNoteInput.value = src ? src.note || '' : '';
     if (els.recurringIncludeCurrent) els.recurringIncludeCurrent.checked = false;
     if (els.recurringFormError) els.recurringFormError.hidden = true;
     if (els.recurringDeleteBtn) els.recurringDeleteBtn.hidden = !rule;
@@ -1229,6 +1335,7 @@ export function createSettingsView({ store, state, els, helpers, actions, consta
   function closeRecurringModal() {
     if (!els.recurringModal || els.recurringModal.hidden) return;
     state.editingRecurringRule = null;
+    state.recurringPrefillStartDate = null;
     els.recurringModal.hidden = true;
   }
 
@@ -1262,6 +1369,7 @@ export function createSettingsView({ store, state, els, helpers, actions, consta
   }
 
   function closeSettingsSheet() {
+    cancelActiveCatalogDrag();
     closeRecurringModal();
     state.editingCatalogName = null;
     state.selectedMerchantForNotes = null;

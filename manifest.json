@@ -21,5 +21,28 @@
       "type": "image/png",
       "purpose": "any"
     }
+  ],
+  "shortcuts": [
+    {
+      "name": "記一筆",
+      "short_name": "記一筆",
+      "description": "直接開啟記帳編輯器",
+      "url": "./?action=add",
+      "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "常用範本",
+      "short_name": "範本",
+      "description": "快速帶入常用記帳範本",
+      "url": "./?action=templates",
+      "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "搜尋紀錄",
+      "short_name": "搜尋",
+      "description": "搜尋歷史收支紀錄",
+      "url": "./?action=search",
+      "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
   ]
 }

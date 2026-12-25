@@ -364,6 +364,13 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
       }
     }
 
+    if (els.editInstallmentBtn) {
+      els.editInstallmentBtn.hidden = Boolean(state.editingTx || state.sheetType !== TX_TYPE.expense);
+    }
+    if (els.editToRecurringBtn) {
+      els.editToRecurringBtn.hidden = !state.editingTx;
+    }
+
     renderCalcAndBudgetHint();
   }
 
@@ -914,6 +921,83 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     presentEditorSheet('', '');
   }
 
+  function openQuickAddFromParams(params = {}) {
+    closeAllOpenSwipeRows();
+    closeLedgerPopover();
+    closeSheetLedgerMenu();
+    const catalogs = store.getCatalogs();
+    const type = params.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
+    const merchant = typeof params.merchant === 'string' ? params.merchant.trim().slice(0, 60) : '';
+    const note = typeof params.note === 'string' ? params.note.trim().slice(0, 200) : '';
+    const amount = Number.isFinite(Number(params.amount)) ? Math.max(0, Math.round(Number(params.amount))) : 0;
+    const ledger =
+      params.ledger && catalogs.ledgers.includes(params.ledger)
+        ? params.ledger
+        : state.activeLedger;
+
+    const defaults = merchant && typeof store.getLatestMerchantDefaults === 'function'
+      ? store.getLatestMerchantDefaults(merchant)
+      : null;
+
+    const catList = type === TX_TYPE.income ? catalogs.incomeCategories : catalogs.expenseCategories;
+    const fallbackLastCat = store.getLastCategory(type);
+    const inferredCat =
+      defaults && defaults.type === type && catList.includes(defaults.category)
+        ? defaults.category
+        : fallbackLastCat;
+    const category =
+      params.category && catList.includes(params.category)
+        ? params.category
+        : catList.includes(inferredCat)
+        ? inferredCat
+        : catList[0] || fallbackLastCat;
+
+    const rawPay = params.payment || params.paymentMethod || '';
+    const lastPay = store.getLastPaymentMethod();
+    const inferredPay =
+      defaults && catalogs.paymentMethods.includes(defaults.paymentMethod)
+        ? defaults.paymentMethod
+        : lastPay;
+    const paymentMethod =
+      rawPay && catalogs.paymentMethods.includes(rawPay)
+        ? rawPay
+        : catalogs.paymentMethods.includes(inferredPay)
+        ? inferredPay
+        : catalogs.paymentMethods[0] || PAYMENT_METHODS[0];
+
+    const date =
+      typeof params.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(params.date)
+        ? params.date
+        : resolveDefaultCreateDate(state.selectedMonth, formatLocalDate(new Date()));
+
+    state.editingTx = null;
+    state.editingTemplateId = null;
+    state.sheetLedger = ledger;
+    state.sheetType = type;
+    state.sheetCategory = category;
+    state.sheetCategoryByType = {
+      [TX_TYPE.expense]:
+        type === TX_TYPE.expense ? category : store.getLastCategory(TX_TYPE.expense),
+      [TX_TYPE.income]:
+        type === TX_TYPE.income ? category : store.getLastCategory(TX_TYPE.income),
+    };
+    state.sheetCategoryTouchedByType = {
+      [TX_TYPE.expense]: type === TX_TYPE.expense && Boolean(params.category),
+      [TX_TYPE.income]: type === TX_TYPE.income && Boolean(params.category),
+    };
+    state.sheetPayment = paymentMethod;
+    state.sheetCategoryTouched = Boolean(params.category);
+    state.sheetPaymentTouched = Boolean(rawPay);
+    state.editorBudgetBase = null;
+    state.sheetDate = date;
+    if (amount > 0) {
+      calc.setValue(amount, { replaceOnDigit: true });
+    } else {
+      calc.clear();
+    }
+    presentEditorSheet(merchant, note);
+  }
+
   function openDuplicateSheet(tx) {
     const draft = buildDuplicateDraft(tx);
     if (!draft) return;
@@ -1005,7 +1089,7 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
   }
 
   function closeEditSheet(opts = {}) {
-    const preserveDraft = opts?.preserveDraft !== false;
+    const preserveDraft = opts?.preserveDraft !== false && !opts?.skipDraftUndo;
     const isModalOpen = !els.editModal.hidden;
     const prevEditingTx = state.editingTx;
     const wasCreate = !prevEditingTx && isModalOpen;
@@ -1092,6 +1176,7 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     closeDateModal,
     presentEditorSheet,
     openCreateSheet,
+    openQuickAddFromParams,
     openDuplicateSheet,
     openEditSheet,
     openRestoredDraftSheet,

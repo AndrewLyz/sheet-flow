@@ -1383,7 +1383,7 @@ export function validateTransactionFields(
     category: cleanCategory,
     amount,
     paymentMethod: cleanPayment,
-    note: typeof note === 'string' ? note.trim() : '',
+    note: typeof note === 'string' ? note.trim().slice(0, 200) : '',
     ledger: cleanLedger,
   };
 }
@@ -1419,6 +1419,26 @@ export const MAX_CATALOG_MERCHANTS = 400;
 export const MAX_HIDDEN_MERCHANTS = 300;
 export const MAX_MERCHANT_NOTE_KEYS = 250;
 export const MAX_NOTES_PER_MERCHANT = 30;
+export const MAX_MERCHANT_STATS = 500;
+
+export function pruneMerchantStatsMap(map, maxEntries = MAX_MERCHANT_STATS) {
+  if (!isPlainObject(map)) return {};
+  const limit = Math.max(0, Math.trunc(Number(maxEntries) || 0));
+  const entries = Object.entries(map).filter(([, info]) => isPlainObject(info));
+  if (entries.length <= limit) return { ...map };
+  entries.sort((a, b) => {
+    const aAt = String(a[1].lastUsedAt || '');
+    const bAt = String(b[1].lastUsedAt || '');
+    const cmp = bAt.localeCompare(aAt);
+    if (cmp !== 0) return cmp;
+    return (Number(b[1].count) || 0) - (Number(a[1].count) || 0);
+  });
+  const pruned = {};
+  for (let i = 0; i < limit; i += 1) {
+    pruned[entries[i][0]] = entries[i][1];
+  }
+  return pruned;
+}
 
 export function sanitizeOptionalList(list, maxLen = 60, maxItems = Infinity) {
   if (!Array.isArray(list)) return [];
@@ -1626,7 +1646,7 @@ export function pruneRemoteCache(
   return result;
 }
 
-export function writeJson(storage, key, value) {
+export function writeJson(storage, key, value, { onRemoteCachePruned } = {}) {
   const trySet = (val) => {
     storage.setItem(key, JSON.stringify(val));
   };
@@ -1642,30 +1662,49 @@ export function writeJson(storage, key, value) {
     if (!isQuota) throw err;
 
     if (key === STORAGE_KEYS.remoteCache && isPlainObject(value)) {
+      const sourceKeys = Object.keys(value);
       for (const fallbackMax of [12, 6, 2, 0]) {
         try {
-          trySet(pruneRemoteCache(value, { maxMonths: fallbackMax }));
+          const pruned = pruneRemoteCache(value, { maxMonths: fallbackMax });
+          trySet(pruned);
+          if (typeof onRemoteCachePruned === 'function') {
+            const keptKeys = Object.keys(pruned);
+            const keptSet = new Set(keptKeys);
+            const droppedKeys = sourceKeys.filter((k) => !keptSet.has(k));
+            onRemoteCachePruned({ keptKeys, droppedKeys, cleared: false });
+          }
           return;
         } catch {
           // 繼續縮減快取月份重試
         }
       }
       storage.removeItem(STORAGE_KEYS.remoteCache);
+      if (typeof onRemoteCachePruned === 'function') {
+        onRemoteCachePruned({ keptKeys: [], droppedKeys: sourceKeys, cleared: true });
+      }
       return;
     }
 
     // 寫入關鍵資料（佇列、設定、目錄）遇容量上限時，先淘汰最舊雲端快取再重試
     const existingCache = readJson(storage, STORAGE_KEYS.remoteCache, null);
     if (isPlainObject(existingCache)) {
+      const sourceKeys = Object.keys(existingCache);
       for (const fallbackMax of [6, 2, 0]) {
         try {
+          let keptKeys = [];
+          let cleared = false;
           if (fallbackMax === 0) {
             storage.removeItem(STORAGE_KEYS.remoteCache);
+            cleared = true;
           } else {
-            storage.setItem(
-              STORAGE_KEYS.remoteCache,
-              JSON.stringify(pruneRemoteCache(existingCache, { maxMonths: fallbackMax })),
-            );
+            const pruned = pruneRemoteCache(existingCache, { maxMonths: fallbackMax });
+            keptKeys = Object.keys(pruned);
+            storage.setItem(STORAGE_KEYS.remoteCache, JSON.stringify(pruned));
+          }
+          if (typeof onRemoteCachePruned === 'function') {
+            const keptSet = new Set(keptKeys);
+            const droppedKeys = cleared ? sourceKeys : sourceKeys.filter((k) => !keptSet.has(k));
+            onRemoteCachePruned({ keptKeys, droppedKeys, cleared });
           }
           trySet(value);
           return;
@@ -1873,6 +1912,119 @@ export function resolveBatchSelectionMeta(transactions, selectedIds) {
     uniformType,
     canChangeCategory: uniformType !== null,
   };
+}
+
+/**
+ * 解析 iOS 捷徑／PWA 桌面捷徑傳入之 URL Deep-Link 參數（F1）：
+ * - 忽略純 safeArea 查詢
+ * - 未指定 action 但帶 amount 或 merchant 時，推斷為 action: 'add'
+ */
+export function parseDeepLinkParams(search = '') {
+  const raw = typeof search === 'string' ? search : '';
+  if (!raw || raw === '?') return null;
+  let params;
+  try {
+    params = new URLSearchParams(raw.startsWith('?') ? raw.slice(1) : raw);
+  } catch {
+    return null;
+  }
+  const rawAction = String(params.get('action') || '').trim().toLowerCase();
+  const rawAmount = String(params.get('amount') || '').trim();
+  const rawMerchant = String(params.get('merchant') || '').trim();
+
+  let action = '';
+  if (rawAction === 'add' || rawAction === 'templates' || rawAction === 'search') {
+    action = rawAction;
+  } else if (!rawAction && (rawAmount || rawMerchant)) {
+    action = 'add';
+  } else {
+    return null;
+  }
+
+  if (action === 'templates') {
+    return { action: 'templates' };
+  }
+  if (action === 'search') {
+    const query = String(params.get('q') || params.get('query') || '').trim().slice(0, 100);
+    return { action: 'search', query };
+  }
+
+  const cleanedAmountStr = rawAmount.replace(/NT\$/gi, '').replace(/[$,\s]/g, '');
+  const parsedAmount = cleanedAmountStr ? Number(cleanedAmountStr) : NaN;
+  const amount =
+    Number.isFinite(parsedAmount) && parsedAmount > 0
+      ? Math.min(99999999, Math.round(parsedAmount))
+      : 0;
+  const rawType = String(params.get('type') || '').trim().toLowerCase();
+  const type = rawType === 'income' || rawType === '收入' ? TX_TYPE.income : TX_TYPE.expense;
+  const rawDate = String(params.get('date') || '').trim();
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : '';
+
+  return {
+    action: 'add',
+    amount,
+    type,
+    merchant: rawMerchant.slice(0, 60),
+    category: String(params.get('category') || '').trim().slice(0, 30),
+    payment: String(params.get('payment') || params.get('paymentMethod') || '').trim().slice(0, 30),
+    ledger: String(params.get('ledger') || '').trim().slice(0, 30),
+    note: String(params.get('note') || '').trim().slice(0, 200),
+    date,
+  };
+}
+
+/**
+ * 將單筆支出總額展開為多筆各自獨立的分期交易負載（F3）：
+ * - 餘數歸首期
+ * - 後續期數依 resolveMonthlyOccurrenceDate 對齊月底
+ * - 備註自動附加「分期 k/N」，必要時截斷原備註以確保完整保留分期標記於 200 字內
+ */
+export function buildInstallmentPayloads(baseDraft, { periods, startDate } = {}) {
+  const safePeriods = Number(periods);
+  if (!Number.isInteger(safePeriods) || safePeriods < 2 || safePeriods > 36) {
+    throw new Error('分期期數須介於 2 至 36 期');
+  }
+  const totalAmount = Math.trunc(Number(baseDraft?.amount) || 0);
+  if (totalAmount <= 0 || totalAmount < safePeriods) {
+    throw new Error('總金額須大於或等於分期期數');
+  }
+  const resolvedStart = String(startDate || baseDraft?.date || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(resolvedStart)) {
+    throw new Error('交易日期格式須為 YYYY-MM-DD');
+  }
+  const [startYear, startMonth, startDay] = resolvedStart.split('-').map(Number);
+  const basePer = Math.floor(totalAmount / safePeriods);
+  const remainder = totalAmount - basePer * safePeriods;
+  const baseNote = typeof baseDraft?.note === 'string' ? baseDraft.note.trim() : '';
+
+  const payloads = [];
+  for (let i = 0; i < safePeriods; i += 1) {
+    const totalMonths = startMonth - 1 + i;
+    const targetYear = startYear + Math.floor(totalMonths / 12);
+    const targetMonth = (totalMonths % 12) + 1;
+    const occDate = resolveMonthlyOccurrenceDate(targetYear, targetMonth, startDay);
+    const suffix = `分期 ${i + 1}/${safePeriods}`;
+    let note = suffix;
+    if (baseNote) {
+      const sep = ' · ';
+      const maxHead = Math.max(0, 200 - sep.length - suffix.length);
+      note = maxHead > 0 ? `${baseNote.slice(0, maxHead)}${sep}${suffix}` : suffix;
+    }
+    const amount = i === 0 ? basePer + remainder : basePer;
+    payloads.push(
+      validateTransactionFields({
+        date: occDate,
+        type: baseDraft?.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense,
+        merchant: baseDraft?.merchant || '',
+        category: baseDraft?.category || '',
+        amount,
+        paymentMethod: baseDraft?.paymentMethod || '',
+        note,
+        ledger: baseDraft?.ledger || '',
+      }),
+    );
+  }
+  return payloads;
 }
 
 /**

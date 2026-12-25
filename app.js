@@ -109,7 +109,7 @@ export {
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.15.10.0';
+export const APP_VERSION = '0.16.0.0';
 import {
   MASKED_AMOUNT,
   EXPENSE_CATEGORIES,
@@ -138,6 +138,8 @@ import {
   selectTopBudgetAlertCategories,
   formatTransactionsToCsv,
   resolveBatchSelectionMeta,
+  parseDeepLinkParams,
+  buildInstallmentPayloads,
   formatCurrency,
   resolveYearMonth,
   shiftYearMonth,
@@ -215,6 +217,8 @@ export {
   selectTopBudgetAlertCategories,
   formatTransactionsToCsv,
   resolveBatchSelectionMeta,
+  parseDeepLinkParams,
+  buildInstallmentPayloads,
   formatCurrency,
   resolveYearMonth,
   shiftYearMonth,
@@ -397,7 +401,10 @@ export function parseSwAppVersion(swText) {
   return match ? match[1] : '';
 }
 
-function initServiceWorker() {
+function initServiceWorker({ onUpdateAvailable } = {}) {
+  const notifyUpdate = (ready) => {
+    if (typeof onUpdateAvailable === 'function') onUpdateAvailable(Boolean(ready));
+  };
   if (!('serviceWorker' in navigator)) {
     return { checkForUpdate: async () => ({ updated: false, unsupported: true }) };
   }
@@ -439,12 +446,33 @@ function initServiceWorker() {
     return false;
   }
 
+  function watchRegistrationForWaiting(reg) {
+    if (!reg) return;
+    if (reg.waiting && navigator.serviceWorker.controller) {
+      notifyUpdate(true);
+    }
+    reg.addEventListener('updatefound', () => {
+      const installing = reg.installing;
+      if (!installing) return;
+      const onFoundState = () => {
+        if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+          notifyUpdate(true);
+        }
+        if (installing.state === 'installed' || installing.state === 'redundant' || installing.state === 'activated') {
+          installing.removeEventListener('statechange', onFoundState);
+        }
+      };
+      installing.addEventListener('statechange', onFoundState);
+    });
+  }
+
   let regPromise = null;
   function ensureRegistered() {
     if (!regPromise) {
       regPromise = navigator.serviceWorker
         .register('./sw.js', { scope: './', updateViaCache: 'none' })
         .then((reg) => {
+          watchRegistrationForWaiting(reg);
           reg.update().catch(() => {});
           return reg;
         })
@@ -512,6 +540,8 @@ function initServiceWorker() {
       if (reg.waiting) {
         if (applyImmediately) {
           activateWaiting(reg, { forceReload: true });
+        } else {
+          notifyUpdate(true);
         }
         return { updated: true };
       }
@@ -624,6 +654,7 @@ function initBrowserApp() {
     selectedMerchantForNotes: null,
     editingMerchantNote: null,
     editingRecurringRule: null,
+    recurringPrefillStartDate: null,
     recurringFormType: TX_TYPE.expense,
     recurringFormFreq: 'monthly',
     recurringFormCategory: EXPENSE_CATEGORIES[0],
@@ -953,6 +984,19 @@ function initBrowserApp() {
     recurringFormError: document.getElementById('recurring-form-error'),
     recurringDeleteBtn: document.getElementById('recurring-delete-btn'),
     checkUpdateBtn: document.getElementById('check-update-btn'),
+    settingsUpdateDot: document.getElementById('settings-update-dot'),
+    editInstallmentBtn: document.getElementById('edit-installment-btn'),
+    editToRecurringBtn: document.getElementById('edit-to-recurring-btn'),
+    installmentModal: document.getElementById('installment-modal'),
+    installmentTotalLabel: document.getElementById('installment-total-label'),
+    installmentChips: document.getElementById('installment-chips'),
+    installmentPeriodsInput: document.getElementById('installment-periods-input'),
+    installmentPreview: document.getElementById('installment-preview'),
+    installmentError: document.getElementById('installment-error'),
+    installmentCancelBtn: document.getElementById('installment-cancel-btn'),
+    installmentApplyBtn: document.getElementById('installment-apply-btn'),
+    shortcutUrlPreview: document.getElementById('shortcut-url-preview'),
+    copyShortcutUrlBtn: document.getElementById('copy-shortcut-url-btn'),
     exportCsvMonthBtn: document.getElementById('export-csv-month-btn'),
     exportCsvYearBtn: document.getElementById('export-csv-year-btn'),
     ledgerBatchToggleBtn: document.getElementById('ledger-batch-toggle-btn'),
@@ -2702,6 +2746,7 @@ function initBrowserApp() {
   const closeDateModal = () => editorView.closeDateModal();
   const presentEditorSheet = (...args) => editorView.presentEditorSheet(...args);
   const openCreateSheet = () => editorView.openCreateSheet();
+  const openQuickAddFromParams = (...args) => editorView.openQuickAddFromParams(...args);
   const openDuplicateSheet = (...args) => editorView.openDuplicateSheet(...args);
   const openEditSheet = (...args) => editorView.openEditSheet(...args);
   const openRestoredDraftSheet = (...args) => editorView.openRestoredDraftSheet(...args);
@@ -3277,12 +3322,30 @@ function initBrowserApp() {
     }
   }
 
+  async function withCrossTabSyncLock(fn) {
+    if (
+      typeof navigator !== 'undefined' &&
+      navigator.locks &&
+      typeof navigator.locks.request === 'function'
+    ) {
+      return navigator.locks.request(
+        'sheetflow-sync-lock',
+        { ifAvailable: true },
+        async (lock) => {
+          if (!lock) return { ok: true, skipped: true };
+          return fn();
+        },
+      );
+    }
+    return fn();
+  }
+
   async function runBackgroundSync({ isAutoRetry = false } = {}) {
     if (!isAutoRetry) {
       bgRetryAttempt = 0;
       cancelBgRetry();
     }
-    const result = await syncEngine.syncPending();
+    const result = await withCrossTabSyncLock(() => syncEngine.syncPending());
     if (result.ok) {
       bgRetryAttempt = 0;
       cancelBgRetry();
@@ -4716,9 +4779,165 @@ function initBrowserApp() {
     });
   }
 
+  function closeInstallmentModal() {
+    if (!els.installmentModal) return;
+    els.installmentModal.hidden = true;
+    if (els.installmentError) els.installmentError.hidden = true;
+  }
+
+  function renderInstallmentPreview() {
+    if (!els.installmentModal || !els.installmentPreview) return;
+    const totalAmt = Math.max(0, calc.getValue());
+    if (els.installmentTotalLabel) {
+      els.installmentTotalLabel.textContent = `NT$ ${formatCurrency(totalAmt)}`;
+    }
+    const rawPeriods = Math.trunc(Number(els.installmentPeriodsInput?.value) || 0);
+    if (els.installmentChips) {
+      for (const chip of els.installmentChips.querySelectorAll('[data-inst-periods]')) {
+        chip.classList.toggle('is-active', Number(chip.dataset.instPeriods) === rawPeriods);
+      }
+    }
+    if (els.installmentError) els.installmentError.hidden = true;
+    try {
+      const payloads = buildInstallmentPayloads(
+        {
+          date: state.sheetDate,
+          type: state.sheetType,
+          merchant: els.editMerchant ? els.editMerchant.value : '',
+          category: state.sheetCategory,
+          amount: totalAmt,
+          paymentMethod: state.sheetPayment,
+          note: state.sheetNote,
+          ledger: state.sheetLedger,
+        },
+        { periods: rawPeriods, startDate: state.sheetDate },
+      );
+      const first = payloads[0];
+      const rest = payloads[1] || first;
+      const last = payloads[payloads.length - 1];
+      const amtDesc =
+        first.amount === rest.amount
+          ? `每期 <strong>NT$ ${formatCurrency(first.amount)}</strong>`
+          : `首期 <strong>NT$ ${formatCurrency(first.amount)}</strong>，第 2–${payloads.length} 期每期 <strong>NT$ ${formatCurrency(rest.amount)}</strong>`;
+      els.installmentPreview.replaceChildren();
+      const line1 = createEl('div', '');
+      line1.innerHTML = `將展開 <strong>${payloads.length} 筆</strong>獨立支出：${amtDesc}`;
+      const line2 = createEl(
+        'div',
+        '',
+        `期間：${first.date} ～ ${last.date}（自動標記「分期 1/${payloads.length}」…）`,
+      );
+      els.installmentPreview.append(line1, line2);
+      if (els.installmentApplyBtn) els.installmentApplyBtn.disabled = false;
+    } catch (err) {
+      els.installmentPreview.textContent = err.message || '請確認總金額與分期期數';
+      if (els.installmentApplyBtn) els.installmentApplyBtn.disabled = true;
+    }
+  }
+
+  function openInstallmentModal() {
+    if (!els.installmentModal || state.editingTx || state.sheetType !== TX_TYPE.expense) return;
+    if (calc.hasOperator()) {
+      calc.evaluate();
+      renderCalcAndBudgetHint();
+    }
+    const amt = calc.getValue();
+    if (amt < 2) {
+      els.editError.hidden = false;
+      els.editError.textContent = '請先輸入大於或等於 2 的消費總額再使用分期展開';
+      triggerHaptic('warning');
+      return;
+    }
+    els.editError.hidden = true;
+    if (els.installmentPeriodsInput) els.installmentPeriodsInput.value = '3';
+    els.installmentModal.hidden = false;
+    renderInstallmentPreview();
+  }
+
+  if (els.editInstallmentBtn) {
+    els.editInstallmentBtn.addEventListener('click', openInstallmentModal);
+  }
+  if (els.installmentCancelBtn) {
+    els.installmentCancelBtn.addEventListener('click', closeInstallmentModal);
+  }
+  if (els.installmentModal) {
+    els.installmentModal.addEventListener('click', (e) => {
+      if (e.target === els.installmentModal) closeInstallmentModal();
+    });
+  }
+  if (els.installmentChips && els.installmentPeriodsInput) {
+    els.installmentChips.addEventListener('click', (e) => {
+      const chip = e.target?.closest?.('[data-inst-periods]');
+      if (!chip) return;
+      els.installmentPeriodsInput.value = chip.dataset.instPeriods || '3';
+      triggerHaptic('selection');
+      renderInstallmentPreview();
+    });
+  }
+  if (els.installmentPeriodsInput) {
+    els.installmentPeriodsInput.addEventListener('input', renderInstallmentPreview);
+  }
+  if (els.installmentApplyBtn) {
+    els.installmentApplyBtn.addEventListener('click', () => {
+      if (els.installmentError) els.installmentError.hidden = true;
+      const rawPeriods = Math.trunc(Number(els.installmentPeriodsInput?.value) || 0);
+      try {
+        const payloads = buildInstallmentPayloads(
+          {
+            date: state.sheetDate,
+            type: TX_TYPE.expense,
+            merchant: els.editMerchant ? els.editMerchant.value : '',
+            category: state.sheetCategory,
+            amount: calc.getValue(),
+            paymentMethod: state.sheetPayment,
+            note: state.sheetNote,
+            ledger: state.sheetLedger,
+          },
+          { periods: rawPeriods, startDate: state.sheetDate },
+        );
+        store.addTransactionsBatch(payloads);
+        closeInstallmentModal();
+        closeEditSheet({ skipDraftUndo: true });
+        renderAll();
+        triggerHaptic('success');
+        showToast(`已展開建立 ${payloads.length} 期分期支出（首期 NT$ ${formatCurrency(payloads[0].amount)}）`);
+        void runBackgroundSync();
+      } catch (err) {
+        if (els.installmentError) {
+          els.installmentError.textContent = err.message || '無法展開分期支出';
+          els.installmentError.hidden = false;
+        }
+      }
+    });
+  }
+
+  if (els.editToRecurringBtn) {
+    els.editToRecurringBtn.addEventListener('click', () => {
+      if (!state.editingTx) return;
+      if (calc.hasOperator()) {
+        calc.evaluate();
+        renderCalcAndBudgetHint();
+      }
+      const prefillFromTx = {
+        date: state.sheetDate || state.editingTx.date || formatLocalDate(new Date()),
+        type: state.sheetType,
+        category: state.sheetCategory,
+        amount: calc.getValue() > 0 ? calc.getValue() : Number(state.editingTx.amount) || 0,
+        paymentMethod: state.sheetPayment,
+        ledger: state.sheetLedger,
+        merchant: els.editMerchant ? els.editMerchant.value : state.editingTx.merchant || '',
+        note: state.sheetNote,
+      };
+      closeEditSheet({ skipDraftUndo: true });
+      openRecurringModal(null, { prefillFromTx });
+      triggerHaptic('selection');
+    });
+  }
+
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       if (els.confirmModal && !els.confirmModal.hidden) resolveConfirmDialog(false);
+      else if (els.installmentModal && !els.installmentModal.hidden) closeInstallmentModal();
       else if (catVisModal && !catVisModal.hidden) closeCategoryVisualModal();
       else if (els.recurringModal && !els.recurringModal.hidden) closeRecurringModal();
       else if (els.noteModal && !els.noteModal.hidden) closeNoteModal(true);
@@ -4736,6 +4955,7 @@ function initBrowserApp() {
     if (!els.editModal || els.editModal.hidden) return;
     if (
       (els.confirmModal && !els.confirmModal.hidden) ||
+      (els.installmentModal && !els.installmentModal.hidden) ||
       (catVisModal && !catVisModal.hidden) ||
       (els.noteModal && !els.noteModal.hidden) ||
       (els.dateModal && !els.dateModal.hidden) ||
@@ -4960,7 +5180,9 @@ function initBrowserApp() {
               !els.recurringIncludeCurrentWrap?.hidden &&
               els.recurringIncludeCurrent.checked,
           );
-          const startDate = includeCurrent
+          const startDate = state.recurringPrefillStartDate
+            ? state.recurringPrefillStartDate
+            : includeCurrent
             ? resolveMonthlyOccurrenceDate(todayY, isYearly ? monthVal : todayM, dayVal)
             : today;
           store.addRecurringRule({ ...payload, startDate, enabled: true });
@@ -6172,7 +6394,45 @@ function initBrowserApp() {
     );
   }
 
-  const swUpdater = initServiceWorker();
+  let swUpdateReady = false;
+  function syncSwUpdateIndicator(ready) {
+    swUpdateReady = Boolean(ready);
+    if (els.settingsUpdateDot) els.settingsUpdateDot.hidden = !swUpdateReady;
+    if (els.checkUpdateBtn && !els.checkUpdateBtn.disabled) {
+      els.checkUpdateBtn.classList.toggle('is-update-ready', swUpdateReady);
+      els.checkUpdateBtn.textContent = swUpdateReady ? '套用新版並重新載入' : '檢查更新';
+    }
+  }
+
+  const swUpdater = initServiceWorker({ onUpdateAvailable: syncSwUpdateIndicator });
+
+  function buildShortcutTemplateUrl() {
+    if (typeof window === 'undefined' || !window.location) {
+      return './?action=add&amount=120&merchant=星巴克&payment=信用卡';
+    }
+    const base = `${window.location.origin}${window.location.pathname}`;
+    return `${base}?action=add&amount=[金額]&merchant=[店家]&payment=信用卡`;
+  }
+
+  if (els.shortcutUrlPreview) {
+    els.shortcutUrlPreview.textContent = buildShortcutTemplateUrl();
+  }
+  if (els.copyShortcutUrlBtn) {
+    els.copyShortcutUrlBtn.addEventListener('click', async () => {
+      const tplUrl = buildShortcutTemplateUrl();
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          await navigator.clipboard.writeText(tplUrl);
+        } else {
+          throw new Error('no clipboard');
+        }
+        triggerHaptic('success');
+        showToast('已複製 Apple Pay 捷徑範本網址');
+      } catch {
+        showToast('請長按上方範本網址手動複製');
+      }
+    });
+  }
 
   let lastAutoWakeSyncAt = 0;
   let wasOfflineEvent = false;
@@ -6228,7 +6488,7 @@ function initBrowserApp() {
   if (els.checkUpdateBtn) {
     els.checkUpdateBtn.addEventListener('click', async () => {
       els.checkUpdateBtn.disabled = true;
-      els.checkUpdateBtn.textContent = '檢查中…';
+      els.checkUpdateBtn.textContent = swUpdateReady ? '套用更新中…' : '檢查中…';
       try {
         const res = await swUpdater.checkForUpdate({ applyImmediately: true });
         if (res.offline) {
@@ -6238,11 +6498,13 @@ function initBrowserApp() {
         } else if (res.pendingRetry) {
           showToast(`發現新版本 v${res.remoteVersion || ''}，請稍後再點一次或重新開啟 App 套用`);
         } else {
+          syncSwUpdateIndicator(false);
           showToast(`已是最新版本（v${APP_VERSION}）`);
         }
       } finally {
         els.checkUpdateBtn.disabled = false;
-        els.checkUpdateBtn.textContent = '檢查更新';
+        els.checkUpdateBtn.classList.toggle('is-update-ready', swUpdateReady);
+        els.checkUpdateBtn.textContent = swUpdateReady ? '套用新版並重新載入' : '檢查更新';
       }
     });
   }
@@ -6361,9 +6623,34 @@ function initBrowserApp() {
     window.requestAnimationFrame(() => lensRenderer.warmup());
   }
 
-  if (!store.hasValidConfig()) {
+  const deepLink = parseDeepLinkParams(window.location?.search || '');
+  if (deepLink && typeof window.history?.replaceState === 'function') {
+    const kept = new URLSearchParams();
+    try {
+      const curParams = new URLSearchParams(window.location.search || '');
+      if (curParams.has('safeArea')) kept.set('safeArea', curParams.get('safeArea'));
+    } catch {}
+    const cleanSearch = kept.toString() ? `?${kept.toString()}` : '';
+    const cleanUrl = `${window.location.pathname || ''}${cleanSearch}${window.location.hash || ''}`;
+    window.history.replaceState(null, '', cleanUrl);
+  }
+
+  if (deepLink) {
+    if (deepLink.action === 'add') {
+      openQuickAddFromParams(deepLink);
+    } else if (deepLink.action === 'templates') {
+      openQuickTemplatesPopover();
+    } else if (deepLink.action === 'search') {
+      openSearchSheet();
+      if (deepLink.query) {
+        setSearchQuery(deepLink.query, { focus: true });
+      }
+    }
+  }
+
+  if (!deepLink && !store.hasValidConfig()) {
     openSettingsSheet();
-  } else if (navigator.onLine !== false) {
+  } else if (store.hasValidConfig() && navigator.onLine !== false) {
     void runBackgroundSync();
   }
 }

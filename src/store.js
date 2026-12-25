@@ -31,6 +31,8 @@ import {
   STORAGE_KEYS,
   MAX_CATALOG_MERCHANTS,
   MAX_HIDDEN_MERCHANTS,
+  MAX_MERCHANT_STATS,
+  pruneMerchantStatsMap,
   sanitizeOptionalList,
   sanitizeMerchantNotesMap,
   sanitizeCategoryVisualsMap,
@@ -87,6 +89,31 @@ export function createLedgerStore({
     merchantSuggestionsCacheSig = '';
   }
 
+  function persistJson(key, value) {
+    return writeJson(storage, key, value, {
+      onRemoteCachePruned: ({ keptKeys = [], droppedKeys = [], cleared = false } = {}) => {
+        cachedRemoteRaw = null;
+        cachedRemoteObj = null;
+        invalidateTxIndex();
+        const keptSet = cleared ? new Set() : new Set(Array.isArray(keptKeys) ? keptKeys : []);
+        for (const dk of Array.isArray(droppedKeys) ? droppedKeys : []) {
+          if (/^\d{4}-\d{2}$/.test(dk)) {
+            evictedMonthsSet.add(dk);
+            evictedYearsSet.add(dk.slice(0, 4));
+          }
+        }
+        for (let i = remoteMonthLru.length - 1; i >= 0; i -= 1) {
+          const mk = remoteMonthLru[i];
+          if (!keptSet.has(mk)) {
+            evictedMonthsSet.add(mk);
+            evictedYearsSet.add(mk.slice(0, 4));
+            remoteMonthLru.splice(i, 1);
+          }
+        }
+      },
+    });
+  }
+
   function cloneCatalogs(obj) {
     return {
       ...obj,
@@ -135,7 +162,7 @@ export function createLedgerStore({
     }
     cachedConfigRaw = null;
     cachedConfigObj = null;
-    writeJson(storage, STORAGE_KEYS.config, validated.config);
+    persistJson(STORAGE_KEYS.config, validated.config);
     return validated.config;
   }
 
@@ -160,7 +187,7 @@ export function createLedgerStore({
   function writePrefs(next) {
     cachedPrefsRaw = null;
     cachedPrefsObj = null;
-    writeJson(storage, STORAGE_KEYS.prefs, next);
+    persistJson(STORAGE_KEYS.prefs, next);
   }
 
   function readCatalogsCached() {
@@ -252,7 +279,7 @@ export function createLedgerStore({
     cachedCatalogsRaw = null;
     cachedCatalogsObj = null;
     invalidateTxIndex();
-    writeJson(storage, STORAGE_KEYS.catalogs, normalized);
+    persistJson(STORAGE_KEYS.catalogs, normalized);
     return cloneCatalogs(normalized);
   }
 
@@ -286,7 +313,7 @@ export function createLedgerStore({
   function writePendingRenames(list) {
     cachedRenamesRaw = null;
     cachedRenamesArr = null;
-    writeJson(storage, STORAGE_KEYS.renames, list);
+    persistJson(STORAGE_KEYS.renames, list);
   }
 
   function enqueuePendingRename(kind, oldName, newName) {
@@ -768,7 +795,7 @@ export function createLedgerStore({
       const map = isPlainObject(raw) ? { ...raw } : {};
       const prev = isPlainObject(map[clean]) ? map[clean] : { count: 0, lastUsedAt: '' };
       map[clean] = { count: (Number(prev.count) || 0) + 1, lastUsedAt: clock() };
-      writeJson(storage, STORAGE_KEYS.merchants, map);
+      persistJson(STORAGE_KEYS.merchants, pruneMerchantStatsMap(map, MAX_MERCHANT_STATS));
     }
 
     const cleanNote = typeof note === 'string' ? note.trim().slice(0, 200) : '';
@@ -809,7 +836,7 @@ export function createLedgerStore({
     const map = isPlainObject(raw) ? { ...raw } : {};
     const prev = isPlainObject(map[name]) ? map[name] : { count: 0, lastUsedAt: '' };
     map[name] = { count: Math.max(1, Number(prev.count) || 0), lastUsedAt: clock() };
-    writeJson(storage, STORAGE_KEYS.merchants, map);
+    persistJson(STORAGE_KEYS.merchants, pruneMerchantStatsMap(map, MAX_MERCHANT_STATS));
 
     const catalogs = getCatalogs();
     catalogs.hiddenMerchants = catalogs.hiddenMerchants.filter((m) => m !== name);
@@ -835,7 +862,7 @@ export function createLedgerStore({
       count: (Number(oldInfo.count) || 1) + (Number(targetInfo.count) || 0),
       lastUsedAt: clock(),
     };
-    writeJson(storage, STORAGE_KEYS.merchants, map);
+    persistJson(STORAGE_KEYS.merchants, map);
 
     const catalogs = getCatalogs();
     catalogs.merchants = catalogs.merchants
@@ -887,7 +914,7 @@ export function createLedgerStore({
     if (isPlainObject(raw) && clean in raw) {
       const map = { ...raw };
       delete map[clean];
-      writeJson(storage, STORAGE_KEYS.merchants, map);
+      persistJson(STORAGE_KEYS.merchants, map);
     }
 
     const catalogs = getCatalogs();
@@ -1374,7 +1401,7 @@ export function createLedgerStore({
     cachedQueueRaw = null;
     cachedQueueArr = null;
     invalidateTxIndex();
-    writeJson(storage, STORAGE_KEYS.queue, queue);
+    persistJson(STORAGE_KEYS.queue, queue);
   }
 
   function readRemoteCache() {
@@ -1523,7 +1550,7 @@ export function createLedgerStore({
         memoryRemoteVersion += 1;
       }
     }
-    writeJson(storage, STORAGE_KEYS.remoteCache, pruned);
+    persistJson(STORAGE_KEYS.remoteCache, pruned);
   }
 
   function findInRemoteCache(cache, targetId) {
@@ -1607,6 +1634,39 @@ export function createLedgerStore({
       setLastCategory(valid.type, valid.category);
     } catch {}
     return { ...tx };
+  }
+
+  function addTransactionsBatch(payloads, opts = {}) {
+    const list = Array.isArray(payloads) ? payloads : [];
+    if (list.length === 0) return [];
+    const holdUntil = Number(opts?.holdUntil) > 0 ? Math.trunc(Number(opts.holdUntil)) : 0;
+    const activeLedger = getActiveLedger();
+    const nowIso = clock();
+    const validatedList = list.map((fields) => validateTransactionFields(fields));
+    const created = validatedList.map((valid) => ({
+      id: idGenerator(),
+      op: QUEUE_OP.create,
+      ...valid,
+      ledger: valid.ledger || activeLedger,
+      syncStatus: SYNC_STATUS.pending,
+      lastError: '',
+      createdAt: nowIso,
+      _rev: 1,
+      _everSent: false,
+      _editedAfterSend: false,
+      holdUntil,
+    }));
+
+    const queue = readQueue();
+    queue.push(...created);
+    writeQueue(queue);
+    try {
+      const first = validatedList[0];
+      recordMerchant(first.merchant, first.note);
+      setLastPaymentMethod(first.paymentMethod);
+      setLastCategory(first.type, first.category);
+    } catch {}
+    return created.map((tx) => ({ ...tx }));
   }
 
   function queueEditTransaction(id, fields) {
@@ -2910,6 +2970,7 @@ export function createLedgerStore({
     removePendingRename,
     getQueue,
     addTransaction,
+    addTransactionsBatch,
     markSynced,
     markFailed,
     retryQueueItem,

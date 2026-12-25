@@ -8237,6 +8237,345 @@ test('v0.15.10.0 (P4): edit keeps merchant count, batch edits/deletes write queu
   assert.equal(delRes.results.every((r) => r.prevQueueItem && r.prevQueueItem.id), true);
 });
 
+test('v0.16.0.0 (F1): parseDeepLinkParams and openQuickAddFromParams fallback & merchant category inference', async () => {
+  const { parseDeepLinkParams } = await import('../src/domain.js');
+  assert.equal(parseDeepLinkParams(''), null);
+  assert.equal(parseDeepLinkParams('?safeArea=iphone15pro'), null);
+  assert.deepEqual(parseDeepLinkParams('?action=templates'), { action: 'templates' });
+  assert.deepEqual(parseDeepLinkParams('?action=search&q=星巴克'), {
+    action: 'search',
+    query: '星巴克',
+  });
+  const inferredAdd = parseDeepLinkParams('?amount=NT$%201,250&merchant=全聯&payment=信用卡');
+  assert.equal(inferredAdd.action, 'add');
+  assert.equal(inferredAdd.amount, 1250);
+  assert.equal(inferredAdd.merchant, '全聯');
+  assert.equal(inferredAdd.payment, '信用卡');
+
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage, clock: () => '2026-12-25T08:00:00Z' });
+  store.addTransaction({
+    date: '2026-12-20',
+    type: '支出',
+    category: '交通',
+    amount: 500,
+    paymentMethod: '信用卡',
+    merchant: '高鐵',
+    note: '',
+    ledger: MASTER_LEDGER_NAME,
+  });
+
+  const editorCalc = createCalculatorKeypad();
+  const editMerchant = createMockDomElement('input');
+  const editNote = createMockDomElement('textarea');
+  const state = {
+    activeLedger: MASTER_LEDGER_NAME,
+    selectedMonth: '2026-12',
+    editingTx: null,
+    editingTemplateId: null,
+    sheetType: '支出',
+    sheetLedger: MASTER_LEDGER_NAME,
+    sheetLedgerMenuOpen: false,
+    sheetCategory: '飲食',
+    sheetCategoryByType: { 支出: '飲食', 收入: '薪資' },
+    sheetCategoryTouchedByType: { 支出: false, 收入: false },
+    sheetPayment: '現金',
+    sheetDate: '2026-12-25',
+    sheetNote: '',
+  };
+  const editorView = createEditorView({
+    store,
+    calc: editorCalc,
+    state,
+    els: {
+      editModal: createMockDomElement('div'),
+      editSheetPanel: createMockDomElement('section'),
+      editModalTitle: createMockDomElement('h2'),
+      editTypeSeg: createMockDomElement('div'),
+      editSegmentBtns: [],
+      editError: createMockDomElement('p'),
+      editNote,
+      editMerchant,
+      noteHistorySection: createMockDomElement('div'),
+      noteHistoryLabel: createMockDomElement('div'),
+      noteHistoryChips: createMockDomElement('div'),
+      noteCharCount: createMockDomElement('span'),
+      noteQuickTags: createMockDomElement('div'),
+      editNotePreview: createMockDomElement('span'),
+      editNoteTrigger: createMockDomElement('button'),
+      calcValue: createMockDomElement('span'),
+      calcExpr: createMockDomElement('span'),
+      calcSubmitBtn: createMockDomElement('button'),
+      editBudgetHint: createMockDomElement('span'),
+      merchantChips: createMockDomElement('div'),
+      sheetCatGrid: createMockDomElement('div'),
+      sheetPaymentPills: createMockDomElement('div'),
+      sheetLedgerLabel: createMockDomElement('span'),
+      sheetLedgerMenu: createMockDomElement('div'),
+      editDateLabel: createMockDomElement('span'),
+      editSaveTemplateBtn: createMockDomElement('button'),
+      editSaveMoreBtn: createMockDomElement('button'),
+      editDeleteBtn: createMockDomElement('button'),
+      editDuplicateBtn: createMockDomElement('button'),
+      editRevertBtn: createMockDomElement('button'),
+    },
+    helpers: {
+      createEl: createMockDomElement,
+      createCssCategoryBadgeEl: () => createMockDomElement('span'),
+      triggerTransientClass: () => {},
+    },
+    actions: {
+      closeLedgerPopover: () => {},
+      showToast: () => {},
+      setStageDepth: () => {},
+      openConfirmDialog: async () => true,
+      renderCatalogManager: () => {},
+      runBackgroundSync: async () => {},
+    },
+  });
+
+  editorView.openQuickAddFromParams({
+    action: 'add',
+    amount: 1490,
+    merchant: '高鐵',
+    payment: '不存在的支付',
+    category: '不存在的分類',
+    ledger: '不存在的帳本',
+  });
+  assert.equal(editorCalc.getValue(), 1490);
+  assert.equal(editMerchant.value, '高鐵');
+  assert.equal(state.sheetCategory, '交通', 'Should infer category from latest merchant history');
+  assert.equal(state.sheetPayment, '信用卡', 'Unknown payment should fall back safely');
+  assert.equal(state.sheetLedger, MASTER_LEDGER_NAME);
+});
+
+test('v0.16.0.0 (F3): buildInstallmentPayloads, addTransactionsBatch single write, and recurring prefill skips current period', async () => {
+  const { buildInstallmentPayloads, shiftIsoDays } = await import('../src/domain.js');
+  // Remainder goes to period 1
+  const three = buildInstallmentPayloads(
+    {
+      date: '2026-12-25',
+      type: '支出',
+      category: '個人打理',
+      amount: 1000,
+      paymentMethod: '信用卡',
+      merchant: '耳機',
+      note: '年末採買',
+      ledger: MASTER_LEDGER_NAME,
+    },
+    { periods: 3, startDate: '2026-12-25' },
+  );
+  assert.equal(three.length, 3);
+  assert.deepEqual(three.map((p) => p.amount), [334, 333, 333]);
+  assert.deepEqual(three.map((p) => p.date), ['2026-12-25', '2027-01-25', '2027-02-25']);
+  assert.equal(three[0].note, '年末採買 · 分期 1/3');
+  assert.equal(three[2].note, '年末採買 · 分期 3/3');
+
+  // Month-end alignment: Jan 31 -> Feb 28 (non-leap) / Feb 29 (leap) -> Mar 31 -> Apr 30
+  const leap = buildInstallmentPayloads(
+    { date: '2024-01-31', type: '支出', category: '飲食', amount: 400, paymentMethod: '信用卡' },
+    { periods: 4, startDate: '2024-01-31' },
+  );
+  assert.deepEqual(leap.map((p) => p.date), ['2024-01-31', '2024-02-29', '2024-03-31', '2024-04-30']);
+
+  const nonLeap = buildInstallmentPayloads(
+    { date: '2025-01-31', type: '支出', category: '飲食', amount: 400, paymentMethod: '信用卡' },
+    { periods: 4, startDate: '2025-01-31' },
+  );
+  assert.deepEqual(nonLeap.map((p) => p.date), ['2025-01-31', '2025-02-28', '2025-03-31', '2025-04-30']);
+
+  // 200-char note truncation keeps installment suffix intact
+  const longNote = buildInstallmentPayloads(
+    {
+      date: '2026-12-01',
+      type: '支出',
+      category: '飲食',
+      amount: 1200,
+      paymentMethod: '信用卡',
+      note: 'A'.repeat(250),
+    },
+    { periods: 12, startDate: '2026-12-01' },
+  );
+  assert.equal(longNote[11].note.length, 200);
+  assert.ok(longNote[11].note.endsWith(' · 分期 12/12'));
+
+  assert.throws(
+    () => buildInstallmentPayloads({ date: '2026-12-01', type: '支出', category: '飲食', amount: 1000, paymentMethod: '信用卡' }, { periods: 1 }),
+    /2 至 36/,
+  );
+  assert.throws(
+    () => buildInstallmentPayloads({ date: '2026-12-01', type: '支出', category: '飲食', amount: 2, paymentMethod: '信用卡' }, { periods: 3 }),
+    /大於或等於分期期數/,
+  );
+
+  // addTransactionsBatch writes queue once
+  const baseStorage = createMemoryStorage();
+  let queueWrites = 0;
+  const countedStorage = {
+    getItem: (k) => baseStorage.getItem(k),
+    setItem: (k, v) => {
+      if (k === STORAGE_KEYS.queue) queueWrites += 1;
+      baseStorage.setItem(k, v);
+    },
+    removeItem: (k) => baseStorage.removeItem(k),
+    clear: () => baseStorage.clear(),
+  };
+  const store = createLedgerStore({ storage: countedStorage, clock: () => '2026-12-25T08:00:00Z' });
+  const created = store.addTransactionsBatch(three);
+  assert.equal(created.length, 3);
+  assert.equal(queueWrites, 1);
+
+  // Recurring prefill from existing tx skips current period and generates 0 same-day duplicates
+  const { createSettingsView } = await import('../src/views/settings-view.js');
+  const todayIso = (() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  })();
+  const recurringIncludeCurrentWrap = createMockDomElement('label');
+  const recurringState = {
+    activeLedger: MASTER_LEDGER_NAME,
+    editingRecurringRule: null,
+    recurringPrefillStartDate: null,
+    recurringFormType: '支出',
+    recurringFormFreq: 'monthly',
+    recurringFormCategory: '飲食',
+    recurringFormPayment: '現金',
+    recurringFormLedger: MASTER_LEDGER_NAME,
+  };
+  const settingsView = createSettingsView({
+    store,
+    state: recurringState,
+    els: {
+      recurringModal: createMockDomElement('div'),
+      recurringModalTitle: createMockDomElement('h3'),
+      recurringAmountInput: createMockDomElement('input'),
+      recurringMonthInput: createMockDomElement('input'),
+      recurringDayInput: createMockDomElement('input'),
+      recurringMerchantInput: createMockDomElement('input'),
+      recurringNoteInput: createMockDomElement('input'),
+      recurringIncludeCurrent: createMockDomElement('input'),
+      recurringIncludeCurrentWrap,
+      recurringFormError: createMockDomElement('div'),
+      recurringDeleteBtn: createMockDomElement('button'),
+      recurringSheetPanel: createMockDomElement('section'),
+      recurringNextHint: createMockDomElement('p'),
+    },
+    helpers: {
+      createEl: createMockDomElement,
+      createCategoryBadgeEl: () => createMockDomElement('span'),
+      getActiveTheme: () => 'paper-light',
+      getCategoryVisual: () => ({ color: '#000', svg: '' }),
+    },
+    actions: {
+      closeLedgerPopover: () => {},
+      setStageDepth: () => {},
+      showToast: () => {},
+      openConfirmDialog: async () => true,
+      openCategoryVisualModal: () => {},
+      runBackgroundSync: async () => {},
+      renderAll: () => {},
+      renderEditorSheet: () => {},
+    },
+    constants: {
+      CATALOG_TAB_ORDER: ['ledgers', 'expenseCategories', 'incomeCategories', 'paymentMethods', 'merchants'],
+      SETTINGS_TAB_ORDER: ['sync', 'catalog', 'recurring', 'about'],
+    },
+  });
+  settingsView.openRecurringModal(null, {
+    prefillFromTx: {
+      date: todayIso,
+      type: '支出',
+      category: '居住日用',
+      amount: 15000,
+      paymentMethod: '數位扣款',
+      ledger: MASTER_LEDGER_NAME,
+      merchant: '房東',
+      note: '房租',
+    },
+  });
+  assert.equal(recurringState.recurringPrefillStartDate, shiftIsoDays(todayIso, 1));
+  assert.equal(recurringIncludeCurrentWrap.hidden, true);
+  store.addRecurringRule({
+    type: '支出',
+    category: '居住日用',
+    amount: 15000,
+    paymentMethod: '數位扣款',
+    ledger: MASTER_LEDGER_NAME,
+    merchant: '房東',
+    note: '房租',
+    frequency: 'monthly',
+    monthOfYear: Number(todayIso.slice(5, 7)),
+    dayOfMonth: Number(todayIso.slice(8, 10)),
+    startDate: recurringState.recurringPrefillStartDate,
+    enabled: true,
+  });
+  assert.equal(store.applyDueRecurringRules(todayIso).length, 0);
+});
+
+test('v0.16.0.0 (P5a): note 200-char slice, merchant stats 500 cap, and quota prune cache invalidation', async () => {
+  const { validateTransactionFields, pruneMerchantStatsMap, MAX_MERCHANT_STATS } = await import('../src/domain.js');
+  const valid = validateTransactionFields({
+    date: '2026-12-25',
+    type: '支出',
+    category: '飲食',
+    amount: 100,
+    paymentMethod: '現金',
+    note: 'x'.repeat(250),
+  });
+  assert.equal(valid.note.length, 200);
+
+  const bigMap = {};
+  for (let i = 0; i < MAX_MERCHANT_STATS + 20; i += 1) {
+    bigMap[`店家${i}`] = {
+      count: i + 1,
+      lastUsedAt: `2026-01-${String((i % 28) + 1).padStart(2, '0')}T${String(i % 24).padStart(2, '0')}:00:00Z`,
+    };
+  }
+  const pruned = pruneMerchantStatsMap(bigMap, MAX_MERCHANT_STATS);
+  assert.equal(Object.keys(pruned).length, MAX_MERCHANT_STATS);
+
+  // QuotaExceededError pruning remoteCache invokes persistJson callback and populates consumeEvictedMonths()
+  const baseStorage = createMemoryStorage();
+  const seedRemote = {};
+  for (let i = 0; i < 8; i += 1) {
+    const mk = `2025-${String(i + 1).padStart(2, '0')}`;
+    seedRemote[mk] = [
+      { id: `r_${mk}`, date: `${mk}-01`, type: '支出', category: '飲食', amount: 100, paymentMethod: '現金', ledger: MASTER_LEDGER_NAME },
+    ];
+  }
+  baseStorage.setItem(STORAGE_KEYS.remoteCache, JSON.stringify(seedRemote));
+  let thrownOnce = false;
+  const quotaStorage = {
+    getItem: (k) => baseStorage.getItem(k),
+    setItem: (k, v) => {
+      if (k === STORAGE_KEYS.queue && !thrownOnce) {
+        thrownOnce = true;
+        const err = new Error('quota');
+        err.name = 'QuotaExceededError';
+        throw err;
+      }
+      baseStorage.setItem(k, v);
+    },
+    removeItem: (k) => baseStorage.removeItem(k),
+    clear: () => baseStorage.clear(),
+  };
+  const store = createLedgerStore({ storage: quotaStorage, clock: () => '2026-12-25T08:00:00Z' });
+  store.addTransaction({
+    date: '2026-12-25',
+    type: '支出',
+    category: '飲食',
+    amount: 50,
+    paymentMethod: '現金',
+    merchant: '早餐',
+    note: '',
+    ledger: MASTER_LEDGER_NAME,
+  });
+  const evicted = store.consumeEvictedMonths();
+  assert.ok(evicted.includes('2025-01') && evicted.includes('2025-02'));
+  assert.equal(store.hasCachedMonth('2025-01'), false);
+});
+
+
 
 
 

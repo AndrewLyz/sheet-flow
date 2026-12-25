@@ -39,3 +39,7 @@
 
 - 使用者無須手動設定 Apps Script 排程即可享受跨裝置同步的固定支出與固定收入自動補記。
 - 透過 `recurringRules` 與 `skippedRecurringIds` 同步保存於 `Settings` 工作表，`gas/Code.gs` 須配合部署新版以支援跨裝置設定同步（舊版 GAS 仍可在前端離線運作）。
+
+## v0.16.0.0 修訂補充（既有明細一鍵轉固定收支）
+
+- 從編輯既有 **Transaction（記帳紀錄）** 觸發「設為固定」轉成固定收支規則時，起算日 `startDate` 預設為該筆交易日期的下一天（`shiftIsoDays(tx.date, 1)`），並隱藏「立即補記當期」選項，防止當期已手動記好的明細在儲存規則當下被 `applyDueRecurringRules()` 重複補記第二筆。
