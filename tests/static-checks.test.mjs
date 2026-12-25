@@ -84,7 +84,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.15.7.0'));
+  assert.ok(html.includes('SheetFlow v0.15.7.1'));
   assert.ok(html.includes('id="cal-yesterday-btn"'));
   assert.ok(html.includes('id="edit-save-more-btn"'));
   assert.ok(html.includes('id="budget-sync-future-btn"'));
@@ -1048,6 +1048,19 @@ test('Wave 3 (v0.15.7.0): SW ignoreSearch, offline-safe manual update, and boot 
     'index.html boot script must read sheetflow_prefs before legacy sheetflow_prefs_v1',
   );
   assert.ok(app.includes("window.addEventListener('storage'"));
+});
+
+test('v0.15.7.1: quick templates use drag-to-reorder handle instead of up/down buttons', () => {
+  const app = readText('app.js');
+  const css = readText('styles.css');
+  assert.ok(app.includes('quick-tpl-drag-handle'));
+  assert.ok(app.includes('computeDragTargetIndex'));
+  assert.equal(app.includes('上移範本'), false, 'Legacy up-arrow button must be removed');
+  assert.equal(app.includes('下移範本'), false, 'Legacy down-arrow button must be removed');
+  const handleRule = css.match(/\.quick-tpl-drag-handle\s*\{([^}]*)\}/);
+  assert.ok(handleRule, '.quick-tpl-drag-handle CSS rule must exist');
+  assert.ok(handleRule[1].includes('touch-action: none'), '.quick-tpl-drag-handle must set touch-action: none');
+  assert.ok(css.includes('.quick-tpl-row.is-dragging-item'));
 });
 
 

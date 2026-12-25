@@ -2199,16 +2199,23 @@ export function createLedgerStore({
     return { ...normalized };
   }
 
-  function reorderQuickTemplate(id, delta) {
-    const cleanId = typeof id === 'string' ? id.trim() : '';
-    const step = Math.trunc(Number(delta) || 0);
-    if (!cleanId || step === 0) return false;
+  function reorderQuickTemplate(fromIndex, toIndex) {
     const catalogs = getCatalogs();
-    const fromIdx = catalogs.quickTemplates.findIndex((t) => t.id === cleanId);
-    if (fromIdx < 0) return false;
-    const toIdx = Math.max(0, Math.min(catalogs.quickTemplates.length - 1, fromIdx + step));
-    if (toIdx === fromIdx) return false;
-    const next = reorderListItem(catalogs.quickTemplates, fromIdx, toIdx);
+    const list = catalogs.quickTemplates;
+    const from = Number(fromIndex);
+    const to = Number(toIndex);
+    if (
+      !Number.isInteger(from) ||
+      !Number.isInteger(to) ||
+      from < 0 ||
+      from >= list.length ||
+      to < 0 ||
+      to >= list.length ||
+      from === to
+    ) {
+      return false;
+    }
+    const next = reorderListItem(list, from, to);
     saveCatalogsState({
       ...catalogs,
       quickTemplates: next,

@@ -3197,6 +3197,11 @@ button:active:not(:disabled) {
   -webkit-overflow-scrolling: touch;
 }
 
+.quick-tpl-list.is-reordering {
+  user-select: none;
+  position: relative;
+}
+
 .quick-tpl-empty {
   display: flex;
   flex-direction: column;
@@ -3220,6 +3225,55 @@ button:active:not(:disabled) {
   border-radius: 14px;
   background: rgba(255, 255, 255, 0.06);
   border: 0.7px solid rgba(255, 255, 255, 0.10);
+}
+
+.quick-tpl-row.is-reorder-sibling {
+  transition: transform 240ms var(--spring);
+  will-change: transform;
+}
+
+.quick-tpl-row.is-dragging-item {
+  position: relative;
+  z-index: 20;
+  background: var(--glass-popup-bg);
+  box-shadow: 0 12px 26px rgba(0, 0, 0, 0.34), 0 0 0 0.8px var(--glass-edge);
+  will-change: transform;
+  transition: box-shadow 180ms ease;
+}
+
+.quick-tpl-row.is-settling-item {
+  position: relative;
+  z-index: 20;
+  background: var(--glass-popup-bg);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
+  transition: transform 220ms var(--spring), box-shadow 200ms ease;
+}
+
+.quick-tpl-drag-handle {
+  position: relative;
+  width: 20px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-tertiary);
+  cursor: grab;
+  touch-action: none;
+  flex-shrink: 0;
+}
+
+.quick-tpl-drag-handle::after {
+  content: "";
+  position: absolute;
+  inset: -6px -4px;
+}
+
+.quick-tpl-drag-handle:active {
+  cursor: grabbing;
+  color: var(--blue-text, var(--blue));
 }
 
 .quick-tpl-main {
@@ -6057,6 +6111,13 @@ html[data-theme="paper-light"] .quick-tpl-row,
 html[data-theme="paper-dark"] .quick-tpl-row {
   background: var(--bg-card);
   border: 1px solid var(--border-subtle);
+}
+
+html[data-theme="paper-light"] .quick-tpl-row.is-dragging-item,
+html[data-theme="paper-dark"] .quick-tpl-row.is-dragging-item,
+html[data-theme="paper-light"] .quick-tpl-row.is-settling-item,
+html[data-theme="paper-dark"] .quick-tpl-row.is-settling-item {
+  background: var(--bg-card);
 }
 
 /* ===== Category Visual Customizer Modal ===== */

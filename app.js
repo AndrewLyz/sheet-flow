@@ -105,7 +105,7 @@ export {
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.15.7.0';
+export const APP_VERSION = '0.15.7.1';
 import {
   MASKED_AMOUNT,
   EXPENSE_CATEGORIES,
@@ -3310,7 +3310,10 @@ function initBrowserApp() {
     setStageDepth(true);
   }
 
+  let cancelActiveQuickTplDrag = null;
+
   function closeQuickTemplatesPopover() {
+    cancelActiveQuickTplDrag?.();
     if (els.quickTemplatesBackdrop) els.quickTemplatesBackdrop.hidden = true;
     els.openCreateBtn?.classList.remove('is-long-press');
   }
@@ -3337,6 +3340,7 @@ function initBrowserApp() {
 
   function renderQuickTemplatesPopover() {
     if (!els.quickTemplatesList) return;
+    cancelActiveQuickTplDrag?.();
     const list = store.getCatalogs().quickTemplates;
     if (els.quickTemplatesCount) {
       els.quickTemplatesCount.textContent = `${list.length} / ${MAX_QUICK_TEMPLATES}`;
@@ -3350,9 +3354,11 @@ function initBrowserApp() {
       return;
     }
 
+    const canReorder = list.length >= 2;
     for (let tplIdx = 0; tplIdx < list.length; tplIdx += 1) {
       const tpl = list[tplIdx];
       const row = createEl('div', 'quick-tpl-row');
+      row.dataset.tplIdx = String(tplIdx);
       const mainBtn = createEl('button', 'quick-tpl-main');
       mainBtn.type = 'button';
       mainBtn.appendChild(createCategoryBadgeEl(tpl.category, 32, 9));
@@ -3395,6 +3401,7 @@ function initBrowserApp() {
         ),
       );
       mainBtn.addEventListener('click', () => {
+        if (els.quickTemplatesList?.classList.contains('is-reordering')) return;
         if (tpl.amount <= 0) {
           openTemplateInEditor(tpl);
           return;
@@ -3438,34 +3445,6 @@ function initBrowserApp() {
       });
 
       const actions = createEl('div', 'quick-tpl-actions');
-      const moveUpBtn = createEl('button', 'quick-tpl-icon-btn');
-      moveUpBtn.type = 'button';
-      moveUpBtn.disabled = tplIdx === 0;
-      moveUpBtn.setAttribute('aria-label', `上移範本 ${tpl.name}`);
-      moveUpBtn.innerHTML =
-        '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>';
-      moveUpBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (store.reorderQuickTemplate(tpl.id, -1)) {
-          renderQuickTemplatesPopover();
-          void runBackgroundSync();
-        }
-      });
-
-      const moveDownBtn = createEl('button', 'quick-tpl-icon-btn');
-      moveDownBtn.type = 'button';
-      moveDownBtn.disabled = tplIdx === list.length - 1;
-      moveDownBtn.setAttribute('aria-label', `下移範本 ${tpl.name}`);
-      moveDownBtn.innerHTML =
-        '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>';
-      moveDownBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (store.reorderQuickTemplate(tpl.id, 1)) {
-          renderQuickTemplatesPopover();
-          void runBackgroundSync();
-        }
-      });
-
       const editBtn = createEl('button', 'quick-tpl-icon-btn');
       editBtn.type = 'button';
       editBtn.setAttribute('aria-label', `帶入編輯 ${tpl.name}`);
@@ -3494,9 +3473,201 @@ function initBrowserApp() {
         renderQuickTemplatesPopover();
         void runBackgroundSync();
       });
-      actions.append(moveUpBtn, moveDownBtn, editBtn, delBtn);
+      actions.append(editBtn, delBtn);
 
-      row.append(mainBtn, actions);
+      if (canReorder) {
+        const handle = createEl('button', 'quick-tpl-drag-handle');
+        handle.type = 'button';
+        handle.setAttribute('aria-label', `拖曳排序範本 ${tpl.name}`);
+        handle.innerHTML =
+          '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="2" y="3.5" width="12" height="1.6" rx="0.8"/><rect x="2" y="7.2" width="12" height="1.6" rx="0.8"/><rect x="2" y="10.9" width="12" height="1.6" rx="0.8"/></svg>';
+        handle.addEventListener('pointerdown', (e) => {
+          if (e.button !== 0 && e.pointerType === 'mouse') return;
+          const listEl = els.quickTemplatesList;
+          if (!listEl || listEl.classList.contains('is-reordering')) return;
+          e.preventDefault();
+          e.stopPropagation();
+
+          const allRows = Array.from(listEl.querySelectorAll('.quick-tpl-row[data-tpl-idx]'));
+          const dragPos = allRows.indexOf(row);
+          const fromTplIdx = tplIdx;
+          if (dragPos === -1 || allRows.length < 2) return;
+
+          const listRect = listEl.getBoundingClientRect();
+          const initialScrollTop = listEl.scrollTop;
+          const rowRects = allRows.map((el) => {
+            const r = el.getBoundingClientRect();
+            const top = r.top - listRect.top + initialScrollTop;
+            const bottom = r.bottom - listRect.top + initialScrollTop;
+            return { top, bottom, height: r.height, midY: (top + bottom) / 2 };
+          });
+          const fromRect = rowRects[dragPos];
+          const rowGap = rowRects.length >= 2 ? Math.max(0, rowRects[1].top - rowRects[0].bottom) : 6;
+          const dragStep = fromRect.height + rowGap;
+          const minDy = rowRects[0].top - fromRect.top - 10;
+          const maxDy = rowRects[rowRects.length - 1].bottom - fromRect.bottom + 10;
+          const startY = e.clientY;
+          const pointerId = e.pointerId;
+          let lastClientY = e.clientY;
+          let targetPos = dragPos;
+          let dragging = true;
+          let autoScrollRaf = 0;
+          let settleTimerId = 0;
+
+          try {
+            handle.setPointerCapture?.(pointerId);
+          } catch {}
+          triggerHaptic('selection');
+
+          listEl.classList.add('is-reordering');
+          for (let k = 0; k < allRows.length; k += 1) {
+            if (k === dragPos) allRows[k].classList.add('is-dragging-item');
+            else allRows[k].classList.add('is-reorder-sibling');
+          }
+          row.style.transform = 'translate3d(0, 0, 0) scale(1.025)';
+
+          const updateDragLayout = () => {
+            const scrollDelta = listEl.scrollTop - initialScrollTop;
+            const dy = Math.max(minDy, Math.min(maxDy, lastClientY - startY + scrollDelta));
+            row.style.transform = `translate3d(0, ${dy.toFixed(1)}px, 0) scale(1.025)`;
+            const nextTarget = computeDragTargetIndex({
+              fromIndex: dragPos,
+              draggedCenterY: fromRect.midY + dy,
+              rowRects,
+            });
+            if (nextTarget !== targetPos) {
+              targetPos = nextTarget;
+              triggerHaptic('selection');
+            }
+            for (let k = 0; k < allRows.length; k += 1) {
+              if (k === dragPos) continue;
+              let shiftY = 0;
+              if (targetPos > dragPos && k > dragPos && k <= targetPos) {
+                shiftY = -dragStep;
+              } else if (targetPos < dragPos && k >= targetPos && k < dragPos) {
+                shiftY = dragStep;
+              }
+              allRows[k].style.transform = `translate3d(0, ${shiftY}px, 0)`;
+            }
+          };
+
+          const EDGE_ZONE = 36;
+          const MAX_SCROLL_SPEED = 8;
+          const stepAutoScroll = () => {
+            if (!dragging) return;
+            if (listEl.scrollHeight > listEl.clientHeight + 2) {
+              let delta = 0;
+              if (lastClientY < listRect.top + EDGE_ZONE) {
+                delta = -Math.ceil(((listRect.top + EDGE_ZONE - lastClientY) / EDGE_ZONE) * MAX_SCROLL_SPEED);
+              } else if (lastClientY > listRect.bottom - EDGE_ZONE) {
+                delta = Math.ceil(((lastClientY - (listRect.bottom - EDGE_ZONE)) / EDGE_ZONE) * MAX_SCROLL_SPEED);
+              }
+              if (delta !== 0) {
+                const prevScrollTop = listEl.scrollTop;
+                listEl.scrollTop = prevScrollTop + delta;
+                if (listEl.scrollTop !== prevScrollTop) {
+                  updateDragLayout();
+                }
+              }
+            }
+            autoScrollRaf = window.requestAnimationFrame(stepAutoScroll);
+          };
+          autoScrollRaf = window.requestAnimationFrame(stepAutoScroll);
+
+          const cleanupVisuals = () => {
+            listEl.classList.remove('is-reordering');
+            for (const r of allRows) {
+              r.classList.remove('is-dragging-item', 'is-settling-item', 'is-reorder-sibling');
+              r.style.transform = '';
+            }
+          };
+
+          const onMove = (ev) => {
+            if (ev.pointerId !== pointerId) return;
+            lastClientY = ev.clientY;
+            updateDragLayout();
+          };
+
+          const finishDrag = (cancelled, immediate = false) => {
+            if (!dragging && !immediate) return;
+            dragging = false;
+            if (autoScrollRaf) {
+              window.cancelAnimationFrame(autoScrollRaf);
+              autoScrollRaf = 0;
+            }
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUp);
+            window.removeEventListener('pointercancel', onCancel);
+            try {
+              handle.releasePointerCapture?.(pointerId);
+            } catch {}
+
+            if (immediate) {
+              if (settleTimerId) {
+                window.clearTimeout(settleTimerId);
+                settleTimerId = 0;
+              }
+              cancelActiveQuickTplDrag = null;
+              cleanupVisuals();
+              return;
+            }
+
+            const finalPos = cancelled ? dragPos : targetPos;
+            const finalTplIdx = Number(allRows[finalPos]?.dataset.tplIdx ?? fromTplIdx);
+            const settleDy =
+              finalPos === dragPos
+                ? 0
+                : finalPos > dragPos
+                ? rowRects[finalPos].bottom - fromRect.bottom
+                : rowRects[finalPos].top - fromRect.top;
+
+            row.classList.remove('is-dragging-item');
+            row.classList.add('is-settling-item');
+            row.style.transform = `translate3d(0, ${settleDy.toFixed(1)}px, 0) scale(1)`;
+
+            if (cancelled) {
+              for (let k = 0; k < allRows.length; k += 1) {
+                if (k !== dragPos) allRows[k].style.transform = 'translate3d(0, 0, 0)';
+              }
+            }
+
+            const settleMs = prefersReducedMotion() ? 0 : 220;
+            settleTimerId = window.setTimeout(() => {
+              settleTimerId = 0;
+              cancelActiveQuickTplDrag = null;
+              cleanupVisuals();
+              if (!cancelled && finalTplIdx !== fromTplIdx) {
+                const savedScrollTop = listEl.scrollTop;
+                if (store.reorderQuickTemplate(fromTplIdx, finalTplIdx)) {
+                  renderQuickTemplatesPopover();
+                  if (els.quickTemplatesList) els.quickTemplatesList.scrollTop = savedScrollTop;
+                  void runBackgroundSync();
+                }
+              }
+            }, settleMs);
+          };
+
+          const onUp = (ev) => {
+            if (ev.pointerId !== pointerId) return;
+            finishDrag(false);
+          };
+          const onCancel = (ev) => {
+            if (ev.pointerId !== pointerId) return;
+            finishDrag(true);
+          };
+
+          cancelActiveQuickTplDrag = () => {
+            finishDrag(true, true);
+          };
+
+          window.addEventListener('pointermove', onMove);
+          window.addEventListener('pointerup', onUp);
+          window.addEventListener('pointercancel', onCancel);
+        });
+        row.append(handle, mainBtn, actions);
+      } else {
+        row.append(mainBtn, actions);
+      }
       els.quickTemplatesList.appendChild(row);
     }
   }
@@ -3568,6 +3739,7 @@ function initBrowserApp() {
   }
   if (els.quickTemplatesBackdrop) {
     els.quickTemplatesBackdrop.addEventListener('click', (e) => {
+      if (els.quickTemplatesList?.classList.contains('is-reordering')) return;
       if (e.target === els.quickTemplatesBackdrop) closeQuickTemplatesPopover();
     });
   }

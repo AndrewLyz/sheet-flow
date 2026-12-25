@@ -6933,13 +6933,26 @@ test('U4: saveQuickTemplate enforces 12-item cap, allows in-place update at cap,
   assert.equal(updated.id, ids[0]);
   assert.equal(updated.amount, 199);
 
-  // Reordering moves template up/down cleanly
+  // Reordering uses index-based (fromIndex, toIndex) with strict validation
   const before = store.getCatalogs().quickTemplates.map((t) => t.id);
-  assert.equal(store.reorderQuickTemplate(before[0], -1), false);
-  assert.equal(store.reorderQuickTemplate(before[0], 1), true);
-  const after = store.getCatalogs().quickTemplates.map((t) => t.id);
-  assert.equal(after[0], before[1]);
-  assert.equal(after[1], before[0]);
+  assert.equal(store.reorderQuickTemplate(0, 0), false);
+  assert.equal(store.reorderQuickTemplate(-1, 2), false);
+  assert.equal(store.reorderQuickTemplate(0, 99), false);
+  assert.equal(store.reorderQuickTemplate(before[0], 1), false);
+  assert.equal(store.reorderQuickTemplate(0, 2), true);
+  const movedDown = store.getCatalogs().quickTemplates.map((t) => t.id);
+  assert.equal(movedDown[0], before[1]);
+  assert.equal(movedDown[1], before[2]);
+  assert.equal(movedDown[2], before[0]);
+  assert.equal(movedDown[3], before[3]);
+
+  const reloaded = createLedgerStore({ storage });
+  const reloadedIds = reloaded.getCatalogs().quickTemplates.map((t) => t.id);
+  assert.deepEqual(reloadedIds, movedDown);
+
+  assert.equal(store.reorderQuickTemplate(2, 0), true);
+  const movedBack = store.getCatalogs().quickTemplates.map((t) => t.id);
+  assert.deepEqual(movedBack, before);
 });
 
 test('P4: searchView.setSearchQuery renders search results only once per query', async () => {
