@@ -354,14 +354,54 @@ export function createAnalyticsView({ state, els, helpers, actions }) {
 
     els.analyticsFilterBanner.hidden = false;
     els.analyticsFilterBanner.replaceChildren();
-    els.analyticsFilterBanner.appendChild(createEl('span', '', bannerLabel));
+    els.analyticsFilterBanner.appendChild(createEl('span', 'filter-banner-label', bannerLabel));
+    const bannerActions = createEl('div', 'filter-banner-actions');
+    const filterTitle = bannerLabel.replace(/（\d+ 筆）$/, '');
+    if (filteredTxs.length > 0 && state.analyticsSelectedTag && typeof actions.onOpenTagSettle === 'function') {
+      const settleBtn = createEl('button', 'filter-action-btn is-settle', '結清／換標籤');
+      settleBtn.type = 'button';
+      settleBtn.addEventListener('click', () => {
+        actions.onOpenTagSettle({
+          sourceTag: state.analyticsSelectedTag,
+          transactions: filteredTxs,
+          source: 'analytics',
+          truncated: false,
+        });
+      });
+      bannerActions.appendChild(settleBtn);
+    }
+    if (filteredTxs.length > 0 && typeof actions.onCopyFilteredList === 'function') {
+      const copyBtn = createEl('button', 'filter-action-btn', '複製');
+      copyBtn.type = 'button';
+      copyBtn.addEventListener('click', () => {
+        void actions.onCopyFilteredList({
+          title: filterTitle,
+          transactions: filteredTxs,
+          truncated: false,
+        });
+      });
+      bannerActions.appendChild(copyBtn);
+    }
+    if (filteredTxs.length > 0 && typeof actions.onExportFilteredCsv === 'function') {
+      const csvBtn = createEl('button', 'filter-action-btn', 'CSV');
+      csvBtn.type = 'button';
+      csvBtn.addEventListener('click', () => {
+        void actions.onExportFilteredCsv({
+          filenameBase: filterTitle,
+          transactions: filteredTxs,
+          truncated: false,
+        });
+      });
+      bannerActions.appendChild(csvBtn);
+    }
     const clearBtn = createEl('button', 'filter-clear-btn', '收合明細');
     clearBtn.type = 'button';
     clearBtn.addEventListener('click', () => {
       resetAnalyticsSelections();
       refreshAnalyticsOnly();
     });
-    els.analyticsFilterBanner.appendChild(clearBtn);
+    bannerActions.appendChild(clearBtn);
+    els.analyticsFilterBanner.appendChild(bannerActions);
 
     const visibleTxs = filteredTxs.slice(0, state.analyticsLimit);
     const remaining = filteredTxs.length - visibleTxs.length;

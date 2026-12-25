@@ -84,7 +84,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.15.8.0'));
+  assert.ok(html.includes('SheetFlow v0.15.9.0'));
   assert.ok(html.includes('id="cal-yesterday-btn"'));
   assert.ok(html.includes('id="edit-save-more-btn"'));
   assert.ok(html.includes('id="budget-sync-future-btn"'));
@@ -1090,6 +1090,34 @@ test('Wave 3 (V1+V4): v0.15.8.0 smoked glass tokens, WebGL badge ink, drag/swipe
   assert.equal(optics.includes("ctx.fillStyle = '#FFFFFF';"), false, 'WebGL badge must not hardcode white ink over orange');
   assert.ok(optics.includes('bcs.color'));
   assert.ok(editor.includes('syncScrollFade'));
+});
+
+test('v0.15.9.0 (U2+P3+V3+F2): modal markup, responsive CSS, glossary, and ADR 0017 addendum', () => {
+  const html = readText('index.html');
+  const css = readText('styles.css');
+  const glossary = readText('GLOSSARY.md');
+  const adr17 = readText('docs/adr/0017-analytics-custom-date-range.md');
+  const app = readText('app.js');
+  const sw = readText('sw.js');
+
+  assert.ok(app.includes("export const APP_VERSION = '0.15.9.0';"));
+  assert.ok(sw.includes("const APP_VERSION = '0.15.9.0';"));
+  assert.ok(html.includes('id="tag-settle-modal"'));
+  assert.ok(html.includes('id="search-summary-actions"'));
+  assert.equal(/<select\b/i.test(html), false);
+  assert.ok(css.includes('@media (max-width: 410px)'));
+  assert.ok(css.includes('.top-header.is-collapsed .sync-pill.is-synced'));
+  assert.ok(css.includes('@media (max-height: 840px)'));
+  assert.ok(css.includes('.sheet-body-compact > .sheet-error'));
+  assert.ok(css.includes('+ 2px);'));
+  assert.ok(css.includes('min-width: min(4.5em, 100%);'));
+  assert.ok(css.includes('flex-wrap: wrap;'));
+  assert.ok(css.includes('font-size: clamp(11.5px, 3.35vw, 14px);'));
+  assert.ok(css.includes('.tag-settle-backdrop'));
+  assert.ok(css.includes('z-index: 75;'));
+  assert.ok(css.includes('.ios-switch'));
+  assert.ok(glossary.includes('Note Tag（備註標籤）'));
+  assert.ok(adr17.includes('memoryRemoteMonths'));
 });
 
 

@@ -35,7 +35,32 @@ function formatLocalDateFallback(date = new Date()) {
 }
 
 const NOTE_TAG_REGEX = /#([^\s#.,;:!?，。；：！？、()（）[\]{}]+)/g;
-export const DEFAULT_QUICK_TAGS = ['#報帳', '#旅遊', '#聚餐'];
+const SINGLE_TAG_REGEX = /^#([^\s#.,;:!?，。；：！？、()（）[\]{}]+)$/;
+export const DEFAULT_QUICK_TAGS = ['#報帳', '#代墊', '#旅遊', '#聚餐'];
+
+const DEFAULT_SETTLE_TARGET_MAP = Object.freeze({
+  '#報帳': '#已報帳',
+  '#代墊': '#已結清',
+});
+
+/**
+ * 依來源 `#標籤` 回傳智慧預帶的結清目標標籤。
+ */
+export function resolveDefaultSettleTargetTag(sourceTag) {
+  const clean = extractSingleFilterTag(sourceTag);
+  if (!clean) return '';
+  return DEFAULT_SETTLE_TARGET_MAP[clean] || '';
+}
+
+/**
+ * 若搜尋字串剛好為單一合法 `#標籤`，回傳正規化後的 `#標籤`，否則回傳 `null`。
+ */
+export function extractSingleFilterTag(query) {
+  const trimmed = String(query || '').trim();
+  if (!trimmed) return null;
+  const match = SINGLE_TAG_REGEX.exec(trimmed);
+  return match ? `#${match[1]}` : null;
+}
 
 /**
  * 從備註文字解析出所有 `#標籤`（去重保序，支援中英數、底線與連字號）。
@@ -91,6 +116,115 @@ export function toggleNoteTag(note, rawTag) {
   }
   const trimmed = current.trimEnd();
   return trimmed ? `${trimmed} ${tag}` : tag;
+}
+
+/**
+ * 將備註中的 `sourceTag` 替換為 `targetTag`（若 `targetTag` 為空則移除；若目標標籤已存在則避免重複）。
+ */
+export function replaceNoteTag(note, sourceTag, targetTag = '') {
+  const current = String(note || '');
+  const cleanSrc = String(sourceTag || '').trim().replace(/^#*/, '');
+  if (!cleanSrc || !current.includes('#')) return current;
+  const srcToken = `#${cleanSrc}`;
+  const rawTarget = String(targetTag || '').trim().replace(/^#*/, '');
+  const targetToken = rawTarget ? `#${rawTarget.replace(/[\s#.,;:!?，。；：！？、()（）[\]{}]+/g, '')}` : '';
+  if (targetToken === srcToken) return current;
+
+  const existing = extractNoteTags(current);
+  if (!existing.includes(srcToken)) return current;
+
+  const effectiveReplacement = targetToken && !existing.includes(targetToken) ? targetToken : '';
+  let replacedOnce = false;
+
+  const next = current
+    .split('\n')
+    .map((line) => {
+      NOTE_TAG_REGEX.lastIndex = 0;
+      return line
+        .replace(NOTE_TAG_REGEX, (fullMatch) => {
+          if (fullMatch !== srcToken) return fullMatch;
+          if (effectiveReplacement && !replacedOnce) {
+            replacedOnce = true;
+            return effectiveReplacement;
+          }
+          return '';
+        })
+        .replace(/[ \t]{2,}/g, ' ')
+        .trim();
+    })
+    .filter((line, idx, arr) => line.length > 0 || (idx > 0 && idx < arr.length - 1))
+    .join('\n')
+    .trim();
+
+  return next;
+}
+
+/**
+ * 將篩選後的交易清單格式化為適合 LINE / 文字貼上的明細摘要。
+ */
+export function formatFilteredTransactionsForShare(
+  transactions = [],
+  { title = '', truncated = false } = {},
+) {
+  const rows = (Array.isArray(transactions) ? transactions : [])
+    .filter(Boolean)
+    .slice()
+    .sort((a, b) => {
+      const dateCmp = String(a.date || '').localeCompare(String(b.date || ''));
+      if (dateCmp !== 0) return dateCmp;
+      const createdCmp = String(a.createdAt || '').localeCompare(String(b.createdAt || ''));
+      if (createdCmp !== 0) return createdCmp;
+      return String(a.id || '').localeCompare(String(b.id || ''));
+    });
+
+  const years = new Set(
+    rows
+      .map((tx) => String(tx.date || '').slice(0, 4))
+      .filter((y) => /^\d{4}$/.test(y)),
+  );
+  const multiYear = years.size > 1;
+  const header = `【${title || `篩選明細（${rows.length} 筆）`}】`;
+  let totalExpense = 0;
+  let totalIncome = 0;
+
+  const fmtAmt = (val) => Math.max(0, Math.round(Number(val) || 0)).toLocaleString('en-US');
+  const lines = rows.map((tx) => {
+    const rawDate = String(tx.date || '').slice(0, 10);
+    const dateLabel = /^\d{4}-\d{2}-\d{2}$/.test(rawDate)
+      ? multiYear
+        ? rawDate.replace(/-/g, '/')
+        : rawDate.slice(5).replace('-', '/')
+      : rawDate || '--/--';
+    const isIncome = tx.type === TX_TYPE_REF.income;
+    const amt = Math.max(0, Math.round(Number(tx.amount) || 0));
+    if (isIncome) totalIncome += amt;
+    else totalExpense += amt;
+    const merchant = String(tx.merchant || '').trim();
+    const category = String(tx.category || '').trim() || DEFAULT_EXPENSE_CAT_FALLBACK;
+    const label = merchant ? `${merchant}（${category}）` : category;
+    const cleanNote = stripNoteTags(tx.note).replace(/\s+/g, ' ').trim();
+    const sign = isIncome ? '+' : '-';
+    return `${dateLabel} ${label} ${sign}NT$ ${fmtAmt(amt)}${cleanNote ? `｜${cleanNote}` : ''}`;
+  });
+
+  const footerParts = [];
+  if (totalExpense > 0 || totalIncome === 0) {
+    footerParts.push(`支出合計 NT$ ${fmtAmt(totalExpense)}`);
+  }
+  if (totalIncome > 0) {
+    footerParts.push(`收入合計 NT$ ${fmtAmt(totalIncome)}`);
+  }
+  if (totalExpense > 0 && totalIncome > 0) {
+    const net = totalIncome - totalExpense;
+    const netSign = net > 0 ? '+' : net < 0 ? '-' : '';
+    footerParts.push(`結餘 ${netSign}NT$ ${fmtAmt(Math.abs(net))}`);
+  }
+
+  let output = `${header}\n${lines.join('\n')}\n──────────\n${footerParts.join(' · ')}（共 ${rows.length} 筆）`;
+  if (truncated) {
+    output += `\n（註：僅含目前已載入的前 ${rows.length} 筆）`;
+  }
+  return output;
 }
 
 /**

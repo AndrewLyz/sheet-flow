@@ -37,6 +37,10 @@ import {
   extractNoteTags,
   stripNoteTags,
   toggleNoteTag,
+  resolveDefaultSettleTargetTag,
+  extractSingleFilterTag,
+  replaceNoteTag,
+  formatFilteredTransactionsForShare,
   collectNoteTagsSummary,
   MAX_CREATE_BATCH_SIZE,
   MAX_MUTATION_BATCH_SIZE,
@@ -105,7 +109,7 @@ export {
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.15.8.0';
+export const APP_VERSION = '0.15.9.0';
 import {
   MASKED_AMOUNT,
   EXPENSE_CATEGORIES,
@@ -460,14 +464,18 @@ function initServiceWorker() {
     if (!applyImmediately) return true;
     return new Promise((resolve) => {
       let settled = false;
+      let timer = 0;
+      let onStateChange = null;
       const finish = (val) => {
         if (settled) return;
         settled = true;
         window.clearTimeout(timer);
+        if (onStateChange && typeof installingWorker.removeEventListener === 'function') {
+          installingWorker.removeEventListener('statechange', onStateChange);
+        }
         resolve(val);
       };
-      const timer = window.setTimeout(() => finish(false), 12000);
-      const onStateChange = () => {
+      onStateChange = () => {
         if (installingWorker.state === 'installed') {
           if (reg.waiting) {
             activateWaiting(reg, { forceReload: true });
@@ -487,6 +495,7 @@ function initServiceWorker() {
           finish(false);
         }
       };
+      timer = window.setTimeout(() => finish(false), 12000);
       installingWorker.addEventListener('statechange', onStateChange);
       onStateChange();
     });
@@ -623,12 +632,22 @@ function initBrowserApp() {
     settingsTabIndex: 0,
     privacy: store.getPrivacyPrefs(),
     isSyncing: false,
+    syncInFlightCount: 0,
+    fullSyncInFlight: false,
     editingTx: null,
     editingTemplateId: null,
     sheetType: TX_TYPE.expense,
     sheetLedger: store.getActiveLedger(),
     sheetLedgerMenuOpen: false,
     sheetCategory: EXPENSE_CATEGORIES[0],
+    sheetCategoryByType: {
+      [TX_TYPE.expense]: EXPENSE_CATEGORIES[0],
+      [TX_TYPE.income]: INCOME_CATEGORIES[0],
+    },
+    sheetCategoryTouchedByType: {
+      [TX_TYPE.expense]: false,
+      [TX_TYPE.income]: false,
+    },
     sheetPayment: store.getLastPaymentMethod(),
     sheetCategoryTouched: false,
     sheetPaymentTouched: false,
@@ -682,6 +701,27 @@ function initBrowserApp() {
     searchSummaryBar: document.getElementById('search-summary-bar'),
     searchSummaryText: document.getElementById('search-summary-text'),
     searchCloudStatus: document.getElementById('search-cloud-status'),
+    searchSummaryActions: document.getElementById('search-summary-actions'),
+    tagSettleModal: document.getElementById('tag-settle-modal'),
+    tagSettlePanel: document.getElementById('tag-settle-panel'),
+    tagSettleGrab: document.getElementById('tag-settle-grab'),
+    tagSettleTitle: document.getElementById('tag-settle-title'),
+    tagSettleCancelBtn: document.getElementById('tag-settle-cancel-btn'),
+    tagSettleApplyBtn: document.getElementById('tag-settle-apply-btn'),
+    tagSettleSummary: document.getElementById('tag-settle-summary'),
+    tagSettleTruncatedWarn: document.getElementById('tag-settle-truncated-warn'),
+    tagSettleTargetInput: document.getElementById('tag-settle-target-input'),
+    tagSettleQuickChips: document.getElementById('tag-settle-quick-chips'),
+    tagSettleIncomeToggle: document.getElementById('tag-settle-income-toggle'),
+    tagSettleIncomeFields: document.getElementById('tag-settle-income-fields'),
+    tagSettleIncomeDate: document.getElementById('tag-settle-income-date'),
+    tagSettleIncomeAmount: document.getElementById('tag-settle-income-amount'),
+    tagSettleIncomeCats: document.getElementById('tag-settle-income-cats'),
+    tagSettleIncomePayments: document.getElementById('tag-settle-income-payments'),
+    tagSettleIncomeLedgerWrap: document.getElementById('tag-settle-income-ledger-wrap'),
+    tagSettleIncomeLedgers: document.getElementById('tag-settle-income-ledgers'),
+    tagSettleIncomeNote: document.getElementById('tag-settle-income-note'),
+    tagSettleError: document.getElementById('tag-settle-error'),
     searchQuickSection: document.getElementById('search-quick-section'),
     searchQuickChips: document.getElementById('search-quick-chips'),
     searchTagSection: document.getElementById('search-tag-section'),
@@ -1084,6 +1124,18 @@ function initBrowserApp() {
     }, duration);
   }
 
+  function beginSyncActivity() {
+    state.syncInFlightCount = (Number(state.syncInFlightCount) || 0) + 1;
+    state.isSyncing = state.syncInFlightCount > 0;
+    updateStatusIndicators();
+  }
+
+  function endSyncActivity() {
+    state.syncInFlightCount = Math.max(0, (Number(state.syncInFlightCount) || 0) - 1);
+    state.isSyncing = state.syncInFlightCount > 0;
+    updateStatusIndicators();
+  }
+
   function updateStatusIndicators() {
     const queue = store.getQueue();
     const pendingRenames = store.getPendingRenames();
@@ -1098,25 +1150,29 @@ function initBrowserApp() {
     els.navQueueBadge.hidden = unsyncedCount === 0;
     els.navQueueBadge.textContent = String(unsyncedCount);
 
-    els.syncNowBtn.classList.remove('has-pending', 'is-failed', 'is-offline', 'is-syncing');
+    els.syncNowBtn.classList.remove('has-pending', 'is-failed', 'is-offline', 'is-syncing', 'is-synced');
+    let pillText = '已同步';
     if (state.isSyncing) {
       els.syncNowBtn.classList.add('is-syncing', 'has-pending');
-      els.syncPillText.textContent = '同步中…';
+      pillText = '同步中…';
     } else if (failedCount > 0) {
       els.syncNowBtn.classList.add('is-failed');
-      els.syncPillText.textContent = `失敗 ${failedCount}`;
+      pillText = `失敗 ${failedCount}`;
     } else if (!navigator.onLine) {
       els.syncNowBtn.classList.add('is-offline');
-      els.syncPillText.textContent = pendingCount > 0 ? `離線 ${pendingCount}` : '離線';
+      pillText = pendingCount > 0 ? `離線 ${pendingCount}` : '離線';
     } else if (!store.hasValidConfig()) {
       els.syncNowBtn.classList.add('has-pending');
-      els.syncPillText.textContent = pendingCount > 0 ? `未連線 ${pendingCount}` : '未設定';
+      pillText = pendingCount > 0 ? `未連線 ${pendingCount}` : '未設定';
     } else if (pendingCount > 0) {
       els.syncNowBtn.classList.add('has-pending');
-      els.syncPillText.textContent = `待同步 ${pendingCount}`;
+      pillText = `待同步 ${pendingCount}`;
     } else {
-      els.syncPillText.textContent = '已同步';
+      els.syncNowBtn.classList.add('is-synced');
+      pillText = '已同步';
     }
+    els.syncPillText.textContent = pillText;
+    els.syncNowBtn.setAttribute('aria-label', pillText);
   }
 
   function renderStatusBanner(view) {
@@ -1589,20 +1645,27 @@ function initBrowserApp() {
   }
 
   function pruneSyncedYearsFromCache() {
+    const effectiveList =
+      typeof store.getEffectiveCachedMonths === 'function'
+        ? store.getEffectiveCachedMonths()
+        : typeof store.getCachedMonths === 'function'
+        ? store.getCachedMonths()
+        : [];
+    const effectiveMonths = new Set(effectiveList);
+    const effectiveYears = new Set(effectiveList.map((mk) => mk.slice(0, 4)));
     if (typeof store.consumeEvictedYears === 'function') {
       for (const y of store.consumeEvictedYears()) {
-        state.syncedYears.delete(y);
+        if (!effectiveYears.has(y)) state.syncedYears.delete(y);
       }
     }
     if (typeof store.consumeEvictedMonths === 'function') {
       for (const m of store.consumeEvictedMonths()) {
-        state.syncedMonths.delete(m);
+        if (!effectiveMonths.has(m)) state.syncedMonths.delete(m);
       }
     }
-    if (typeof store.getCachedMonths === 'function') {
-      const cachedYears = new Set(store.getCachedMonths().map((mk) => mk.slice(0, 4)));
+    if (effectiveList.length > 0 || typeof store.getCachedMonths === 'function') {
       for (const y of Array.from(state.syncedYears)) {
-        if (!cachedYears.has(y)) state.syncedYears.delete(y);
+        if (!effectiveYears.has(y)) state.syncedYears.delete(y);
       }
     }
   }
@@ -1613,10 +1676,14 @@ function initBrowserApp() {
       state.monthAutoSyncTimer = 0;
     }
     pruneSyncedYearsFromCache();
+    const hasMonthCached =
+      typeof store.hasEffectiveCachedMonth === 'function'
+        ? store.hasEffectiveCachedMonth(targetMonth)
+        : typeof store.hasCachedMonth === 'function' && store.hasCachedMonth(targetMonth);
     if (
       !targetMonth ||
       state.syncedMonths.has(targetMonth) ||
-      (typeof store.hasCachedMonth === 'function' && store.hasCachedMonth(targetMonth)) ||
+      hasMonthCached ||
       !store.hasValidConfig() ||
       navigator.onLine === false
     ) {
@@ -1650,8 +1717,7 @@ function initBrowserApp() {
     if (state.syncedYears.has(year) || state.inflightYears.has(year)) return;
     if (!store.hasValidConfig() || navigator.onLine === false) return;
     state.inflightYears.add(year);
-    state.isSyncing = true;
-    updateStatusIndicators();
+    beginSyncActivity();
     try {
       const res = await syncEngine.refreshYear(year);
       if (res.ok) {
@@ -1662,8 +1728,7 @@ function initBrowserApp() {
       }
     } finally {
       state.inflightYears.delete(year);
-      state.isSyncing = false;
-      updateStatusIndicators();
+      endSyncActivity();
       renderAll();
     }
   }
@@ -1677,7 +1742,7 @@ function initBrowserApp() {
 
   function collectCustomRangeSyncYears(range) {
     const prevRange = normalizeCustomDateRange(range.prevStartDate, range.prevEndDate);
-    return Array.from(new Set([...range.years, ...prevRange.years]));
+    return Array.from(new Set([...prevRange.years, ...range.years]));
   }
 
   function formatCustomRangeLabel(range) {
@@ -1751,7 +1816,14 @@ function initBrowserApp() {
           renderTxGroupList,
           syncAnalyticsSegmentedUi,
         },
-        actions: { toggleAnalyticsFilter, refreshAnalyticsOnly, resetAnalyticsSelections },
+        actions: {
+          toggleAnalyticsFilter,
+          refreshAnalyticsOnly,
+          resetAnalyticsSelections,
+          onCopyFilteredList: (opts) => handleCopyFilteredList(opts),
+          onExportFilteredCsv: (opts) => handleExportFilteredCsv(opts),
+          onOpenTagSettle: (opts) => openTagSettleModal(opts),
+        },
       });
     }
     return analyticsView;
@@ -2655,7 +2727,17 @@ function initBrowserApp() {
     state,
     els,
     helpers: { createEl, formatExpenseAmount, formatIncomeAmount, renderTxGroupList },
-    actions: { closeAllOpenSwipeRows, closeLedgerPopover, setStageDepth, changeMonth, goToPage, renderAll },
+    actions: {
+      closeAllOpenSwipeRows,
+      closeLedgerPopover,
+      setStageDepth,
+      changeMonth,
+      goToPage,
+      renderAll,
+      onCopyFilteredList: (opts) => handleCopyFilteredList(opts),
+      onExportFilteredCsv: (opts) => handleExportFilteredCsv(opts),
+      onOpenTagSettle: (opts) => openTagSettleModal(opts),
+    },
   });
   const syncSearchUi = () => searchView.syncUi();
   const renderSearchQuickChips = () => searchView.renderQuickChips();
@@ -3172,6 +3254,7 @@ function initBrowserApp() {
 
   async function runBackgroundSync({ isAutoRetry = false } = {}) {
     if (!isAutoRetry) {
+      bgRetryAttempt = 0;
       cancelBgRetry();
     }
     const result = await syncEngine.syncPending();
@@ -3215,11 +3298,11 @@ function initBrowserApp() {
   }
 
   async function triggerFullSync() {
-    if (state.isSyncing) return;
+    if (state.fullSyncInFlight) return;
     flushPendingDeleteNow();
     flushPendingTemplateNow();
-    state.isSyncing = true;
-    updateStatusIndicators();
+    state.fullSyncInFlight = true;
+    beginSyncActivity();
     try {
       const isCustomScope = state.activeTab === 'analytics' && state.analyticsScope === 'custom';
       const isYearScope = state.activeTab === 'analytics' && state.analyticsScope === 'year';
@@ -3258,8 +3341,8 @@ function initBrowserApp() {
         showToast(res.ok ? '已同步最新帳本' : res.message || '同步未完成');
       }
     } finally {
-      state.isSyncing = false;
-      updateStatusIndicators();
+      state.fullSyncInFlight = false;
+      endSyncActivity();
     }
   }
 
@@ -3462,6 +3545,16 @@ function initBrowserApp() {
     state.sheetLedger = tpl.ledger ? normalizeLedgerName(tpl.ledger) : state.activeLedger;
     state.sheetType = tpl.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
     state.sheetCategory = tpl.category;
+    state.sheetCategoryByType = {
+      [TX_TYPE.expense]:
+        state.sheetType === TX_TYPE.expense ? tpl.category : store.getLastCategory(TX_TYPE.expense),
+      [TX_TYPE.income]:
+        state.sheetType === TX_TYPE.income ? tpl.category : store.getLastCategory(TX_TYPE.income),
+    };
+    state.sheetCategoryTouchedByType = {
+      [TX_TYPE.expense]: true,
+      [TX_TYPE.income]: true,
+    };
     state.sheetPayment = tpl.paymentMethod;
     state.sheetCategoryTouched = true;
     state.sheetPaymentTouched = true;
@@ -4260,6 +4353,14 @@ function initBrowserApp() {
       if (els.editNote) els.editNote.value = '';
       state.sheetCategoryTouched = false;
       state.sheetPaymentTouched = false;
+      state.sheetCategoryByType = {
+        [TX_TYPE.expense]: store.getLastCategory(TX_TYPE.expense),
+        [TX_TYPE.income]: store.getLastCategory(TX_TYPE.income),
+      };
+      state.sheetCategoryTouchedByType = {
+        [TX_TYPE.expense]: false,
+        [TX_TYPE.income]: false,
+      };
       state.editorBudgetBase = null;
       els.editError.hidden = true;
       renderAll();
@@ -4343,8 +4444,15 @@ function initBrowserApp() {
     if (!state.editingTx) return;
     void confirmAndDeleteTransaction(state.editingTx, { closeEditorAfter: true });
   });
-  els.editRevertBtn.addEventListener('click', () => {
+  els.editRevertBtn.addEventListener('click', async () => {
     if (!state.editingTx) return;
+    const confirmed = await openConfirmDialog({
+      title: '還原這筆修改？',
+      message: '將捨棄尚未同步的本機修改，還原為雲端紀錄。確定要還原嗎？',
+      confirmLabel: '還原',
+      danger: true,
+    });
+    if (!confirmed || !state.editingTx) return;
     store.discardQueueItem(state.editingTx.id);
     closeEditSheet({ preserveDraft: false });
     renderAll();
@@ -5213,6 +5321,397 @@ function initBrowserApp() {
       showToast(`已匯出 ${year} 年 ${txs.length} 筆 CSV`);
     });
   }
+
+  /* ===== F2: Filtered List Copy / CSV & #Tag Settle / Replace ===== */
+  async function copyTextToClipboard(text) {
+    const content = String(text || '');
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try {
+        await navigator.clipboard.writeText(content);
+        return true;
+      } catch {
+        // Fallback to textarea copy below
+      }
+    }
+    const ta = document.createElement('textarea');
+    ta.value = content;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-9999px';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    let ok = false;
+    try {
+      ok = document.execCommand('copy');
+    } catch {
+      ok = false;
+    }
+    ta.remove();
+    return ok;
+  }
+
+  async function confirmPrivacyMaskExportIfNeeded(transactions, actionLabel) {
+    const rows = Array.isArray(transactions) ? transactions : [];
+    const hasExpense = rows.some((tx) => tx && tx.type !== TX_TYPE.income);
+    const hasIncome = rows.some((tx) => tx && tx.type === TX_TYPE.income);
+    const maskedAffected =
+      (hasExpense && state.privacy.hideExpense) || (hasIncome && state.privacy.hideIncome);
+    if (!maskedAffected) return true;
+    return openConfirmDialog({
+      title: `目前為金額隱藏模式`,
+      message: `確定要${actionLabel}實際金額嗎？（不會輸出 **** 遮罩）`,
+      confirmLabel: actionLabel,
+      danger: false,
+    });
+  }
+
+  function sanitizeExportFilenamePart(raw) {
+    return (
+      String(raw || 'filtered')
+        .replace(/[\\/:*?"<>|#\s]+/g, '-')
+        .replace(/-+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 40) || 'filtered'
+    );
+  }
+
+  async function handleCopyFilteredList({ title = '', transactions = [], truncated = false } = {}) {
+    const rows = Array.isArray(transactions) ? transactions.filter(Boolean) : [];
+    if (rows.length === 0) {
+      showToast('目前沒有可複製的紀錄');
+      return;
+    }
+    const ok = await confirmPrivacyMaskExportIfNeeded(rows, '複製');
+    if (!ok) return;
+    const text = formatFilteredTransactionsForShare(rows, { title, truncated });
+    const copied = await copyTextToClipboard(text);
+    if (!copied) {
+      showToast('複製失敗，請改用匯出 CSV');
+      return;
+    }
+    triggerHaptic('success');
+    const note = truncated ? '（僅含目前已載入）' : '';
+    showToast(`已複製 ${rows.length} 筆清單${note}`);
+  }
+
+  async function handleExportFilteredCsv({ filenameBase = 'filtered', transactions = [], truncated = false } = {}) {
+    const rows = Array.isArray(transactions) ? transactions.filter(Boolean) : [];
+    if (rows.length === 0) {
+      showToast('目前沒有可匯出的紀錄');
+      return;
+    }
+    const ok = await confirmPrivacyMaskExportIfNeeded(rows, '匯出');
+    if (!ok) return;
+    const csv = formatTransactionsToCsv(rows);
+    const safePart = sanitizeExportFilenamePart(filenameBase);
+    triggerFileDownload(`SheetFlow-${safePart}.csv`, csv, 'text/csv;charset=utf-8;');
+    triggerHaptic('success');
+    const note = truncated ? '（僅含目前已載入）' : '';
+    showToast(`已匯出 ${rows.length} 筆 CSV${note}`);
+  }
+
+  let activeTagSettleCtx = null;
+
+  function renderTagSettlePillGroup(container, items, selectedValue, onSelect) {
+    if (!container) return;
+    container.replaceChildren();
+    for (const item of items) {
+      const btn = createEl('button', `ios-pill${item === selectedValue ? ' is-active' : ''}`, item);
+      btn.type = 'button';
+      btn.setAttribute('role', 'radio');
+      btn.setAttribute('aria-checked', String(item === selectedValue));
+      btn.addEventListener('click', () => onSelect(item));
+      container.appendChild(btn);
+    }
+  }
+
+  function renderTagSettleIncomeOptions() {
+    if (!activeTagSettleCtx) return;
+    const catalogs = store.getCatalogs();
+    const incCats = catalogs.incomeCategories.length > 0 ? catalogs.incomeCategories : INCOME_CATEGORIES;
+    if (!incCats.includes(activeTagSettleCtx.incomeCategory)) {
+      activeTagSettleCtx.incomeCategory = incCats.includes('其他') ? '其他' : incCats[0];
+    }
+    const pays = catalogs.paymentMethods.length > 0 ? catalogs.paymentMethods : PAYMENT_METHODS;
+    if (!pays.includes(activeTagSettleCtx.incomePayment)) {
+      activeTagSettleCtx.incomePayment = pays[0];
+    }
+    const ledgers = catalogs.ledgers.length > 0 ? catalogs.ledgers : [MASTER_LEDGER_NAME];
+    if (!ledgers.includes(activeTagSettleCtx.incomeLedger)) {
+      activeTagSettleCtx.incomeLedger = MASTER_LEDGER_NAME;
+    }
+    renderTagSettlePillGroup(
+      els.tagSettleIncomeCats,
+      incCats,
+      activeTagSettleCtx.incomeCategory,
+      (val) => {
+        if (!activeTagSettleCtx) return;
+        activeTagSettleCtx.incomeCategory = val;
+        renderTagSettleIncomeOptions();
+      },
+    );
+    renderTagSettlePillGroup(
+      els.tagSettleIncomePayments,
+      pays,
+      activeTagSettleCtx.incomePayment,
+      (val) => {
+        if (!activeTagSettleCtx) return;
+        activeTagSettleCtx.incomePayment = val;
+        renderTagSettleIncomeOptions();
+      },
+    );
+    if (els.tagSettleIncomeLedgerWrap) {
+      els.tagSettleIncomeLedgerWrap.hidden = ledgers.length <= 1;
+    }
+    renderTagSettlePillGroup(
+      els.tagSettleIncomeLedgers,
+      ledgers,
+      activeTagSettleCtx.incomeLedger,
+      (val) => {
+        if (!activeTagSettleCtx) return;
+        activeTagSettleCtx.incomeLedger = val;
+        renderTagSettleIncomeOptions();
+      },
+    );
+  }
+
+  function closeTagSettleModal() {
+    if (!els.tagSettleModal || els.tagSettleModal.hidden) return;
+    els.tagSettleModal.hidden = true;
+    if (els.tagSettlePanel) els.tagSettlePanel.style.transform = '';
+    activeTagSettleCtx = null;
+    if (
+      els.settingsModal.hidden &&
+      els.editModal.hidden &&
+      (!els.searchModal || els.searchModal.hidden) &&
+      (!els.queueModal || els.queueModal.hidden)
+    ) {
+      setStageDepth(false);
+    }
+  }
+
+  function openTagSettleModal({ sourceTag, transactions = [], source = 'analytics', truncated = false } = {}) {
+    if (!els.tagSettleModal) return;
+    const cleanSource = extractSingleFilterTag(sourceTag);
+    const rows = Array.isArray(transactions) ? transactions.filter(Boolean) : [];
+    if (!cleanSource || rows.length === 0) return;
+
+    let totalExpense = 0;
+    let totalIncome = 0;
+    for (const tx of rows) {
+      const amt = Math.max(0, Math.round(Number(tx.amount) || 0));
+      if (tx.type === TX_TYPE.income) totalIncome += amt;
+      else totalExpense += amt;
+    }
+    const defaultTarget = resolveDefaultSettleTargetTag(cleanSource);
+    const catalogs = store.getCatalogs();
+    const defaultCat = catalogs.incomeCategories.includes('其他')
+      ? '其他'
+      : catalogs.incomeCategories[0] || INCOME_CATEGORIES[0];
+    const lastPay = store.getLastPaymentMethod();
+    const defaultPay = catalogs.paymentMethods.includes(lastPay)
+      ? lastPay
+      : catalogs.paymentMethods[0] || PAYMENT_METHODS[0];
+
+    activeTagSettleCtx = {
+      sourceTag: cleanSource,
+      transactions: rows.slice(),
+      source,
+      truncated: Boolean(truncated),
+      incomeCategory: defaultCat,
+      incomePayment: defaultPay,
+      incomeLedger: state.activeLedger,
+    };
+
+    if (els.tagSettleTitle) {
+      els.tagSettleTitle.textContent = `${cleanSource} 結清／換標籤`;
+    }
+    if (els.tagSettleSummary) {
+      const parts = [`共 ${rows.length} 筆`];
+      if (totalExpense > 0) parts.push(`支出 ${formatExpenseAmount(totalExpense)}`);
+      if (totalIncome > 0) parts.push(`收入 ${formatIncomeAmount(totalIncome)}`);
+      els.tagSettleSummary.textContent = `${cleanSource} · ${parts.join(' · ')}`;
+    }
+    if (els.tagSettleTruncatedWarn) {
+      els.tagSettleTruncatedWarn.hidden = !truncated;
+    }
+    if (els.tagSettleTargetInput) {
+      els.tagSettleTargetInput.value = defaultTarget;
+    }
+    if (els.tagSettleIncomeToggle) {
+      els.tagSettleIncomeToggle.checked = false;
+    }
+    if (els.tagSettleIncomeFields) {
+      els.tagSettleIncomeFields.hidden = true;
+    }
+    if (els.tagSettleIncomeDate) {
+      els.tagSettleIncomeDate.value = formatLocalDate(new Date());
+    }
+    if (els.tagSettleIncomeAmount) {
+      els.tagSettleIncomeAmount.value = totalExpense > 0 ? String(totalExpense) : '';
+    }
+    if (els.tagSettleIncomeNote) {
+      const baseNoteTag = defaultTarget || '';
+      els.tagSettleIncomeNote.value = `${cleanSource.slice(1)}結清（${rows.length} 筆）${baseNoteTag ? ` ${baseNoteTag}` : ''}`;
+    }
+    if (els.tagSettleError) {
+      els.tagSettleError.hidden = true;
+      els.tagSettleError.textContent = '';
+    }
+    if (els.tagSettleQuickChips) {
+      for (const btn of els.tagSettleQuickChips.querySelectorAll('[data-settle-chip]')) {
+        btn.classList.toggle('is-active', btn.dataset.settleChip === defaultTarget);
+      }
+    }
+    renderTagSettleIncomeOptions();
+    if (els.tagSettlePanel) els.tagSettlePanel.style.transform = '';
+    els.tagSettleModal.hidden = false;
+    setStageDepth(true);
+  }
+
+  function bindTagSettleModal() {
+    if (!els.tagSettleModal) return;
+    const syncQuickChipActive = () => {
+      if (!els.tagSettleQuickChips || !els.tagSettleTargetInput) return;
+      const val = els.tagSettleTargetInput.value.trim();
+      const normalized = val ? `#${val.replace(/^#*/, '')}` : '';
+      for (const btn of els.tagSettleQuickChips.querySelectorAll('[data-settle-chip]')) {
+        btn.classList.toggle('is-active', btn.dataset.settleChip === normalized);
+      }
+    };
+    const showSettleError = (msg) => {
+      if (!els.tagSettleError) return;
+      els.tagSettleError.hidden = !msg;
+      els.tagSettleError.textContent = msg || '';
+    };
+
+    els.tagSettleCancelBtn?.addEventListener('click', () => closeTagSettleModal());
+    els.tagSettleModal.addEventListener('click', (e) => {
+      if (e.target === els.tagSettleModal) closeTagSettleModal();
+    });
+    if (els.tagSettleQuickChips && els.tagSettleTargetInput) {
+      els.tagSettleQuickChips.addEventListener('click', (e) => {
+        const chip = e.target?.closest?.('[data-settle-chip]');
+        if (!chip) return;
+        els.tagSettleTargetInput.value = chip.dataset.settleChip || '';
+        syncQuickChipActive();
+        showSettleError('');
+        if (activeTagSettleCtx && els.tagSettleIncomeNote) {
+          const tVal = els.tagSettleTargetInput.value.trim();
+          const tNorm = tVal ? `#${tVal.replace(/^#*/, '')}` : '';
+          els.tagSettleIncomeNote.value = `${activeTagSettleCtx.sourceTag.slice(1)}結清（${activeTagSettleCtx.transactions.length} 筆）${tNorm ? ` ${tNorm}` : ''}`;
+        }
+      });
+    }
+    els.tagSettleTargetInput?.addEventListener('input', () => {
+      syncQuickChipActive();
+      showSettleError('');
+    });
+    els.tagSettleIncomeToggle?.addEventListener('change', () => {
+      if (els.tagSettleIncomeFields) {
+        els.tagSettleIncomeFields.hidden = !els.tagSettleIncomeToggle.checked;
+      }
+      showSettleError('');
+    });
+    els.tagSettleApplyBtn?.addEventListener('click', () => {
+      if (!activeTagSettleCtx) return;
+      const { sourceTag, transactions, source, incomeCategory, incomePayment, incomeLedger } =
+        activeTagSettleCtx;
+      const rawTarget = String(els.tagSettleTargetInput?.value || '').trim();
+      let normalizedTarget = '';
+      if (rawTarget) {
+        const stripped = rawTarget.replace(/^#*/, '');
+        normalizedTarget = extractSingleFilterTag(`#${stripped}`);
+        if (!normalizedTarget) {
+          showSettleError('目標標籤不可包含空白或標點符號');
+          return;
+        }
+        if (normalizedTarget === sourceTag) {
+          showSettleError('目標標籤不可與原標籤相同');
+          return;
+        }
+      }
+
+      const shouldAddIncome = Boolean(els.tagSettleIncomeToggle?.checked);
+      let incomePayload = null;
+      if (shouldAddIncome) {
+        const amt = Math.round(Number(els.tagSettleIncomeAmount?.value) || 0);
+        const dateStr = String(els.tagSettleIncomeDate?.value || '').trim();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+          showSettleError('請選擇有效的入帳日期');
+          return;
+        }
+        if (!Number.isFinite(amt) || amt <= 0) {
+          showSettleError('請輸入大於 0 的入帳金額');
+          return;
+        }
+        incomePayload = {
+          date: dateStr,
+          type: TX_TYPE.income,
+          category: incomeCategory,
+          amount: amt,
+          paymentMethod: incomePayment,
+          merchant: '',
+          note: String(els.tagSettleIncomeNote?.value || '').trim().slice(0, 200),
+          ledger: incomeLedger || state.activeLedger,
+        };
+      }
+
+      let updatedCount = 0;
+      let skippedCount = 0;
+      for (const tx of transactions) {
+        const nextNote = replaceNoteTag(tx.note, sourceTag, normalizedTarget);
+        if (nextNote === String(tx.note || '')) continue;
+        try {
+          if (tx.syncStatus === SYNC_STATUS.synced) {
+            store.ensureRemoteTransactionCached(tx);
+          }
+          store.queueEditTransaction(tx.id, {
+            date: tx.date,
+            type: tx.type,
+            category: tx.category,
+            amount: tx.amount,
+            paymentMethod: tx.paymentMethod,
+            merchant: tx.merchant || '',
+            note: nextNote,
+            ledger: tx.ledger || MASTER_LEDGER_NAME,
+          });
+          updatedCount += 1;
+        } catch {
+          skippedCount += 1;
+        }
+      }
+
+      if (incomePayload) {
+        try {
+          store.addTransaction(incomePayload);
+        } catch (err) {
+          showSettleError(err.message || '新增對應收入失敗');
+          return;
+        }
+      }
+
+      closeTagSettleModal();
+      if (source === 'analytics') {
+        state.analyticsSelectedTag = null;
+      }
+      renderAll();
+      if (els.searchModal && !els.searchModal.hidden) {
+        renderSearchResults();
+      }
+      triggerHaptic('success');
+      const actionDesc = normalizedTarget
+        ? `${sourceTag} → ${normalizedTarget}`
+        : `移除 ${sourceTag}`;
+      const incomeSuffix = incomePayload ? '，並已新增對應收入' : '';
+      const skipSuffix = skippedCount > 0 ? `（略過 ${skippedCount} 筆）` : '';
+      showToast(`已更新 ${updatedCount} 筆（${actionDesc}）${incomeSuffix}${skipSuffix}`);
+      void runBackgroundSync();
+    });
+  }
+  bindTagSettleModal();
 
   /* ===== F7: Batch Action Bar & Picker Modal ===== */
   if (els.ledgerBatchToggleBtn) {

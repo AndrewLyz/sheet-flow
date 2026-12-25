@@ -3,6 +3,7 @@
  */
 
 import { TX_TYPE, MASTER_LEDGER_NAME } from '../domain.js';
+import { extractSingleFilterTag } from '../tags-and-templates.js';
 
 export function createSearchView({ store, syncEngine, state, els, helpers, actions }) {
   const {
@@ -18,6 +19,9 @@ export function createSearchView({ store, syncEngine, state, els, helpers, actio
     changeMonth,
     goToPage,
     renderAll,
+    onCopyFilteredList,
+    onExportFilteredCsv,
+    onOpenTagSettle,
   } = actions;
   let activeSearchAbort = null;
 
@@ -176,6 +180,58 @@ export function createSearchView({ store, syncEngine, state, els, helpers, actio
       }
       els.searchSummaryText.textContent = parts.join(' · ');
       updateSearchCloudBadge(hasMatchingCloud);
+    }
+
+    if (els.searchSummaryActions) {
+      els.searchSummaryActions.replaceChildren();
+      const hasRows = result.transactions.length > 0;
+      const singleTag = extractSingleFilterTag(trimmed);
+      const canSettle = Boolean(hasRows && singleTag && typeof onOpenTagSettle === 'function');
+      const canCopy = Boolean(hasRows && typeof onCopyFilteredList === 'function');
+      const canCsv = Boolean(hasRows && typeof onExportFilteredCsv === 'function');
+      if (!canSettle && !canCopy && !canCsv) {
+        els.searchSummaryActions.hidden = true;
+      } else {
+        els.searchSummaryActions.hidden = false;
+        const shareTitle = `搜尋：${trimmed}`;
+        if (canSettle) {
+          const settleBtn = createEl('button', 'search-action-btn is-settle', '結清／換標籤');
+          settleBtn.type = 'button';
+          settleBtn.addEventListener('click', () => {
+            onOpenTagSettle({
+              sourceTag: singleTag,
+              transactions: result.transactions,
+              source: 'search',
+              truncated: Boolean(state.searchCloudTruncated),
+            });
+          });
+          els.searchSummaryActions.appendChild(settleBtn);
+        }
+        if (canCopy) {
+          const copyBtn = createEl('button', 'search-action-btn', '複製清單');
+          copyBtn.type = 'button';
+          copyBtn.addEventListener('click', () => {
+            void onCopyFilteredList({
+              title: shareTitle,
+              transactions: result.transactions,
+              truncated: Boolean(state.searchCloudTruncated),
+            });
+          });
+          els.searchSummaryActions.appendChild(copyBtn);
+        }
+        if (canCsv) {
+          const csvBtn = createEl('button', 'search-action-btn', '匯出 CSV');
+          csvBtn.type = 'button';
+          csvBtn.addEventListener('click', () => {
+            void onExportFilteredCsv({
+              filenameBase: shareTitle,
+              transactions: result.transactions,
+              truncated: Boolean(state.searchCloudTruncated),
+            });
+          });
+          els.searchSummaryActions.appendChild(csvBtn);
+        }
+      }
     }
 
     renderTxGroupList(

@@ -581,8 +581,11 @@
           </div>
 
           <div id="search-summary-bar" class="search-summary-bar" hidden>
-            <span id="search-summary-text" class="search-summary-text tabular"></span>
-            <span id="search-cloud-status" class="search-status-badge" hidden></span>
+            <div class="search-summary-top">
+              <span id="search-summary-text" class="search-summary-text tabular"></span>
+              <span id="search-cloud-status" class="search-status-badge" hidden></span>
+            </div>
+            <div id="search-summary-actions" class="search-summary-actions" hidden></div>
           </div>
         </div>
 
@@ -873,7 +876,7 @@
               </section>
 
               <div class="version-footer">
-                <p id="app-version" class="app-version">SheetFlow v0.15.8.0</p>
+                <p id="app-version" class="app-version">SheetFlow v0.15.9.0</p>
                 <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
               </div>
             </div>
@@ -1107,6 +1110,90 @@
           </div>
         </div>
         <div id="batch-picker-list" class="batch-picker-list"></div>
+      </section>
+    </div>
+
+    <!-- F2: #標籤 結清／批次替換抽屜 -->
+    <div id="tag-settle-modal" class="sheet-backdrop tag-settle-backdrop" role="dialog" aria-modal="true" aria-labelledby="tag-settle-title" hidden>
+      <section id="tag-settle-panel" class="sheet-panel tag-settle-panel">
+        <div id="tag-settle-grab" class="sheet-grab-area">
+          <span class="sheet-grabber" aria-hidden="true"></span>
+          <div class="sheet-nav">
+            <button type="button" id="tag-settle-cancel-btn" class="sheet-nav-btn">取消</button>
+            <h3 id="tag-settle-title" class="sheet-title">標籤結清／替換</h3>
+            <button type="button" id="tag-settle-apply-btn" class="sheet-nav-btn is-bold">套用</button>
+          </div>
+        </div>
+        <div class="sheet-body tag-settle-body">
+          <div id="tag-settle-summary" class="tag-settle-summary"></div>
+          <div id="tag-settle-truncated-warn" class="tag-settle-warn" hidden>
+            僅針對目前已載入的前 200 筆搜尋結果套用，其餘雲端紀錄未包含在本次批次內。
+          </div>
+
+          <div class="tag-settle-field">
+            <label for="tag-settle-target-input" class="tag-settle-label">目標 #標籤（留空代表移除原標籤）</label>
+            <input
+              id="tag-settle-target-input"
+              type="text"
+              class="text-input"
+              maxlength="40"
+              placeholder="例如：#已報帳、#已結清（留空代表移除）"
+              autocomplete="off"
+            >
+            <div id="tag-settle-quick-chips" class="tag-settle-quick-chips" role="group" aria-label="常用目標標籤">
+              <button type="button" class="tag-quick-chip" data-settle-chip="#已報帳">#已報帳</button>
+              <button type="button" class="tag-quick-chip" data-settle-chip="#已結清">#已結清</button>
+              <button type="button" class="tag-quick-chip" data-settle-chip="">移除標籤</button>
+            </div>
+          </div>
+
+          <label class="tag-settle-switch-row" for="tag-settle-income-toggle">
+            <span class="tag-settle-switch-copy">
+              <span class="tag-settle-switch-title">同時新增一筆對應收入紀錄</span>
+              <span class="tag-settle-switch-sub">維持純現金流模型，預設關閉</span>
+            </span>
+            <input id="tag-settle-income-toggle" type="checkbox" class="ios-switch">
+          </label>
+
+          <div id="tag-settle-income-fields" class="tag-settle-income-fields" hidden>
+            <div class="tag-settle-grid-2">
+              <div class="tag-settle-field">
+                <label for="tag-settle-income-date" class="tag-settle-label">入帳日期</label>
+                <input id="tag-settle-income-date" type="date" class="text-input">
+              </div>
+              <div class="tag-settle-field">
+                <label for="tag-settle-income-amount" class="tag-settle-label">入帳金額 (NT$)</label>
+                <input
+                  id="tag-settle-income-amount"
+                  type="number"
+                  inputmode="numeric"
+                  min="1"
+                  step="1"
+                  class="text-input tabular"
+                  placeholder="輸入入帳金額"
+                >
+              </div>
+            </div>
+            <div class="tag-settle-field">
+              <span class="tag-settle-label">收入分類</span>
+              <div id="tag-settle-income-cats" class="pill-row" role="radiogroup" aria-label="收入分類"></div>
+            </div>
+            <div class="tag-settle-field">
+              <span class="tag-settle-label">入帳方式</span>
+              <div id="tag-settle-income-payments" class="pill-row" role="radiogroup" aria-label="入帳方式"></div>
+            </div>
+            <div id="tag-settle-income-ledger-wrap" class="tag-settle-field" hidden>
+              <span class="tag-settle-label">入帳帳本</span>
+              <div id="tag-settle-income-ledgers" class="pill-row" role="radiogroup" aria-label="入帳帳本"></div>
+            </div>
+            <div class="tag-settle-field">
+              <label for="tag-settle-income-note" class="tag-settle-label">收入備註</label>
+              <input id="tag-settle-income-note" type="text" class="text-input" maxlength="200" autocomplete="off">
+            </div>
+          </div>
+
+          <div id="tag-settle-error" class="sheet-error" role="alert" hidden></div>
+        </div>
       </section>
     </div>
 

@@ -176,10 +176,14 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
   function setEditorType(nextType) {
     const resolved = nextType === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
     if (resolved !== state.sheetType) {
+      if (!state.sheetCategoryByType) state.sheetCategoryByType = {};
+      if (!state.sheetCategoryTouchedByType) state.sheetCategoryTouchedByType = {};
+      state.sheetCategoryByType[state.sheetType] = state.sheetCategory;
+      state.sheetCategoryTouchedByType[state.sheetType] = Boolean(state.sheetCategoryTouched);
       state.sheetType = resolved;
-      state.sheetCategory = store.getLastCategory(resolved);
+      state.sheetCategory = state.sheetCategoryByType[resolved] || store.getLastCategory(resolved);
       if (!state.editingTx) {
-        state.sheetCategoryTouched = false;
+        state.sheetCategoryTouched = Boolean(state.sheetCategoryTouchedByType[resolved]);
       }
     }
     renderEditorSheet();
@@ -229,6 +233,10 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
       btn.addEventListener('click', () => {
         state.sheetCategory = cat;
         state.sheetCategoryTouched = true;
+        if (!state.sheetCategoryByType) state.sheetCategoryByType = {};
+        if (!state.sheetCategoryTouchedByType) state.sheetCategoryTouchedByType = {};
+        state.sheetCategoryByType[state.sheetType] = cat;
+        state.sheetCategoryTouchedByType[state.sheetType] = true;
         renderEditorSheet();
       });
       els.sheetCatGrid.appendChild(btn);
@@ -847,11 +855,21 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     closeSheetLedgerMenu();
     const catalogs = store.getCatalogs();
     const lastPay = store.getLastPaymentMethod();
+    const lastExpenseCat = store.getLastCategory(TX_TYPE.expense);
+    const lastIncomeCat = store.getLastCategory(TX_TYPE.income);
     state.editingTx = null;
     state.editingTemplateId = null;
     state.sheetLedger = state.activeLedger;
     state.sheetType = TX_TYPE.expense;
-    state.sheetCategory = store.getLastCategory(TX_TYPE.expense);
+    state.sheetCategory = lastExpenseCat;
+    state.sheetCategoryByType = {
+      [TX_TYPE.expense]: lastExpenseCat,
+      [TX_TYPE.income]: lastIncomeCat,
+    };
+    state.sheetCategoryTouchedByType = {
+      [TX_TYPE.expense]: false,
+      [TX_TYPE.income]: false,
+    };
     state.sheetPayment = catalogs.paymentMethods.includes(lastPay)
       ? lastPay
       : catalogs.paymentMethods[0] || PAYMENT_METHODS[0];
@@ -874,7 +892,20 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     state.sheetLedger = draft.ledger;
     state.sheetType = draft.type;
     state.sheetCategory = draft.category;
+    state.sheetCategoryByType = {
+      [TX_TYPE.expense]:
+        draft.type === TX_TYPE.expense ? draft.category : store.getLastCategory(TX_TYPE.expense),
+      [TX_TYPE.income]:
+        draft.type === TX_TYPE.income ? draft.category : store.getLastCategory(TX_TYPE.income),
+    };
+    state.sheetCategoryTouchedByType = {
+      [TX_TYPE.expense]: draft.type === TX_TYPE.expense,
+      [TX_TYPE.income]: draft.type === TX_TYPE.income,
+    };
     state.sheetPayment = draft.paymentMethod;
+    state.sheetCategoryTouched = true;
+    state.sheetPaymentTouched = true;
+    state.editorBudgetBase = null;
     state.sheetDate = draft.date;
     calc.setValue(draft.amount, { replaceOnDigit: true });
     presentEditorSheet(draft.merchant, draft.note);
@@ -892,6 +923,16 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     state.sheetLedger = tx.ledger ? normalizeLedgerName(tx.ledger) : state.activeLedger;
     state.sheetType = tx.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
     state.sheetCategory = tx.category;
+    state.sheetCategoryByType = {
+      [TX_TYPE.expense]:
+        state.sheetType === TX_TYPE.expense ? tx.category : store.getLastCategory(TX_TYPE.expense),
+      [TX_TYPE.income]:
+        state.sheetType === TX_TYPE.income ? tx.category : store.getLastCategory(TX_TYPE.income),
+    };
+    state.sheetCategoryTouchedByType = {
+      [TX_TYPE.expense]: true,
+      [TX_TYPE.income]: true,
+    };
     state.sheetPayment = tx.paymentMethod;
     state.sheetCategoryTouched = true;
     state.sheetPaymentTouched = true;
@@ -911,6 +952,16 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     state.sheetLedger = draft.ledger;
     state.sheetType = draft.type;
     state.sheetCategory = draft.category;
+    state.sheetCategoryByType = {
+      [TX_TYPE.expense]:
+        draft.type === TX_TYPE.expense ? draft.category : store.getLastCategory(TX_TYPE.expense),
+      [TX_TYPE.income]:
+        draft.type === TX_TYPE.income ? draft.category : store.getLastCategory(TX_TYPE.income),
+    };
+    state.sheetCategoryTouchedByType = {
+      [TX_TYPE.expense]: draft.type === TX_TYPE.expense ? Boolean(draft.categoryTouched) : false,
+      [TX_TYPE.income]: draft.type === TX_TYPE.income ? Boolean(draft.categoryTouched) : false,
+    };
     state.sheetPayment = draft.paymentMethod;
     state.sheetCategoryTouched = Boolean(draft.categoryTouched);
     state.sheetPaymentTouched = Boolean(draft.paymentTouched);

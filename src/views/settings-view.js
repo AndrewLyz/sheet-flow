@@ -523,6 +523,8 @@ export function createSettingsView({ store, state, els, helpers, actions, consta
       const confirmed = await openConfirmDialog(confirmSpec);
       if (!confirmed) return;
 
+      let remappedTplCount = 0;
+      let remappedTplTarget = '';
       if (isMerchantsTab) {
         store.deleteMerchantHistory(name);
         if (state.selectedMerchantForNotes === name) {
@@ -530,6 +532,17 @@ export function createSettingsView({ store, state, els, helpers, actions, consta
           state.editingMerchantNote = null;
         }
       } else {
+        if (!isLedgersTab) {
+          const preCatalogs = store.getCatalogs();
+          const remainingList = (preCatalogs[kind] || []).filter((item) => item !== name);
+          remappedTplTarget = remainingList[0] || '';
+          remappedTplCount = (preCatalogs.quickTemplates || []).filter((t) => {
+            if (kind === 'expenseCategories') return t.type !== TX_TYPE.income && t.category === name;
+            if (kind === 'incomeCategories') return t.type === TX_TYPE.income && t.category === name;
+            if (kind === 'paymentMethods') return t.paymentMethod === name;
+            return false;
+          }).length;
+        }
         store.deleteCatalogItem(kind, name);
         if (isLedgersTab) {
           state.activeLedger = store.getActiveLedger();
@@ -542,6 +555,8 @@ export function createSettingsView({ store, state, els, helpers, actions, consta
       showToast(
         isLedgersTab
           ? `已刪除「${name}」，相關紀錄已搬移至「${MASTER_LEDGER_NAME}」`
+          : remappedTplCount > 0 && remappedTplTarget
+          ? `已刪除「${name}」，並將 ${remappedTplCount} 個常用範本改指向「${remappedTplTarget}」`
           : `已刪除「${name}」`,
       );
       void runBackgroundSync();
@@ -904,12 +919,12 @@ export function createSettingsView({ store, state, els, helpers, actions, consta
       const dy = e.clientY - startY;
 
       if (!lockedHorizontal) {
-        if (Math.abs(dy) > 9 && Math.abs(dy) > Math.abs(dx) * 1.05) {
+        if (Math.abs(dy) > 9 && Math.abs(dy) >= Math.abs(dx) * 0.85) {
           aborted = true;
           active = false;
           return;
         }
-        if (Math.abs(dx) < 9) return;
+        if (Math.abs(dx) < 18 || Math.abs(dx) <= Math.abs(dy) * 1.35) return;
         lockedHorizontal = true;
         suppressClick = true;
         if (typeof els.sheetCatGrid.setPointerCapture === 'function') {

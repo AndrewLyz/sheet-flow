@@ -7597,6 +7597,301 @@ test('Wave 2 (P2): sanitizeOptionalList and sanitizeMerchantNotesMap enforce ret
   assert.equal(capped['店0'].length, MAX_NOTES_PER_MERCHANT);
 });
 
+test('v0.15.9.0 (U2): getMerchantSuggestions filters by type unconditionally while full search keeps all', () => {
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage, clock: () => '2026-12-25T08:00:00Z' });
+  store.addTransaction({
+    date: '2026-12-20',
+    type: '支出',
+    category: '飲食',
+    amount: 120,
+    paymentMethod: '現金',
+    merchant: '便當店',
+    note: '',
+    ledger: MASTER_LEDGER_NAME,
+  });
+  store.addTransaction({
+    date: '2026-12-21',
+    type: '收入',
+    category: '薪資',
+    amount: 50000,
+    paymentMethod: '數位扣款',
+    merchant: '公司發薪',
+    note: '',
+    ledger: MASTER_LEDGER_NAME,
+  });
+  store.addMerchantHistory('純手動店家');
+
+  const incomeMerchants = store.getMerchantSuggestions({ type: '收入', limit: 16 });
+  assert.deepEqual(incomeMerchants, ['公司發薪']);
+
+  const expenseMerchants = store.getMerchantSuggestions({ type: '支出', limit: 16 });
+  assert.deepEqual(expenseMerchants, ['便當店']);
+
+  const allMerchants = store.getMerchantSuggestions(Infinity);
+  assert.ok(allMerchants.includes('便當店'));
+  assert.ok(allMerchants.includes('公司發薪'));
+  assert.ok(allMerchants.includes('純手動店家'));
+});
+
+test('v0.15.9.0 (U2): rename/delete catalog items and rename merchant cascade into quickTemplates', () => {
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage, clock: () => '2026-12-25T08:00:00Z' });
+  store.addCatalogItem('ledgers', '旅遊帳本');
+  store.addCatalogItem('expenseCategories', '咖啡廳');
+  store.addCatalogItem('paymentMethods', 'LINE Pay');
+
+  store.saveQuickTemplate({
+    name: '藍瓶',
+    type: '支出',
+    ledger: '旅遊帳本',
+    category: '咖啡廳',
+    paymentMethod: 'LINE Pay',
+    merchant: '藍瓶',
+    note: '拿鐵',
+    amount: 160,
+  });
+
+  store.renameCatalogItem('ledgers', '旅遊帳本', '日本旅費');
+  store.renameCatalogItem('expenseCategories', '咖啡廳', '咖啡飲料');
+  store.renameCatalogItem('paymentMethods', 'LINE Pay', '行動支付');
+  store.renameMerchantHistory('藍瓶', 'Blue Bottle');
+
+  let tpl = store.getCatalogs().quickTemplates[0];
+  assert.equal(tpl.ledger, '日本旅費');
+  assert.equal(tpl.category, '咖啡飲料');
+  assert.equal(tpl.paymentMethod, '行動支付');
+  assert.equal(tpl.merchant, 'Blue Bottle');
+  assert.equal(tpl.name, 'Blue Bottle');
+
+  store.deleteCatalogItem('ledgers', '日本旅費');
+  store.deleteCatalogItem('expenseCategories', '咖啡飲料');
+  store.deleteCatalogItem('paymentMethods', '行動支付');
+
+  tpl = store.getCatalogs().quickTemplates[0];
+  assert.equal(tpl.ledger, MASTER_LEDGER_NAME);
+  assert.equal(tpl.category, store.getCatalogs().expenseCategories[0]);
+  assert.equal(tpl.paymentMethod, store.getCatalogs().paymentMethods[0]);
+});
+
+test('v0.15.9.0 (U2): editorView preserves per-type category across switch and openDuplicateSheet sets flags', async () => {
+  const { createEditorView } = await import('../src/views/editor-view.js');
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage, clock: () => '2026-12-25T08:00:00Z' });
+  const calc = createCalculatorKeypad();
+  const state = {
+    editingTx: null,
+    editingTemplateId: null,
+    activeLedger: MASTER_LEDGER_NAME,
+    selectedMonth: '2026-12',
+    sheetNote: '',
+    sheetType: '支出',
+    sheetCategory: '飲食',
+    sheetCategoryByType: { 支出: '飲食', 收入: '薪資' },
+    sheetCategoryTouchedByType: { 支出: false, 收入: false },
+    sheetPayment: '現金',
+    sheetCategoryTouched: false,
+    sheetPaymentTouched: false,
+    editorBudgetBase: 500,
+    sheetLedger: MASTER_LEDGER_NAME,
+    sheetDate: '2026-12-25',
+    calendarMonth: '2026-12',
+    privacy: { hideExpense: false, hideIncome: false },
+  };
+  const editorView = createEditorView({
+    store,
+    calc,
+    state,
+    els: {
+      appStage: createMockDomElement('div'),
+      editModal: createMockDomElement('div'),
+      editSheetPanel: createMockDomElement('div'),
+      editModalTitle: createMockDomElement('h2'),
+      editTypeSeg: createMockDomElement('div'),
+      editSegmentBtns: [],
+      editError: createMockDomElement('p'),
+      editNote: createMockDomElement('textarea'),
+      editMerchant: createMockDomElement('input'),
+      noteHistorySection: createMockDomElement('div'),
+      noteHistoryLabel: createMockDomElement('div'),
+      noteHistoryChips: createMockDomElement('div'),
+      noteCharCount: createMockDomElement('span'),
+      noteQuickTags: createMockDomElement('div'),
+      editNotePreview: createMockDomElement('span'),
+      editNoteTrigger: createMockDomElement('button'),
+      editNoteTags: createMockDomElement('span'),
+      calcValue: createMockDomElement('span'),
+      calcExpr: createMockDomElement('span'),
+      calcSubmitBtn: createMockDomElement('button'),
+      editBudgetHint: createMockDomElement('span'),
+      merchantChips: createMockDomElement('div'),
+      sheetCatGrid: createMockDomElement('div'),
+      sheetPaymentPills: createMockDomElement('div'),
+      sheetLedgerLabel: createMockDomElement('span'),
+      sheetLedgerMenu: createMockDomElement('div'),
+      editDateLabel: createMockDomElement('span'),
+      editSaveTemplateBtn: createMockDomElement('button'),
+      editSaveMoreBtn: createMockDomElement('button'),
+      editDeleteBtn: createMockDomElement('button'),
+      editDuplicateBtn: createMockDomElement('button'),
+      editRevertBtn: createMockDomElement('button'),
+    },
+    helpers: {
+      createEl: createMockDomElement,
+      createCssCategoryBadgeEl: () => createMockDomElement('span'),
+      triggerTransientClass: () => {},
+    },
+    actions: {
+      closeLedgerPopover: () => {},
+      showToast: () => {},
+      openConfirmDialog: async () => true,
+      renderCatalogManager: () => {},
+      runBackgroundSync: () => {},
+      applyAnalyticsCustomRange: () => {},
+    },
+  });
+
+  state.sheetCategory = '交通';
+  state.sheetCategoryTouched = true;
+  editorView.setEditorType('收入');
+  assert.equal(state.sheetType, '收入');
+  assert.equal(state.sheetCategory, '薪資');
+  assert.equal(state.sheetCategoryTouched, false);
+
+  state.sheetCategory = '獎金';
+  state.sheetCategoryTouched = true;
+  editorView.setEditorType('支出');
+  assert.equal(state.sheetCategory, '交通');
+  assert.equal(state.sheetCategoryTouched, true);
+
+  editorView.setEditorType('收入');
+  assert.equal(state.sheetCategory, '獎金');
+  assert.equal(state.sheetCategoryTouched, true);
+
+  state.sheetCategoryTouched = false;
+  state.sheetPaymentTouched = false;
+  state.editorBudgetBase = 999;
+  editorView.openDuplicateSheet({
+    id: 'tx_dup',
+    date: '2026-12-01',
+    type: '支出',
+    category: '運動娛樂',
+    paymentMethod: '信用卡',
+    merchant: '電影院',
+    note: 'IMAX',
+    amount: 420,
+    ledger: MASTER_LEDGER_NAME,
+  });
+  assert.equal(state.sheetCategoryTouched, true);
+  assert.equal(state.sheetPaymentTouched, true);
+  assert.notEqual(state.editorBudgetBase, 999);
+  assert.equal(state.editorBudgetBase?.key, `${MASTER_LEDGER_NAME}|2026-12|運動娛樂|`);
+});
+
+test('v0.15.9.0 (P3): >24-month applyRemoteYear overflows into session memory cache without exceeding 24 persisted months', () => {
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage, clock: () => '2026-12-25T08:00:00Z' });
+  store.applyRemoteYear('2023', [
+    { id: 'tx_2023', date: '2023-03-10', type: '支出', category: '飲食', amount: 300, paymentMethod: '現金', merchant: '早午餐', note: '#舊標籤', ledger: MASTER_LEDGER_NAME },
+  ]);
+  store.applyRemoteYear('2024', [
+    { id: 'tx_2024', date: '2024-06-15', type: '支出', category: '交通', amount: 500, paymentMethod: '信用卡', merchant: '高鐵', note: '', ledger: MASTER_LEDGER_NAME },
+  ]);
+  store.applyRemoteYear('2025', [
+    { id: 'tx_2025', date: '2025-09-20', type: '支出', category: '飲食', amount: 200, paymentMethod: '現金', merchant: '超商', note: '', ledger: MASTER_LEDGER_NAME },
+  ]);
+  store.applyRemoteYear('2026', [
+    { id: 'tx_2026', date: '2026-12-01', type: '支出', category: '飲食', amount: 150, paymentMethod: '現金', merchant: '拉麵', note: '', ledger: MASTER_LEDGER_NAME },
+  ]);
+
+  assert.equal(store.getCachedMonths().length, 24);
+  assert.equal(store.hasEffectiveCachedMonth('2023-03'), true);
+  assert.ok(store.getEffectiveCachedMonths().length >= 36);
+
+  const rangeView = store.getDateRangeView('2023-01-01', '2026-12-31', MASTER_LEDGER_NAME);
+  assert.equal(rangeView.transactions.length, 4);
+  assert.equal(store.getYearView('2023', MASTER_LEDGER_NAME).totalExpense, 300);
+
+  // Summary index reflects session-cached month tag
+  assert.ok(store.getAllNoteTagsSummary().some((t) => t.tag === '#舊標籤'));
+
+  // Cascade rename updates session-cached row and invalidates summary index
+  store.renameCatalogItem('expenseCategories', '飲食', '餐飲');
+  assert.equal(store.getYearView('2023', MASTER_LEDGER_NAME).transactions[0].category, '餐飲');
+
+  // Edit & delete work directly on session-cached row
+  const edited = store.queueEditTransaction('tx_2023', {
+    date: '2023-03-10',
+    type: '支出',
+    category: '餐飲',
+    amount: 350,
+    paymentMethod: '現金',
+    merchant: '早午餐',
+    note: '#新標籤',
+    ledger: MASTER_LEDGER_NAME,
+  });
+  assert.equal(edited.amount, 350);
+  assert.ok(store.getAllNoteTagsSummary().some((t) => t.tag === '#新標籤'));
+  assert.equal(store.getAllNoteTagsSummary().some((t) => t.tag === '#舊標籤'), false);
+
+  const delRes = store.queueDeleteTransaction('tx_2023');
+  assert.equal(delRes.coalesced, 'delete');
+  assert.equal(store.getYearView('2023', MASTER_LEDGER_NAME).transactions.length, 0);
+});
+
+test('v0.15.9.0 (F2): tag settle helpers, CJK-glued replacement, and share formatter', async () => {
+  const {
+    DEFAULT_QUICK_TAGS: quickTags,
+    resolveDefaultSettleTargetTag,
+    extractSingleFilterTag,
+    replaceNoteTag,
+    formatFilteredTransactionsForShare,
+  } = await import('../src/tags-and-templates.js');
+
+  assert.ok(quickTags.includes('#代墊'));
+  assert.equal(resolveDefaultSettleTargetTag('#報帳'), '#已報帳');
+  assert.equal(resolveDefaultSettleTargetTag('#代墊'), '#已結清');
+  assert.equal(resolveDefaultSettleTargetTag('#旅遊'), '');
+
+  assert.equal(extractSingleFilterTag('#報帳'), '#報帳');
+  assert.equal(extractSingleFilterTag('  #專案_A  '), '#專案_A');
+  assert.equal(extractSingleFilterTag('#報帳 高鐵'), null);
+  assert.equal(extractSingleFilterTag('高鐵'), null);
+  assert.equal(extractSingleFilterTag(''), null);
+
+  assert.equal(replaceNoteTag('高鐵票 #報帳', '#報帳', '#已報帳'), '高鐵票 #已報帳');
+  assert.equal(replaceNoteTag('高鐵#報帳', '#報帳', '#已報帳'), '高鐵#已報帳');
+  assert.equal(replaceNoteTag('高鐵#報帳，備註', '#報帳', '#已報帳'), '高鐵#已報帳，備註');
+  assert.equal(replaceNoteTag('高鐵 #報帳 #已報帳', '#報帳', '#已報帳'), '高鐵 #已報帳');
+  assert.equal(replaceNoteTag('高鐵 #報帳 #旅遊', '#報帳', ''), '高鐵 #旅遊');
+  assert.equal(replaceNoteTag('第一行 #報帳\n第二行說明', '#報帳', '#已報帳'), '第一行 #已報帳\n第二行說明');
+
+  const singleYearText = formatFilteredTransactionsForShare(
+    [
+      { id: '2', date: '2026-12-05', type: '支出', category: '交通', amount: 1490, merchant: '高鐵', note: '出差 #報帳' },
+      { id: '1', date: '2026-12-01', type: '支出', category: '飲食', amount: 300, merchant: '', note: '#報帳' },
+    ],
+    { title: '篩選標籤：#報帳' },
+  );
+  assert.ok(singleYearText.includes('【篩選標籤：#報帳】'));
+  assert.ok(singleYearText.includes('12/01 飲食 -NT$ 300'));
+  assert.ok(singleYearText.includes('12/05 高鐵（交通） -NT$ 1,490｜出差'));
+  assert.ok(singleYearText.includes('支出合計 NT$ 1,790（共 2 筆）'));
+  assert.equal(singleYearText.includes('僅含目前'), false);
+
+  const multiYearMixed = formatFilteredTransactionsForShare(
+    [
+      { id: '1', date: '2025-12-30', type: '支出', category: '交通', amount: 1000, merchant: '台鐵', note: '代墊' },
+      { id: '2', date: '2026-01-03', type: '收入', category: '其他', amount: 1200, merchant: '同事', note: '歸還' },
+    ],
+    { title: '搜尋：#代墊', truncated: true },
+  );
+  assert.ok(multiYearMixed.includes('2025/12/30 台鐵（交通） -NT$ 1,000｜代墊'));
+  assert.ok(multiYearMixed.includes('2026/01/03 同事（其他） +NT$ 1,200｜歸還'));
+  assert.ok(multiYearMixed.includes('支出合計 NT$ 1,000 · 收入合計 NT$ 1,200 · 結餘 +NT$ 200（共 2 筆）'));
+  assert.ok(multiYearMixed.includes('（註：僅含目前已載入的前 2 筆）'));
+});
+
 
 
 

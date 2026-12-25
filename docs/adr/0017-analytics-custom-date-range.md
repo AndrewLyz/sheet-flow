@@ -24,3 +24,8 @@
 
 4. **跨月／跨年資料載入（零後端更動）**
    - 自訂區間涵蓋到本機尚未同步的年份時，自動在背景依序呼叫既有的 `syncEngine.refreshYear(year)`（`listYear`）補齊資料，無需修改 `gas/Code.gs`。
+
+## 補充決策（v0.15.9.0）
+
+- 當自訂區間連同前期對比橫跨超過 24 個月時，為避免 `localStorage` 的 24 個月 LRU 上限在逐年同步過程中驅逐剛載入的目標區間月份，保留 `localStorage` `remoteCache` 24 個月上限不變，改由 `store.js` 的記憶體會話快取（`memoryRemoteMonths`）承接當次工作階段被驅逐的月份，並將拉取順序調整為「先拉前期對比舊年、再拉目標區間年」，確保近期與目標區間月份優先持久化於 `localStorage`。
+- 已捨棄方案：直接將 `localStorage` 上限提高至 48 個月（在 iOS 5MB 配額下較容易觸發裁剪，且橫跨 4 年以上仍會互相驅逐）。

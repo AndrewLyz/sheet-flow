@@ -342,7 +342,7 @@ export function createLedgerStore({
   function forEachEffectiveTransaction(visitor, { month = '', year = '', startDate = '', endDate = '' } = {}) {
     const queue = readQueue();
     const queueById = new Map(queue.map((item) => [item.id, item]));
-    const cache = readRemoteCache();
+    const cache = readEffectiveRemoteCache();
     const hasRange = Boolean(startDate && endDate);
     const prefix = month || year;
     const prefixLen = prefix.length;
@@ -467,6 +467,25 @@ export function createLedgerStore({
     }
     if (cacheChanged) writeRemoteCache(nextCache);
 
+    let memChanged = false;
+    for (const [month, rows] of memoryRemoteMonths.entries()) {
+      if (!Array.isArray(rows)) continue;
+      let monthChanged = false;
+      const nextRows = rows.map((row) => {
+        const updated = rewriteTxField(row, kind, oldName, newName);
+        if (updated !== row) monthChanged = true;
+        return updated;
+      });
+      if (monthChanged) {
+        memoryRemoteMonths.set(month, nextRows);
+        memChanged = true;
+      }
+    }
+    if (memChanged) {
+      memoryRemoteVersion += 1;
+      invalidateTxIndex();
+    }
+
     const queue = readQueue();
     let queueChanged = false;
     const nextQueue = queue.map((item) => {
@@ -519,6 +538,9 @@ export function createLedgerStore({
     catalogs[kind] = nextList;
     catalogs.recurringRules = catalogs.recurringRules.map((r) =>
       rewriteTxField(r, kind, oldName, nextName),
+    );
+    catalogs.quickTemplates = (catalogs.quickTemplates || []).map((t) =>
+      rewriteTxField(t, kind, oldName, nextName),
     );
     if (kind === 'expenseCategories') {
       const nextBudgets = cloneBudgetsMap(catalogs.budgets);
@@ -582,12 +604,19 @@ export function createLedgerStore({
       catalogs.recurringRules = catalogs.recurringRules.map((r) =>
         normalizeLedgerName(r.ledger) === name ? { ...r, ledger: MASTER_LEDGER_NAME } : r,
       );
+      catalogs.quickTemplates = (catalogs.quickTemplates || []).map((t) =>
+        normalizeLedgerName(t.ledger) === name ? { ...t, ledger: MASTER_LEDGER_NAME } : t,
+      );
       if (catalogs.budgets[name]) {
         const nextBudgets = cloneBudgetsMap(catalogs.budgets);
         delete nextBudgets[name];
         catalogs.budgets = nextBudgets;
       }
     } else if (kind === 'expenseCategories') {
+      const fallbackCat = catalogs.expenseCategories[0];
+      catalogs.quickTemplates = (catalogs.quickTemplates || []).map((t) =>
+        t.type !== TX_TYPE.income && t.category === name ? { ...t, category: fallbackCat } : t,
+      );
       const nextBudgets = cloneBudgetsMap(catalogs.budgets);
       for (const [ledgerKey, entry] of Object.entries(nextBudgets)) {
         for (const mSnap of Object.values(entry.months || {})) {
@@ -604,6 +633,16 @@ export function createLedgerStore({
         }
       }
       catalogs.budgets = nextBudgets;
+    } else if (kind === 'incomeCategories') {
+      const fallbackCat = catalogs.incomeCategories[0];
+      catalogs.quickTemplates = (catalogs.quickTemplates || []).map((t) =>
+        t.type === TX_TYPE.income && t.category === name ? { ...t, category: fallbackCat } : t,
+      );
+    } else if (kind === 'paymentMethods') {
+      const fallbackPay = catalogs.paymentMethods[0];
+      catalogs.quickTemplates = (catalogs.quickTemplates || []).map((t) =>
+        t.paymentMethod === name ? { ...t, paymentMethod: fallbackPay } : t,
+      );
     }
     if (
       (kind === 'expenseCategories' || kind === 'incomeCategories') &&
@@ -820,6 +859,11 @@ export function createLedgerStore({
     catalogs.recurringRules = catalogs.recurringRules.map((r) =>
       r.merchant === cleanOld ? { ...r, merchant: nextName } : r,
     );
+    catalogs.quickTemplates = (catalogs.quickTemplates || []).map((t) =>
+      t.merchant === cleanOld
+        ? { ...t, merchant: nextName, name: t.name === cleanOld ? nextName : t.name }
+        : t,
+    );
     catalogs.updatedAt = clock();
     catalogs.dirty = true;
     const saved = saveCatalogsState(catalogs);
@@ -941,6 +985,7 @@ export function createLedgerStore({
       cachedTxIndex.queueRaw === queueRaw &&
       cachedTxIndex.remoteRaw === remoteRaw &&
       cachedTxIndex.catalogsRaw === catalogsRaw &&
+      cachedTxIndex.memoryRemoteVersion === memoryRemoteVersion &&
       cachedTxIndex.refDate === resolvedRef
     ) {
       return cachedTxIndex;
@@ -982,6 +1027,7 @@ export function createLedgerStore({
       queueRaw,
       remoteRaw,
       catalogsRaw,
+      memoryRemoteVersion,
       refDate: resolvedRef,
       noteStatsByMerchant,
       tagSummary,
@@ -1104,8 +1150,8 @@ export function createLedgerStore({
     };
 
     const matchesScope = (tx) => {
-      if (!onlyUsedInCategory) return true;
       if (filterType && tx?.type !== filterType) return false;
+      if (!onlyUsedInCategory) return true;
       if (filterCategory && String(tx?.category || '').trim() !== filterCategory) return false;
       return true;
     };
@@ -1116,7 +1162,7 @@ export function createLedgerStore({
       }
     });
 
-    if (!onlyUsedInCategory) {
+    if (!onlyUsedInCategory && !filterType) {
       const ensureManualMerchant = (name, totalCount = 0, lastUsedAt = '') => {
         const clean = typeof name === 'string' ? name.trim() : '';
         if (!clean || hidden.has(clean) || stats.has(clean)) return;
@@ -1301,6 +1347,9 @@ export function createLedgerStore({
   const remoteMonthLru = [];
   const evictedYearsSet = new Set();
   const evictedMonthsSet = new Set();
+  const MAX_MEMORY_REMOTE_MONTHS = 120;
+  const memoryRemoteMonths = new Map();
+  let memoryRemoteVersion = 0;
 
   function touchRemoteMonth(month) {
     const mk = String(month || '');
@@ -1336,6 +1385,62 @@ export function createLedgerStore({
     return Object.prototype.hasOwnProperty.call(readRemoteCache(), mk);
   }
 
+  function readEffectiveRemoteCache() {
+    const persisted = readRemoteCache();
+    if (memoryRemoteMonths.size === 0) return persisted;
+    for (const [k, rows] of memoryRemoteMonths.entries()) {
+      if (!Object.prototype.hasOwnProperty.call(persisted, k)) {
+        persisted[k] = Array.isArray(rows) ? rows.slice() : rows;
+      }
+    }
+    return persisted;
+  }
+
+  function getEffectiveCachedMonths() {
+    const keys = new Set(getCachedMonths());
+    for (const k of memoryRemoteMonths.keys()) {
+      if (/^\d{4}-\d{2}$/.test(k)) keys.add(k);
+    }
+    return Array.from(keys);
+  }
+
+  function hasEffectiveCachedMonth(month) {
+    const mk = String(month || '');
+    if (!/^\d{4}-\d{2}$/.test(mk)) return false;
+    return hasCachedMonth(mk) || memoryRemoteMonths.has(mk);
+  }
+
+  function findInMemoryRemoteMonths(targetId) {
+    for (const rows of memoryRemoteMonths.values()) {
+      if (!Array.isArray(rows)) continue;
+      const hit = rows.find((row) => row && row.id === targetId);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  function removeFromMemoryRemoteMonths(targetId) {
+    let changed = false;
+    let preservedCreatedAt = '';
+    for (const [monthKey, rows] of memoryRemoteMonths.entries()) {
+      if (!Array.isArray(rows)) continue;
+      const hit = rows.find((row) => row && row.id === targetId);
+      if (hit && !preservedCreatedAt) {
+        preservedCreatedAt = String(hit.createdAt || '');
+      }
+      const filtered = rows.filter((row) => !row || row.id !== targetId);
+      if (filtered.length !== rows.length) {
+        memoryRemoteMonths.set(monthKey, filtered);
+        changed = true;
+      }
+    }
+    if (changed) {
+      memoryRemoteVersion += 1;
+      invalidateTxIndex();
+    }
+    return { changed, preservedCreatedAt };
+  }
+
   function writeRemoteCache(cache, keepMonths = []) {
     cachedRemoteRaw = null;
     cachedRemoteObj = null;
@@ -1349,9 +1454,20 @@ export function createLedgerStore({
       lruMonths: remoteMonthLru,
     });
     for (const k of prevKeys) {
-      if (!Object.prototype.hasOwnProperty.call(pruned, k)) {
+      if (Object.prototype.hasOwnProperty.call(pruned, k)) {
+        if (memoryRemoteMonths.delete(k)) {
+          memoryRemoteVersion += 1;
+        }
+      } else {
         evictedYearsSet.add(k.slice(0, 4));
         evictedMonthsSet.add(k);
+        memoryRemoteMonths.delete(k);
+        memoryRemoteMonths.set(k, Array.isArray(cache[k]) ? cache[k].slice() : []);
+        while (memoryRemoteMonths.size > MAX_MEMORY_REMOTE_MONTHS) {
+          const oldestKey = memoryRemoteMonths.keys().next().value;
+          memoryRemoteMonths.delete(oldestKey);
+        }
+        memoryRemoteVersion += 1;
       }
     }
     writeJson(storage, STORAGE_KEYS.remoteCache, pruned);
@@ -1475,7 +1591,7 @@ export function createLedgerStore({
     }
 
     const cache = readRemoteCache();
-    const cached = findInRemoteCache(cache, targetId);
+    const cached = findInRemoteCache(cache, targetId) || findInMemoryRemoteMonths(targetId);
     if (!cached) {
       throw new Error('找不到該筆記帳紀錄');
     }
@@ -1758,7 +1874,7 @@ export function createLedgerStore({
     for (const item of queue) {
       if (item && item.id) existingIds.add(item.id);
     }
-    const cache = readRemoteCache();
+    const cache = readEffectiveRemoteCache();
     for (const rows of Object.values(cache)) {
       if (!Array.isArray(rows)) continue;
       for (const row of rows) {
@@ -1831,7 +1947,7 @@ export function createLedgerStore({
     }
 
     const cache = readRemoteCache();
-    const cached = findInRemoteCache(cache, targetId);
+    const cached = findInRemoteCache(cache, targetId) || findInMemoryRemoteMonths(targetId);
     if (!cached) {
       return { coalesced: 'noop', id: targetId };
     }
@@ -1883,6 +1999,7 @@ export function createLedgerStore({
       throw new Error('缺少記帳紀錄 ID');
     }
     const valid = validateTransactionFields(updatedTx, { allowEmptyMerchant: true });
+    removeFromMemoryRemoteMonths(id);
     const cache = readRemoteCache();
     const normalized = upsertInRemoteCache(cache, { ...updatedTx, id, ...valid });
     writeRemoteCache(cache);
@@ -1892,10 +2009,13 @@ export function createLedgerStore({
   function deleteRemoteTransaction(id) {
     const targetId = String(id || '').trim();
     if (!targetId) return;
+    const memRes = removeFromMemoryRemoteMonths(targetId);
     const cache = readRemoteCache();
     const { changed } = removeFromRemoteCache(cache, targetId);
     if (changed) {
       writeRemoteCache(cache);
+      recordSkippedRecurringId(targetId);
+    } else if (memRes.changed) {
       recordSkippedRecurringId(targetId);
     }
   }
@@ -1949,6 +2069,7 @@ export function createLedgerStore({
         continue;
       }
 
+      removeFromMemoryRemoteMonths(item.id);
       if (item.op === QUEUE_OP.delete) {
         const { changed } = removeFromRemoteCache(cache, item.id);
         if (changed) cacheChanged = true;
@@ -2478,6 +2599,8 @@ export function createLedgerStore({
     consumeEvictedMonths,
     getCachedMonths,
     hasCachedMonth,
+    getEffectiveCachedMonths,
+    hasEffectiveCachedMonth,
     getMonthView,
     getYearView,
     getDateRangeView,
