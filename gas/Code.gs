@@ -461,11 +461,15 @@ function doPost(e) {
     const rowsToAppend = [];
     const insertedIds = [];
     const duplicateIds = [];
+    const resolvedCategories = {};
+    var merchantCategoryIndex = null;
 
     for (var i = 0; i < items.length; i++) {
       const tx = items[i] || {};
-      const id = String(tx.id || '').trim();
-      if (!id) continue;
+      var id = String(tx.id || '').trim();
+      if (!id) {
+        id = generateAutoTransactionId_(tz, i);
+      }
 
       if (existingIds[id]) {
         duplicateIds.push(id);
@@ -475,9 +479,40 @@ function doPost(e) {
       const amount = parseNonNegativeAmount_(tx.amount);
       if (amount < 0) continue;
 
+      const resolvedTx = {
+        id: id,
+        date: normalizeTransactionDate_(tx.date, tz),
+        type: tx.type === '收入' ? '收入' : '支出',
+        category: String(tx.category || '').trim(),
+        paymentMethod: String(tx.paymentMethod || '').trim() || '現金',
+        note: String(tx.note || '').trim(),
+        merchant: String(tx.merchant || '').trim(),
+        ledger: tx.ledger,
+      };
+
+      const wantAutoCat =
+        !resolvedTx.category || resolvedTx.category.toLowerCase() === 'auto';
+      if (wantAutoCat) {
+        if (!merchantCategoryIndex) {
+          merchantCategoryIndex = buildRecentMerchantCategoryIndex_(sheet);
+        }
+        const autoRes = resolveAutoCategoryForMerchant_(
+          merchantCategoryIndex,
+          resolvedTx.merchant,
+          resolvedTx.type,
+        );
+        resolvedTx.category = autoRes.category;
+        resolvedCategories[id] = autoRes.category;
+        if (!autoRes.matched) {
+          resolvedTx.note = appendNoteTagIfMissing_(resolvedTx.note, '#待分類');
+        }
+      }
+
       existingIds[id] = true;
       insertedIds.push(id);
-      rowsToAppend.push([sanitizeCell_(id)].concat(buildTransactionRowCells_(tx, amount, syncTime)));
+      rowsToAppend.push(
+        [sanitizeCell_(id)].concat(buildTransactionRowCells_(resolvedTx, amount, syncTime)),
+      );
     }
 
     if (rowsToAppend.length > 0) {
@@ -490,6 +525,7 @@ function doPost(e) {
       ok: true,
       insertedIds: insertedIds,
       duplicateIds: duplicateIds,
+      resolvedCategories: resolvedCategories,
       syncTime: syncTime,
     });
   } catch (err) {
@@ -503,9 +539,91 @@ function doPost(e) {
   }
 }
 
+function generateAutoTransactionId_(tz, index) {
+  const stamp = Utilities.formatDate(new Date(), tz || 'Asia/Taipei', 'yyyyMMddHHmmss');
+  const rand = Math.floor(1000 + Math.random() * 9000);
+  return 'ap_' + stamp + '_' + String(index || 0) + '_' + String(rand);
+}
+
+function normalizeTransactionDate_(rawDate, tz) {
+  const clean = String(rawDate || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) return clean;
+  return Utilities.formatDate(new Date(), tz || 'Asia/Taipei', 'yyyy-MM-dd');
+}
+
+function appendNoteTagIfMissing_(note, tag) {
+  const cleanNote = String(note || '').trim();
+  const cleanTag = String(tag || '').trim();
+  if (!cleanTag) return cleanNote.slice(0, 200);
+  if (cleanNote.indexOf(cleanTag) !== -1) return cleanNote.slice(0, 200);
+  if (!cleanNote) return cleanTag;
+  const maxPrefix = Math.max(0, 200 - cleanTag.length - 1);
+  return (cleanNote.slice(0, maxPrefix).trim() + ' ' + cleanTag).trim();
+}
+
+function buildRecentMerchantCategoryIndex_(sheet) {
+  const index = {
+    支出: { exactMap: {}, entries: [] },
+    收入: { exactMap: {}, entries: [] },
+  };
+  const lastRow = sheet.getLastRow();
+  if (lastRow <= 1) return index;
+  const startRow = Math.max(2, lastRow - 1999);
+  const numRows = lastRow - startRow + 1;
+  // Columns C..I (3..9): 類型, 分類, 金額, 付款方式, 備註, 同步時間, 店家／對象
+  const values = sheet.getRange(startRow, 3, numRows, 7).getValues();
+  for (var i = values.length - 1; i >= 0; i--) {
+    const row = values[i];
+    const rowType = normalizeCellValue_(row[0]) === '收入' ? '收入' : '支出';
+    const rowCat = normalizeCellValue_(row[1]);
+    const rowNote = normalizeCellValue_(row[4]);
+    const rowMerchant = normalizeCellValue_(row[6]);
+    if (!rowMerchant || !rowCat) continue;
+    if (rowNote.indexOf('#待分類') !== -1) continue;
+    const key = rowMerchant.toLowerCase();
+    const bucket = index[rowType];
+    if (!bucket.exactMap[key]) {
+      bucket.exactMap[key] = rowCat;
+      bucket.entries.push({ key: key, category: rowCat });
+    }
+  }
+  return index;
+}
+
+function resolveAutoCategoryForMerchant_(index, merchant, txType) {
+  const safeType = txType === '收入' ? '收入' : '支出';
+  const fallback = safeType === '收入' ? '其他' : '固定與其他';
+  const norm = String(merchant || '').trim().toLowerCase();
+  const bucket = index && index[safeType];
+  if (!norm || !bucket) {
+    return { category: fallback, matched: false };
+  }
+  if (bucket.exactMap[norm]) {
+    return { category: bucket.exactMap[norm], matched: true };
+  }
+  if (norm.length >= 2) {
+    for (var i = 0; i < bucket.entries.length; i++) {
+      const entry = bucket.entries[i];
+      if (entry.key.length < 2) continue;
+      if (norm.indexOf(entry.key) !== -1 || entry.key.indexOf(norm) !== -1) {
+        return { category: entry.category, matched: true };
+      }
+    }
+  }
+  return { category: fallback, matched: false };
+}
+
 function parseNonNegativeAmount_(value) {
   if (value === '' || value === null || value === undefined) return -1;
-  const n = Number(value);
+  var raw = value;
+  if (typeof raw === 'string') {
+    raw = raw
+      .replace(/^\s*(?:NT\$|TWD|NTD|\$|¥|￥)\s*/i, '')
+      .replace(/,/g, '')
+      .trim();
+    if (!raw) return -1;
+  }
+  const n = Number(raw);
   if (!Number.isFinite(n)) return -1;
   const rounded = Math.round(n);
   return rounded >= 0 ? rounded : -1;

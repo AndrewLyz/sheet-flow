@@ -870,8 +870,13 @@
 
               <section class="inset-group shortcut-guide-group" aria-label="iOS 捷徑與 Apple Pay 自動化">
                 <div class="settings-row">
-                  <span class="settings-label">iOS 捷徑與 Apple Pay 自動化</span>
-                  <p class="export-footnote">於 iPhone「捷徑 → 自動化 → 交易」選擇「打開 URL」，帶入金額與店家即可開啟已預填的記帳畫面（仍須手動點 ✓ 確認儲存）。</p>
+                  <span class="settings-label">Apple Pay 背景自動記帳（免確認）</span>
+                  <p class="export-footnote">於 iPhone「捷徑 → 自動化 → 交易 → 立即執行」新增「取得 URL 的內容」，URL 填你的 GAS 網址、方法選 <strong>POST</strong>、標頭加 <code>Content-Type: text/plain;charset=utf-8</code>、要求內文選「檔案」並貼入下方 JSON（只需將 <code>[金額]</code>、<code>[商家]</code> 換成捷徑輸入）。GAS 會自動補 ID／日期、清洗 <code>NT$</code> 金額並依歷史店家猜分類（猜不到會自動加 <code>#待分類</code>）。</p>
+                  <pre id="shortcut-json-preview" class="shortcut-url-code shortcut-json-code"></pre>
+                  <button type="button" id="copy-shortcut-json-btn" class="ios-secondary-btn export-btn">複製自動記帳 JSON 範本</button>
+
+                  <span class="settings-label shortcut-sub-label">或改用「刷完跳出確認」預填網址</span>
+                  <p class="export-footnote">若希望每次刷卡都先確認分類再儲存，可改用「打開 URL」並帶入下方網址（仍須手動點 ✓ 確認）。</p>
                   <code id="shortcut-url-preview" class="shortcut-url-code"></code>
                   <button type="button" id="copy-shortcut-url-btn" class="ios-secondary-btn export-btn">複製 Apple Pay 捷徑範本網址</button>
                 </div>
@@ -889,7 +894,7 @@
               </section>
 
               <div class="version-footer">
-                <p id="app-version" class="app-version">SheetFlow v0.16.1.0</p>
+                <p id="app-version" class="app-version">SheetFlow v0.16.2.0</p>
                 <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
               </div>
             </div>

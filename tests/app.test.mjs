@@ -8774,6 +8774,82 @@ test('v0.16.1.0 (P5b): extracted syncCoordinator, queueView, templatesView, and 
   assert.ok(tplList.children.every((r) => r.children.some((c) => c.className.includes('quick-tpl-drag-handle'))));
 });
 
+test('v0.16.2.0 (Apple Pay auto-record): buildShortcutAutoPostTemplate and GAS auto-ID/date/amount/category logic', async () => {
+  const vm = await import('node:vm');
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const { buildShortcutAutoPostTemplate } = await import('../src/domain.js');
+
+  // 1. Frontend JSON template uses placeholder token and normalizes ledger
+  const tplRaw = buildShortcutAutoPostTemplate({ ledger: '旅遊帳本', paymentMethod: '信用卡' });
+  const tplObj = JSON.parse(tplRaw);
+  assert.equal(tplObj.token, '貼上你的 GAS 密鑰');
+  assert.equal(tplObj.transaction.category, 'auto');
+  assert.equal(tplObj.transaction.amount, '[金額]');
+  assert.equal(tplObj.transaction.merchant, '[商家]');
+  assert.equal(tplObj.transaction.paymentMethod, '信用卡');
+  assert.equal(tplObj.transaction.ledger, '旅遊帳本');
+
+  // 2. Evaluate gas/Code.gs helper functions in isolated vm sandbox
+  const gsPath = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../gas/Code.gs');
+  const gsCode = fs.readFileSync(gsPath, 'utf8');
+  const sandbox = {
+    Utilities: {
+      formatDate: (_d, _tz, fmt) => (fmt === 'yyyy-MM-dd' ? '2026-12-26' : '20261226103000'),
+      newBlob: (s) => ({ getBytes: () => Buffer.from(String(s), 'utf8') }),
+    },
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(gsCode, sandbox);
+
+  // parseNonNegativeAmount_ cleans NT$, $, TWD, commas, whitespace, and rejects negatives/NaN
+  assert.equal(sandbox.parseNonNegativeAmount_(120), 120);
+  assert.equal(sandbox.parseNonNegativeAmount_('NT$ 1,250'), 1250);
+  assert.equal(sandbox.parseNonNegativeAmount_('$350.4'), 350);
+  assert.equal(sandbox.parseNonNegativeAmount_('TWD 89.6'), 90);
+  assert.equal(sandbox.parseNonNegativeAmount_('0'), 0);
+  assert.equal(sandbox.parseNonNegativeAmount_('-50'), -1);
+  assert.equal(sandbox.parseNonNegativeAmount_('NT$ '), -1);
+  assert.equal(sandbox.parseNonNegativeAmount_('abc'), -1);
+
+  // generateAutoTransactionId_ & normalizeTransactionDate_
+  const autoId = sandbox.generateAutoTransactionId_('Asia/Taipei', 2);
+  assert.match(autoId, /^ap_20261226103000_2_\d{4}$/);
+  assert.equal(sandbox.normalizeTransactionDate_('', 'Asia/Taipei'), '2026-12-26');
+  assert.equal(sandbox.normalizeTransactionDate_('2026-11-05', 'Asia/Taipei'), '2026-11-05');
+
+  // appendNoteTagIfMissing_ avoids duplicates and respects 200-char limit
+  assert.equal(sandbox.appendNoteTagIfMissing_('', '#待分類'), '#待分類');
+  assert.equal(sandbox.appendNoteTagIfMissing_('早餐 #待分類', '#待分類'), '早餐 #待分類');
+  const longTagged = sandbox.appendNoteTagIfMissing_('備'.repeat(210), '#待分類');
+  assert.ok(longTagged.length <= 200 && longTagged.endsWith('#待分類'));
+
+  // Historical merchant category lookup: exact match, substring match, skips #待分類 rows, fallback on unknown
+  const fakeRows = [
+    ['支出', '交通', 30, '儲值卡', '', '2026-12-01', '台北捷運'],
+    ['支出', '飲食', 120, '信用卡', '', '2026-12-10', 'STARBUCKS'],
+    ['支出', '飲食', 65, '信用卡', '', '2026-12-15', '7-ELEVEN'],
+    ['支出', '固定與其他', 90, '信用卡', '#待分類', '2026-12-20', '7-ELEVEN'],
+  ];
+  const fakeSheet = {
+    getLastRow: () => fakeRows.length + 1,
+    getRange: (_r, _c, _nr, _nc) => ({ getValues: () => fakeRows }),
+  };
+  const idx = sandbox.buildRecentMerchantCategoryIndex_(fakeSheet);
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(sandbox.resolveAutoCategoryForMerchant_(idx, '7-ELEVEN', '支出'))),
+    { category: '飲食', matched: true },
+  );
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(sandbox.resolveAutoCategoryForMerchant_(idx, 'STARBUCKS COFFEE 忠孝店', '支出'))),
+    { category: '飲食', matched: true },
+  );
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(sandbox.resolveAutoCategoryForMerchant_(idx, '未知新商家', '支出'))),
+    { category: '固定與其他', matched: false },
+  );
+});
+
 
 
 

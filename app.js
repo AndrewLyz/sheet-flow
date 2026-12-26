@@ -107,7 +107,7 @@ export {
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.16.1.0';
+export const APP_VERSION = '0.16.2.0';
 import {
   MASKED_AMOUNT,
   EXPENSE_CATEGORIES,
@@ -132,6 +132,7 @@ import {
   resolveBatchSelectionMeta,
   parseDeepLinkParams,
   buildInstallmentPayloads,
+  buildShortcutAutoPostTemplate,
   formatCurrency,
   resolveYearMonth,
   shiftYearMonth,
@@ -192,6 +193,7 @@ export {
   resolveBatchSelectionMeta,
   parseDeepLinkParams,
   buildInstallmentPayloads,
+  buildShortcutAutoPostTemplate,
   formatCurrency,
   resolveYearMonth,
   shiftYearMonth,
@@ -968,6 +970,8 @@ function initBrowserApp() {
     installmentError: document.getElementById('installment-error'),
     installmentCancelBtn: document.getElementById('installment-cancel-btn'),
     installmentApplyBtn: document.getElementById('installment-apply-btn'),
+    shortcutJsonPreview: document.getElementById('shortcut-json-preview'),
+    copyShortcutJsonBtn: document.getElementById('copy-shortcut-json-btn'),
     shortcutUrlPreview: document.getElementById('shortcut-url-preview'),
     copyShortcutUrlBtn: document.getElementById('copy-shortcut-url-btn'),
     exportCsvMonthBtn: document.getElementById('export-csv-month-btn'),
@@ -4085,6 +4089,36 @@ function initBrowserApp() {
     }
     const base = `${window.location.origin}${window.location.pathname}`;
     return `${base}?action=add&amount=[金額]&merchant=[店家]&payment=信用卡`;
+  }
+
+  function syncShortcutJsonPreview() {
+    if (!els.shortcutJsonPreview) return;
+    els.shortcutJsonPreview.textContent = buildShortcutAutoPostTemplate({
+      ledger: state.activeLedger,
+      paymentMethod: '信用卡',
+    });
+  }
+
+  syncShortcutJsonPreview();
+  if (els.copyShortcutJsonBtn) {
+    els.copyShortcutJsonBtn.addEventListener('click', async () => {
+      syncShortcutJsonPreview();
+      const tplJson = buildShortcutAutoPostTemplate({
+        ledger: state.activeLedger,
+        paymentMethod: '信用卡',
+      });
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          await navigator.clipboard.writeText(tplJson);
+        } else {
+          throw new Error('no clipboard');
+        }
+        triggerHaptic('success');
+        showToast('已複製自動記帳 JSON 範本');
+      } catch {
+        showToast('請長按上方 JSON 範本手動複製');
+      }
+    });
   }
 
   if (els.shortcutUrlPreview) {

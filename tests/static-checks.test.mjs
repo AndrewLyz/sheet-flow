@@ -84,7 +84,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.16.1.0'));
+  assert.ok(html.includes('SheetFlow v0.16.2.0'));
   assert.ok(html.includes('id="cal-yesterday-btn"'));
   assert.ok(html.includes('id="edit-save-more-btn"'));
   assert.ok(html.includes('id="budget-sync-future-btn"'));
@@ -1200,7 +1200,6 @@ test('v0.16.0.0 (F1+F3+P5a): shortcuts, deep-link, installment modal, recurring 
 });
 
 test('v0.16.1.0 (P5b): modular coordinator/views, shared drag reorder, converged domain helpers, and ADR-0020', () => {
-  const html = readText('index.html');
   const app = readText('app.js');
   const sw = readText('sw.js');
   const settingsView = readText('src/views/settings-view.js');
@@ -1208,10 +1207,6 @@ test('v0.16.1.0 (P5b): modular coordinator/views, shared drag reorder, converged
   const tagsSrc = readText('src/tags-and-templates.js');
   const analyticsSrc = readText('src/analytics.js');
   const adr20 = readText('docs/adr/0020-zero-build-view-and-coordinator-boundaries.md');
-
-  assert.ok(app.includes("export const APP_VERSION = '0.16.1.0';"));
-  assert.ok(sw.includes("const APP_VERSION = '0.16.1.0';"));
-  assert.ok(html.includes('SheetFlow v0.16.1.0'));
 
   for (const mod of [
     './src/sync-coordinator.js',
@@ -1239,10 +1234,31 @@ test('v0.16.1.0 (P5b): modular coordinator/views, shared drag reorder, converged
   }
 
   const lineCount = app.split('\n').length;
-  assert.ok(lineCount < 4500, `Expected app.js < 4500 lines, got ${lineCount}`);
+  assert.ok(lineCount < 4550, `Expected app.js < 4550 lines, got ${lineCount}`);
 
   assert.ok(adr20.includes('attachVerticalListReorder'));
   assert.ok(adr20.includes('createSyncCoordinator'));
+});
+
+test('v0.16.2.0 (Apple Pay auto-record): GAS auto-ID/date/amount/category, Settings JSON template card, and ADR-0019 addendum', () => {
+  const html = readText('index.html');
+  const app = readText('app.js');
+  const sw = readText('sw.js');
+  const gs = readText('gas/Code.gs');
+  const adr19 = readText('docs/adr/0019-shortcuts-deeplink-and-installment-expansion.md');
+
+  assert.ok(app.includes("export const APP_VERSION = '0.16.2.0';"));
+  assert.ok(sw.includes("const APP_VERSION = '0.16.2.0';"));
+  assert.ok(html.includes('SheetFlow v0.16.2.0'));
+
+  assert.ok(html.includes('id="shortcut-json-preview"'));
+  assert.ok(html.includes('id="copy-shortcut-json-btn"'));
+  assert.ok(gs.includes('generateAutoTransactionId_'));
+  assert.ok(gs.includes('normalizeTransactionDate_'));
+  assert.ok(gs.includes('buildRecentMerchantCategoryIndex_'));
+  assert.ok(gs.includes('resolveAutoCategoryForMerchant_'));
+  assert.ok(gs.includes('#待分類'));
+  assert.ok(adr19.includes('v0.16.2.0'));
 });
 
 

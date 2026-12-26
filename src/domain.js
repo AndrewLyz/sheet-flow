@@ -2028,5 +2028,32 @@ export function buildInstallmentPayloads(baseDraft, { periods, startDate } = {})
 }
 
 /**
+ * 產生 iOS「捷徑 → Apple Pay 交易自動化」背景直寫 GAS 的 JSON 範本。
+ * 故意保留密鑰佔位符，不於 UI 或複製內容中明文暴露本機儲存的密鑰。
+ */
+export function buildShortcutAutoPostTemplate({
+  ledger = MASTER_LEDGER_NAME,
+  paymentMethod = '信用卡',
+} = {}) {
+  const safeLedger = normalizeLedgerName(ledger);
+  const safePay = String(paymentMethod || '').trim() || '信用卡';
+  return JSON.stringify(
+    {
+      token: '貼上你的 GAS 密鑰',
+      transaction: {
+        type: TX_TYPE.expense,
+        category: 'auto',
+        amount: '[金額]',
+        paymentMethod: safePay,
+        merchant: '[商家]',
+        ledger: safeLedger,
+      },
+    },
+    null,
+    2,
+  );
+}
+
+/**
  * 帳本狀態、BYOC 設定與本機離線佇列管理模組。
  */

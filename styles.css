@@ -7589,6 +7589,17 @@ html[data-theme="glass-flat"] .k-btn.is-submit.is-long-press {
   margin-top: 4px;
 }
 
+.shortcut-json-code {
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-x: auto;
+}
+
+.shortcut-sub-label {
+  display: block;
+  margin-top: 14px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
