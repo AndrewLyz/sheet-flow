@@ -33,3 +33,11 @@ status: accepted
 - **GAS 快取版本快照防毒化與分塊安全**：`readTransactionsByDatePrefix_` 與 `readSettingsCatalogs_` 於掃描工作表前先快照快取版本（`verBefore`），寫回快取前確認版本未推進才落盤，防止併發 `doPost` 期間將舊快照寫入新版快取；`splitUtf8Chunks_` 避開 UTF-16 High Surrogate（`0xD800–0xDBFF`）防止 Emoji 跨分塊損毀；批次刪除改合併連續列呼叫 `deleteRows`，並於 `finally` 補上快取版本推進。
 - **`Settings` CAS 樂觀鎖與 50,000 字元上限**：`saveSettings` 帶入上次同步的 `baseUpdatedAt`，若雲端 `updatedAt` 更新則回傳 `SETTINGS_CONFLICT` 並帶回最新設定供前端自動載入；前後端同步套用常用店家／歷史備註數量上限，並於 GAS 寫入前先驗證每格 JSON 長度 `<= 49,500` 字元（超限回傳 `SETTINGS_CELL_LIMIT` 而非留下半套寫入）。
 
+---
+
+## v0.16.4.0 修訂補充（`syncPending` 內建跨分頁互斥鎖與 `storage` 記憶體快取失效）
+
+- **跨分頁互斥鎖下沉至 `syncPending()`**：原先由 `sync-coordinator.js` 外層把關跨分頁鎖，導致直接呼叫 `syncPending()` 或手動觸發 `triggerFullSync()` 時仍可能與另一分頁併發補傳。現改由 `sync.js` 在 `syncPending()` 取得並於 `finally` 釋放跨分頁鎖；若遭其他分頁持有鎖，則立即回傳 `{ ok: true, skipped: true, lockedByOtherTab: true, syncedCount: 0 }`（不發起重複網路請求），由 `sync-coordinator.js` 排程一次 2 秒後輕量重檢（若對方已清空佇列即零請求結束，若對方中途關閉則自動接手）。
+- **外部 `storage` 事件失效本機記憶體快取**：`store.js` 新增 `invalidateMemoryCache()`，於收到同源其他分頁觸發的 `window.storage` 事件時立即清空 `memoryRemoteMonths` 與唯讀月視圖快取，確保多視窗／多分頁畫面與待同步狀態保持一致。
+
+

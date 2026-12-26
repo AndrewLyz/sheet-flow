@@ -8613,33 +8613,8 @@ test('v0.16.1.0 (P5b): extracted syncCoordinator, queueView, templatesView, and 
     },
   });
   try {
-    let called = false;
-    Object.defineProperty(globalThis, 'navigator', {
-      configurable: true,
-      value: {
-        onLine: true,
-        locks: {
-          request: async (_name, _opts, cb) => cb(null),
-        },
-      },
-    });
-    const skippedRes = await syncCoord.withCrossTabSyncLock(async () => {
-      called = true;
-      return { ok: true, skipped: false };
-    });
-    assert.deepEqual(skippedRes, { ok: true, skipped: true });
-    assert.equal(called, false);
-
-    Object.defineProperty(globalThis, 'navigator', {
-      configurable: true,
-      value: { onLine: true },
-    });
-    const fallbackRes = await syncCoord.withCrossTabSyncLock(async () => {
-      called = true;
-      return { ok: true, ran: true };
-    });
-    assert.deepEqual(fallbackRes, { ok: true, ran: true });
-    assert.equal(called, true);
+    const bgRes = await syncCoord.runBackgroundSync();
+    assert.equal(bgRes.ok, true);
   } finally {
     if (origNavDesc) Object.defineProperty(globalThis, 'navigator', origNavDesc);
     else delete globalThis.navigator;
@@ -9022,6 +8997,148 @@ test('v0.16.3.0 (P1+P2+U1): SWR txVer pull, GAS cache/dedupe/INVALID_AMOUNT, and
   triageBtn.click();
   assert.equal(triageTriggered, true);
 });
+
+test('v0.16.4.0 (P4+P5+F3+U4): periodView cache, invalidateMemoryCache, syncPending cross-tab lock, ledger quick filter, and search auto-blur', async () => {
+  // 1. P4 + P5: getMonthView memoization and invalidateMemoryCache
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage });
+  store.addTransaction({
+    date: '2026-12-26',
+    type: '支出',
+    merchant: '全家',
+    category: '飲食',
+    amount: 120,
+    paymentMethod: 'Apple Pay',
+    note: '#待分類',
+  });
+  store.addTransaction({
+    date: '2026-12-26',
+    type: '收入',
+    merchant: '公司',
+    category: '薪資',
+    amount: 50000,
+    paymentMethod: '銀行轉帳',
+    note: '',
+  });
+  const view1 = store.getMonthView('2026-12', MASTER_LEDGER_NAME);
+  const view2 = store.getMonthView('2026-12', MASTER_LEDGER_NAME);
+  assert.equal(view1, view2, 'Repeated getMonthView with unchanged storage must reuse cached view');
+
+  store.invalidateMemoryCache();
+  const view3 = store.getMonthView('2026-12', MASTER_LEDGER_NAME);
+  assert.notEqual(view1, view3, 'invalidateMemoryCache must clear periodViewCache');
+
+  // 2. P5: syncPending cross-tab lock returns lockedByOtherTab when lock unavailable
+  store.saveConfig({
+    gasUrl: 'https://script.google.com/macros/s/AKfycbLockTest123/exec',
+    token: 'lock-token-123',
+  });
+  const prevNavigator = globalThis.navigator;
+  let fetchCalled = false;
+  try {
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {
+        onLine: true,
+        locks: {
+          request: async (_name, _opts, cb) => cb(null),
+        },
+      },
+    });
+    const engine = createSyncEngine({
+      store,
+      fetchImpl: async () => {
+        fetchCalled = true;
+        return { ok: true, json: async () => ({ ok: true }) };
+      },
+    });
+    const lockRes = await engine.syncPending();
+    assert.equal(lockRes.ok, true);
+    assert.equal(lockRes.skipped, true);
+    assert.equal(lockRes.lockedByOtherTab, true);
+    assert.equal(fetchCalled, false, 'Must not call fetch when another tab holds sync lock');
+  } finally {
+    if (prevNavigator === undefined) {
+      delete globalThis.navigator;
+    } else {
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: prevNavigator,
+      });
+    }
+  }
+
+  // 3. F3: ledgerView.renderQuickFilterBar builds chips, filters rows, and formats subtotal
+  const { createLedgerView } = await import('../src/views/ledger-view.js');
+  const filterBarEl = createMockDomElement('div');
+  const countEl = createMockDomElement('span');
+  const batchToggleEl = createMockDomElement('button');
+  let renderAllCalls = 0;
+  const fState = {
+    activeTab: 'ledger',
+    activeLedger: MASTER_LEDGER_NAME,
+    selectedMonth: '2026-12',
+    ledgerQuickFilter: null,
+    batchMode: false,
+    batchSelectedIds: new Set(),
+    privacy: { hideExpense: false, hideIncome: false },
+  };
+  const ledgerView = createLedgerView({
+    store,
+    state: fState,
+    els: {
+      ledgerQuickFilterBar: filterBarEl,
+      recordsCount: countEl,
+      ledgerBatchToggleBtn: batchToggleEl,
+    },
+    helpers: {
+      createEl: createMockDomElement,
+      createCategoryBadgeEl: () => createMockDomElement('span'),
+      formatExpenseAmount: (a) => `NT$ ${a}`,
+      formatIncomeAmount: (a) => `NT$ ${a}`,
+      formatTxSignedAmount: (t) => `${t.type === '收入' ? '+' : '-'}NT$ ${t.amount}`,
+      formatTxRawAmount: (_t, a) => `NT$ ${a}`,
+    },
+    actions: {
+      closeLedgerPopover: () => {},
+      openSettingsSheet: () => {},
+      resetAnalyticsSelections: () => {},
+      renderAll: () => {
+        renderAllCalls += 1;
+      },
+      runBackgroundSync: async () => {},
+      openDuplicateSheet: () => {},
+      confirmAndDeleteTransaction: async () => {},
+      openEditSheet: () => {},
+      openConfirmDialog: async () => true,
+      flushPendingDeleteNow: () => {},
+      openUntaggedTriage: () => {},
+      showToast: () => {},
+    },
+  });
+  const monthView = store.getMonthView('2026-12', MASTER_LEDGER_NAME);
+  const allRows = ledgerView.renderQuickFilterBar(monthView);
+  assert.equal(allRows.length, 2);
+  assert.equal(filterBarEl.hidden, false);
+  const chipLabels = filterBarEl.children.map((c) => c.textContent);
+  assert.deepEqual(chipLabels.slice(0, 4), ['全部', '支出', '收入', '#待分類']);
+
+  // Click #待分類 chip
+  filterBarEl.children[3].click();
+  assert.equal(renderAllCalls, 1);
+  assert.deepEqual(fState.ledgerQuickFilter, { kind: 'tag', value: '#待分類' });
+  const taggedRows = ledgerView.renderQuickFilterBar(monthView);
+  assert.equal(taggedRows.length, 1);
+  ledgerView.updateRecordsCountLabel(monthView, taggedRows);
+  assert.equal(countEl.textContent, '篩選 1 筆 · NT$ 120');
+
+  // Empty month hides quick filter bar and resets state
+  const emptyRows = ledgerView.renderQuickFilterBar({ transactions: [] });
+  assert.equal(emptyRows.length, 0);
+  assert.equal(filterBarEl.hidden, true);
+  assert.equal(fState.ledgerQuickFilter, null);
+});
+
 
 
 

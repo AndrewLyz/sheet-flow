@@ -71,3 +71,8 @@ _Avoid_：Allowance、Quota、Spending Cap
 **Note Tag（備註標籤）**：
 附掛於 **Transaction（記帳紀錄）** 備註文字中的 `#標籤`（例如 `#報帳`、`#代墊`、`#已報帳`、`#已結清`、`#旅遊`、`#聚餐`），用於跨分類與跨 **Ledger（帳本）** 標記專案、報帳或代墊狀態；支援依標籤篩選彙總，並可對符合標籤之紀錄批次替換或移除標籤，以及選擇性同步建立對應之收入 **Transaction（記帳紀錄）** 完成結清。
 _Avoid_：Category、Hashtag、Label
+
+**Ledger Quick Filter（明細頁快速篩選）**：
+位於明細頁清單上方的暫時性單選篩選條件（涵蓋「全部」、「支出」、「收入」以及當月動態出現的 **Note Tag（備註標籤）** 與常用 **Payment Method（付款方式）**）；僅篩選目前 **Ledger Month（帳務月份）** 與 **Ledger（帳本）** 底下顯示的明細與多選對象，不改動頁面上方的整月收支結餘摘要，並於切換月份或帳本時自動重設為「全部」。
+_Avoid_：Global Search、Saved View、Filter Preset
+

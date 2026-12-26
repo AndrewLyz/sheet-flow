@@ -84,7 +84,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.16.3.0'));
+  assert.ok(html.includes('SheetFlow v0.16.4.0'));
   assert.ok(html.includes('id="cal-yesterday-btn"'));
   assert.ok(html.includes('id="edit-save-more-btn"'));
   assert.ok(html.includes('id="budget-sync-future-btn"'));
@@ -1193,7 +1193,7 @@ test('v0.16.0.0 (F1+F3+P5a): shortcuts, deep-link, installment modal, recurring 
   assert.equal(html.includes('id="sw-update-banner"'), false);
   assert.equal(css.includes('.sw-update-banner'), false);
 
-  assert.ok(syncCoord.includes('navigator.locks'));
+  assert.ok(readText('src/sync.js').includes('navigator.locks'));
   assert.ok(app.includes('openQuickAddFromParams'));
   assert.ok(storeSrc.includes('addTransactionsBatch'));
   assert.ok(storeSrc.includes('persistJson'));
@@ -1266,10 +1266,6 @@ test('v0.16.3.0 (P1+P2+U1+U2): SWR txVer pull, GAS cache/dedupe/INVALID_AMOUNT, 
   const editorSrc = readText('src/views/editor-view.js');
   const adr19 = readText('docs/adr/0019-shortcuts-deeplink-and-installment-expansion.md');
 
-  assert.ok(app.includes("export const APP_VERSION = '0.16.3.0';"));
-  assert.ok(sw.includes("const APP_VERSION = '0.16.3.0';"));
-  assert.ok(html.includes('SheetFlow v0.16.3.0'));
-
   assert.ok(gs.includes("action === 'version'"));
   assert.ok(gs.includes('getCachedMerchantCategoryIndex_'));
   assert.ok(gs.includes('AUTO_RECORD_DEDUPE_TTL_SECONDS'));
@@ -1286,6 +1282,44 @@ test('v0.16.3.0 (P1+P2+U1+U2): SWR txVer pull, GAS cache/dedupe/INVALID_AMOUNT, 
   assert.ok(html.includes('[數量]'));
   assert.ok(adr19.includes('v0.16.3.0'));
 });
+
+test('v0.16.4.0 (V1+V2+V4+F3+U4+P4+P5): paper-dark 4-tier elevation, note-bar 36px, quick filter bar, search auto-blur, cache & cross-tab lock', () => {
+  const html = readText('index.html');
+  const css = readText('styles.css');
+  const app = readText('app.js');
+  const sw = readText('sw.js');
+  const storeSrc = readText('src/store.js');
+  const syncSrc = readText('src/sync.js');
+  const coordSrc = readText('src/sync-coordinator.js');
+  const ledgerSrc = readText('src/views/ledger-view.js');
+  const searchSrc = readText('src/views/search-view.js');
+  const glossary = readText('GLOSSARY.md');
+  const adr05 = readText('docs/adr/0005-offline-first-mutation-queue.md');
+
+  assert.ok(app.includes("export const APP_VERSION = '0.16.4.0';"));
+  assert.ok(sw.includes("const APP_VERSION = '0.16.4.0';"));
+  assert.ok(html.includes('SheetFlow v0.16.4.0'));
+
+  assert.ok(css.includes('--bg-sheet: #25282D;'));
+  assert.ok(css.includes('--bg-elevated: #2F333A;'));
+  assert.ok(css.includes('inset: -4px -2px;'));
+  assert.ok(css.includes('.ledger-quick-filter-bar'));
+  assert.ok(css.includes('.ledger-filter-chip.is-active'));
+  assert.ok(css.includes('.tag-settle-grid-2 input[type="date"]'));
+  assert.ok(css.includes('.ledger-filter-chip:disabled'));
+
+  assert.ok(html.includes('id="ledger-quick-filter-bar"'));
+  assert.ok(ledgerSrc.includes('renderQuickFilterBar'));
+  assert.ok(searchSrc.includes('blurSearchInput'));
+  assert.ok(storeSrc.includes('readRemoteCacheRef'));
+  assert.ok(storeSrc.includes('invalidateMemoryCache'));
+  assert.ok(syncSrc.includes('lockedByOtherTab'));
+  assert.ok(coordSrc.includes('result.lockedByOtherTab'));
+  assert.ok(app.includes('store.invalidateMemoryCache'));
+  assert.ok(glossary.includes('Ledger Quick Filter（明細頁快速篩選）'));
+  assert.ok(adr05.includes('v0.16.4.0'));
+});
+
 
 
 

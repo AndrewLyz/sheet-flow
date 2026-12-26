@@ -168,19 +168,155 @@ export function createLedgerView({ store, state, els, helpers, actions }) {
     }
   }
 
-  function updateRecordsCountLabel(view) {
-    els.recordsCount.textContent =
-      state.activeTab === 'analytics'
-        ? state.analyticsScope === 'year'
+  function isSameQuickFilter(a, b) {
+    if (!a && !b) return true;
+    if (!a || !b) return false;
+    return a.kind === b.kind && a.value === b.value;
+  }
+
+  function applyQuickFilter(transactions) {
+    const list = Array.isArray(transactions) ? transactions : [];
+    const filter = state.ledgerQuickFilter;
+    if (!filter || !filter.kind || !filter.value) return list;
+    if (filter.kind === 'type') {
+      return list.filter((tx) => tx.type === filter.value);
+    }
+    if (filter.kind === 'tag') {
+      return list.filter((tx) => extractNoteTags(tx?.note).includes(filter.value));
+    }
+    if (filter.kind === 'payment') {
+      return list.filter((tx) => String(tx?.paymentMethod || '') === filter.value);
+    }
+    return list;
+  }
+
+  function buildQuickFilterOptions(transactions) {
+    const list = Array.isArray(transactions) ? transactions : [];
+    const options = [
+      { label: '全部', filter: null },
+      { label: '支出', filter: { kind: 'type', value: TX_TYPE.expense } },
+      { label: '收入', filter: { kind: 'type', value: TX_TYPE.income } },
+    ];
+    const tagCounts = new Map();
+    const payCounts = new Map();
+    for (const tx of list) {
+      for (const tag of extractNoteTags(tx?.note)) {
+        tagCounts.set(tag, (tagCounts.get(tag) || 0) + 1);
+      }
+      const pm = String(tx?.paymentMethod || '').trim();
+      if (pm) {
+        payCounts.set(pm, (payCounts.get(pm) || 0) + 1);
+      }
+    }
+    const topTags = Array.from(tagCounts.entries())
+      .sort((a, b) => {
+        if (a[0] === '#待分類') return -1;
+        if (b[0] === '#待分類') return 1;
+        return b[1] - a[1] || a[0].localeCompare(b[0], 'zh-Hant');
+      })
+      .slice(0, 3);
+    for (const [tag] of topTags) {
+      options.push({ label: tag, filter: { kind: 'tag', value: tag } });
+    }
+    const topPayments = Array.from(payCounts.entries())
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-Hant'))
+      .slice(0, 3);
+    for (const [pm] of topPayments) {
+      options.push({ label: pm, filter: { kind: 'payment', value: pm } });
+    }
+    return options;
+  }
+
+  function renderQuickFilterBar(view) {
+    const list = Array.isArray(view?.transactions) ? view.transactions : [];
+    if (list.length === 0) {
+      state.ledgerQuickFilter = null;
+      if (els.ledgerQuickFilterBar) {
+        els.ledgerQuickFilterBar.replaceChildren();
+        els.ledgerQuickFilterBar.hidden = true;
+      }
+      return [];
+    }
+    const options = buildQuickFilterOptions(list);
+    if (
+      state.ledgerQuickFilter &&
+      !options.some((opt) => isSameQuickFilter(opt.filter, state.ledgerQuickFilter))
+    ) {
+      state.ledgerQuickFilter = null;
+    }
+    const filtered = applyQuickFilter(list);
+    if (els.ledgerQuickFilterBar) {
+      els.ledgerQuickFilterBar.replaceChildren();
+      els.ledgerQuickFilterBar.hidden = false;
+      for (const opt of options) {
+        const active = isSameQuickFilter(opt.filter, state.ledgerQuickFilter);
+        const btn = createEl(
+          'button',
+          `ledger-filter-chip${active ? ' is-active' : ''}${opt.filter?.kind === 'tag' ? ' is-tag' : ''}`,
+          opt.label,
+        );
+        btn.type = 'button';
+        btn.setAttribute('aria-pressed', String(active));
+        btn.addEventListener('click', () => {
+          triggerHaptic('selection');
+          state.ledgerQuickFilter = active || !opt.filter ? null : opt.filter;
+          if (state.batchMode) {
+            const nextIds = new Set(applyQuickFilter(list).map((t) => t.id));
+            for (const id of Array.from(state.batchSelectedIds)) {
+              if (!nextIds.has(id)) state.batchSelectedIds.delete(id);
+            }
+          }
+          renderAll();
+        });
+        els.ledgerQuickFilterBar.appendChild(btn);
+      }
+    }
+    return filtered;
+  }
+
+  function formatQuickFilterSubtotal(filteredList) {
+    let exp = 0;
+    let inc = 0;
+    for (const tx of filteredList) {
+      if (tx.type === TX_TYPE.income) inc += tx.amount;
+      else exp += tx.amount;
+    }
+    const filter = state.ledgerQuickFilter;
+    if (filter?.kind === 'type' && filter.value === TX_TYPE.income) {
+      return formatIncomeAmount(inc);
+    }
+    if (filter?.kind === 'type' && filter.value === TX_TYPE.expense) {
+      return formatExpenseAmount(exp);
+    }
+    if (inc === 0) return formatExpenseAmount(exp);
+    if (exp === 0) return formatIncomeAmount(inc);
+    return `支出 ${formatExpenseAmount(exp)}`;
+  }
+
+  function updateRecordsCountLabel(view, filteredList = null) {
+    if (state.activeTab === 'analytics') {
+      els.recordsCount.textContent =
+        state.analyticsScope === 'year'
           ? '年度分析'
           : state.analyticsScope === 'custom'
           ? '區間分析'
-          : '本月分析'
-        : state.activeTab === 'budget'
-        ? '預算管理'
-        : `共 ${view.transactions.length} 筆`;
+          : '本月分析';
+    } else if (state.activeTab === 'budget') {
+      els.recordsCount.textContent = '預算管理';
+    } else if (state.ledgerQuickFilter) {
+      const list = Array.isArray(filteredList) ? filteredList : applyQuickFilter(view.transactions);
+      els.recordsCount.textContent = `篩選 ${list.length} 筆 · ${formatQuickFilterSubtotal(list)}`;
+    } else {
+      els.recordsCount.textContent = `共 ${view.transactions.length} 筆`;
+    }
     if (els.ledgerBatchToggleBtn) {
-      const showBtn = state.activeTab === 'ledger' && view.transactions.length > 0 && !state.batchMode;
+      const visibleCount =
+        state.ledgerQuickFilter && Array.isArray(filteredList)
+          ? filteredList.length
+          : state.ledgerQuickFilter
+          ? applyQuickFilter(view.transactions).length
+          : view.transactions.length;
+      const showBtn = state.activeTab === 'ledger' && visibleCount > 0 && !state.batchMode;
       els.ledgerBatchToggleBtn.hidden = !showBtn;
       els.ledgerBatchToggleBtn.textContent = '多選';
     }
@@ -189,7 +325,8 @@ export function createLedgerView({ store, state, els, helpers, actions }) {
   function updateBatchActionBar() {
     if (!els.batchActionBar) return;
     const view = store.getMonthView(state.selectedMonth, state.activeLedger);
-    const totalIds = view.transactions.map((t) => t.id);
+    const scopedTxs = applyQuickFilter(view.transactions);
+    const totalIds = scopedTxs.map((t) => t.id);
     const selectedCount = totalIds.filter((id) => state.batchSelectedIds.has(id)).length;
     if (els.batchCountLabel) {
       els.batchCountLabel.textContent = `已選 ${selectedCount} 筆`;
@@ -198,7 +335,7 @@ export function createLedgerView({ store, state, els, helpers, actions }) {
       const allSelected = totalIds.length > 0 && selectedCount === totalIds.length;
       els.batchSelectAllBtn.textContent = allSelected ? '取消全選' : '全選';
     }
-    const meta = resolveBatchSelectionMeta(view.transactions, state.batchSelectedIds);
+    const meta = resolveBatchSelectionMeta(scopedTxs, state.batchSelectedIds);
     if (els.batchCategoryBtn) {
       els.batchCategoryBtn.disabled = meta.count === 0 || !meta.canChangeCategory;
     }
@@ -486,6 +623,7 @@ export function createLedgerView({ store, state, els, helpers, actions }) {
         if (ledgerName !== state.activeLedger) {
           state.activeLedger = store.setActiveLedger(ledgerName);
           state.ledgerBudgetExpanded = false;
+          state.ledgerQuickFilter = null;
           exitBatchMode();
           resetAnalyticsSelections();
           renderAll({ animateCurrency: true });
@@ -591,7 +729,7 @@ export function createLedgerView({ store, state, els, helpers, actions }) {
     if (els.batchSelectAllBtn) {
       els.batchSelectAllBtn.addEventListener('click', () => {
         const view = store.getMonthView(state.selectedMonth, state.activeLedger);
-        const ids = view.transactions.map((t) => t.id);
+        const ids = applyQuickFilter(view.transactions).map((t) => t.id);
         const allSelected = ids.length > 0 && ids.every((id) => state.batchSelectedIds.has(id));
         state.batchSelectedIds = allSelected ? new Set() : new Set(ids);
         triggerHaptic('selection');
@@ -606,7 +744,10 @@ export function createLedgerView({ store, state, els, helpers, actions }) {
         const targetVal = state.batchPickerDraftValue;
         if (!kind || !targetVal) return;
         const view = store.getMonthView(state.selectedMonth, state.activeLedger);
-        const meta = resolveBatchSelectionMeta(view.transactions, state.batchSelectedIds);
+        const meta = resolveBatchSelectionMeta(
+          applyQuickFilter(view.transactions),
+          state.batchSelectedIds,
+        );
         if (meta.count === 0) {
           closeBatchPickerModal();
           return;
@@ -693,7 +834,10 @@ export function createLedgerView({ store, state, els, helpers, actions }) {
     if (els.batchDeleteBtn) {
       els.batchDeleteBtn.addEventListener('click', async () => {
         const view = store.getMonthView(state.selectedMonth, state.activeLedger);
-        const meta = resolveBatchSelectionMeta(view.transactions, state.batchSelectedIds);
+        const meta = resolveBatchSelectionMeta(
+          applyQuickFilter(view.transactions),
+          state.batchSelectedIds,
+        );
         if (meta.count === 0) {
           showToast('請先勾選紀錄');
           return;
@@ -773,6 +917,8 @@ export function createLedgerView({ store, state, els, helpers, actions }) {
   return {
     renderPrivacyButtons,
     renderStatusBanner,
+    applyQuickFilter,
+    renderQuickFilterBar,
     renderTxGroupList,
     updateRecordsCountLabel,
     renderLedgerPopover,

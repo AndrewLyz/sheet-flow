@@ -196,30 +196,31 @@ export function createSyncCoordinator({ store, syncEngine, state, els, helpers, 
     return Array.from(new Set([...prevRange.years, ...range.years]));
   }
 
-  async function withCrossTabSyncLock(fn) {
-    if (
-      typeof navigator !== 'undefined' &&
-      navigator.locks &&
-      typeof navigator.locks.request === 'function'
-    ) {
-      return navigator.locks.request(
-        'sheetflow-sync-lock',
-        { ifAvailable: true },
-        async (lock) => {
-          if (!lock) return { ok: true, skipped: true };
-          return fn();
-        },
-      );
-    }
-    return fn();
-  }
-
   async function runBackgroundSync({ isAutoRetry = false } = {}) {
     if (!isAutoRetry) {
       resetRetryState();
     }
-    const result = await withCrossTabSyncLock(() => syncEngine.syncPending());
+    const result = await syncEngine.syncPending();
     const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+    if (result.lockedByOtherTab) {
+      if (isOnline && store.hasValidConfig()) {
+        const now = Date.now();
+        const hasWork =
+          store.getQueue().some(
+            (item) => item.syncStatus === SYNC_STATUS.pending && !(Number(item.holdUntil) > now),
+          ) ||
+          store.getPendingRenames().some((r) => r.status !== 'failed') ||
+          store.getCatalogs().dirty;
+        if (hasWork && !bgRetryTimer) {
+          bgRetryTimer = window.setTimeout(() => {
+            bgRetryTimer = 0;
+            void runBackgroundSync({ isAutoRetry: true });
+          }, 2000);
+        }
+      }
+      updateStatusIndicators();
+      return result;
+    }
     if (result.ok) {
       resetRetryState();
     } else if (
@@ -394,7 +395,6 @@ export function createSyncCoordinator({ store, syncEngine, state, els, helpers, 
     ensureAnalyticsYearSynced,
     ensureAnalyticsYearsSynced,
     collectCustomRangeSyncYears,
-    withCrossTabSyncLock,
     runBackgroundSync,
     triggerFullSync,
     maybePullLatestMonth,

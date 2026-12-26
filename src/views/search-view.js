@@ -94,6 +94,21 @@ export function createSearchView({ store, syncEngine, state, els, helpers, actio
     renderSearchResults();
   }
 
+  function blurSearchInput() {
+    if (
+      els.searchInput &&
+      typeof els.searchInput.blur === 'function' &&
+      (typeof document === 'undefined' || document.activeElement === els.searchInput)
+    ) {
+      els.searchInput.blur();
+    }
+  }
+
+  if (els.searchResultsScroll && typeof els.searchResultsScroll.addEventListener === 'function') {
+    els.searchResultsScroll.addEventListener('touchstart', blurSearchInput, { passive: true });
+    els.searchResultsScroll.addEventListener('scroll', blurSearchInput, { passive: true });
+  }
+
   function renderSearchQuickChips() {
     if (els.searchTagSection && els.searchTagChips) {
       els.searchTagChips.replaceChildren();
@@ -106,7 +121,8 @@ export function createSearchView({ store, syncEngine, state, els, helpers, actio
           const btn = createEl('button', 'tag-quick-chip', `${item.tag} (${item.count})`);
           btn.type = 'button';
           btn.addEventListener('click', () => {
-            setSearchQuery(item.tag, { focus: true });
+            blurSearchInput();
+            setSearchQuery(item.tag, { focus: false });
           });
           els.searchTagChips.appendChild(btn);
         }
@@ -125,7 +141,8 @@ export function createSearchView({ store, syncEngine, state, els, helpers, actio
       const btn = createEl('button', 'merchant-chip', name);
       btn.type = 'button';
       btn.addEventListener('click', () => {
-        setSearchQuery(name, { focus: true });
+        blurSearchInput();
+        setSearchQuery(name, { focus: false });
       });
       els.searchQuickChips.appendChild(btn);
     }

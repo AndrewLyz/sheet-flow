@@ -108,7 +108,7 @@ export {
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.16.3.0';
+export const APP_VERSION = '0.16.4.0';
 import {
   MASKED_AMOUNT,
   EXPENSE_CATEGORIES,
@@ -599,6 +599,7 @@ function initBrowserApp() {
     budgetExpandedShowAllCat: null,
     ledgerBudgetExpanded: false,
     ledgerBudgetHasAlerts: false,
+    ledgerQuickFilter: null,
     batchMode: false,
     batchSelectedIds: new Set(),
     batchPickerKind: null,
@@ -739,6 +740,7 @@ function initBrowserApp() {
     noteTagChips: document.getElementById('note-tag-chips'),
     analyticsTagsCard: document.getElementById('analytics-tags-card'),
     analyticsTagsList: document.getElementById('analytics-tags-list'),
+    searchResultsScroll: document.getElementById('search-results-scroll'),
     searchResultsList: document.getElementById('search-results-list'),
     largeTitleRow: document.getElementById('large-title-row'),
     ledgerSwitcherBtn: document.getElementById('ledger-switcher-btn'),
@@ -749,6 +751,7 @@ function initBrowserApp() {
     pagerTrack: document.getElementById('pager-track'),
     recordsStatusBanner: document.getElementById('records-status-banner'),
     ledgerSummaryStrip: document.getElementById('ledger-summary-strip'),
+    ledgerQuickFilterBar: document.getElementById('ledger-quick-filter-bar'),
     viewLedger: document.getElementById('view-ledger'),
     viewAnalytics: document.getElementById('view-analytics'),
     viewBudget: document.getElementById('view-budget'),
@@ -1574,10 +1577,13 @@ function initBrowserApp() {
       state.dirtyPages.ledger = false;
       renderLedgerPaceBadge(view);
       renderLedgerBudgetStrip(view, { animate: false });
+      const filteredTxs = ledgerView.renderQuickFilterBar(view);
       renderTxGroupList(
         els.txGroups,
-        view.transactions,
-        '此月份尚無明細，點右下角「＋」開始記一筆',
+        filteredTxs,
+        state.ledgerQuickFilter && view.transactions.length > 0
+          ? '此篩選條件目前沒有符合的明細'
+          : '此月份尚無明細，點右下角「＋」開始記一筆',
         false,
         { enableBatchSelect: true },
       );
@@ -1644,9 +1650,13 @@ function initBrowserApp() {
     if (state.activeTab === 'ledger') {
       state.dirtyPages.ledger = false;
       refreshVisibleLedgerExtras(view, animateCurrency || animateDirection !== 0);
+      const filteredTxs = ledgerView.renderQuickFilterBar(view);
+      updateRecordsCountLabel(view, filteredTxs);
       const ledgerEmptyText =
         state.loadingMonth === state.selectedMonth
           ? '正在載入雲端明細…'
+          : state.ledgerQuickFilter && view.transactions.length > 0
+          ? '此篩選條件目前沒有符合的明細'
           : store.hasValidConfig() &&
             navigator.onLine === false &&
             !(typeof store.hasCachedMonth === 'function' && store.hasCachedMonth(state.selectedMonth)) &&
@@ -1655,7 +1665,7 @@ function initBrowserApp() {
           : '此月份尚無明細，點右下角「＋」開始記一筆';
       renderTxGroupList(
         els.txGroups,
-        view.transactions,
+        filteredTxs,
         ledgerEmptyText,
         animateDirection !== 0,
         { enableBatchSelect: true },
@@ -2565,6 +2575,7 @@ function initBrowserApp() {
     const nextYear = String(nextMonth).slice(0, 4);
     state.selectedMonth = nextMonth;
     state.ledgerBudgetExpanded = false;
+    state.ledgerQuickFilter = null;
     exitBatchMode();
     resetAnalyticsSelections();
     renderAll({
@@ -4179,6 +4190,9 @@ function initBrowserApp() {
       STORAGE_KEYS.renames,
     ];
     if (e.key && !watched.includes(e.key)) return;
+    if (typeof store.invalidateMemoryCache === 'function') {
+      store.invalidateMemoryCache();
+    }
     pruneSyncedYearsFromCache();
     if (!e.key || e.key === STORAGE_KEYS.prefs) {
       applyTheme(store.getTheme(), { persist: false, rerender: false });

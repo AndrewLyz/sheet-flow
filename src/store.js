@@ -82,11 +82,14 @@ export function createLedgerStore({
   let cachedTxIndex = null;
   let merchantSuggestionsCache = new Map();
   let merchantSuggestionsCacheSig = '';
+  const periodViewCache = new Map();
+  const MAX_PERIOD_VIEW_CACHE = 12;
 
   function invalidateTxIndex() {
     cachedTxIndex = null;
     merchantSuggestionsCache.clear();
     merchantSuggestionsCacheSig = '';
+    periodViewCache.clear();
   }
 
   function persistJson(key, value) {
@@ -1404,21 +1407,22 @@ export function createLedgerStore({
     persistJson(STORAGE_KEYS.queue, queue);
   }
 
-  function readRemoteCache() {
+  function readRemoteCacheRef() {
     const rawStr = getRawStorageString(STORAGE_KEYS.remoteCache);
     if (rawStr !== null && rawStr === cachedRemoteRaw && cachedRemoteObj) {
-      const clone = {};
-      for (const [k, v] of Object.entries(cachedRemoteObj)) {
-        clone[k] = Array.isArray(v) ? v.slice() : v;
-      }
-      return clone;
+      return cachedRemoteObj;
     }
     const raw = readJson(storage, STORAGE_KEYS.remoteCache, {});
     const valid = isPlainObject(raw) ? raw : {};
     cachedRemoteRaw = rawStr;
     cachedRemoteObj = valid;
+    return valid;
+  }
+
+  function readRemoteCache() {
+    const ref = readRemoteCacheRef();
     const clone = {};
-    for (const [k, v] of Object.entries(valid)) {
+    for (const [k, v] of Object.entries(ref)) {
       clone[k] = Array.isArray(v) ? v.slice() : v;
     }
     return clone;
@@ -1430,6 +1434,20 @@ export function createLedgerStore({
   const MAX_MEMORY_REMOTE_MONTHS = 120;
   const memoryRemoteMonths = new Map();
   let memoryRemoteVersion = 0;
+
+  function invalidateMemoryCache() {
+    if (memoryRemoteMonths.size > 0) {
+      memoryRemoteMonths.clear();
+      memoryRemoteVersion += 1;
+    }
+    cachedRemoteRaw = null;
+    cachedRemoteObj = null;
+    cachedQueueRaw = null;
+    cachedQueueArr = null;
+    cachedRenamesRaw = null;
+    cachedRenamesArr = null;
+    invalidateTxIndex();
+  }
 
   function touchRemoteMonth(month) {
     const mk = String(month || '');
@@ -1456,13 +1474,13 @@ export function createLedgerStore({
   }
 
   function getCachedMonths() {
-    return Object.keys(readRemoteCache()).filter((k) => /^\d{4}-\d{2}$/.test(k));
+    return Object.keys(readRemoteCacheRef()).filter((k) => /^\d{4}-\d{2}$/.test(k));
   }
 
   function hasCachedMonth(month) {
     const mk = String(month || '');
     if (!/^\d{4}-\d{2}$/.test(mk)) return false;
-    return Object.prototype.hasOwnProperty.call(readRemoteCache(), mk);
+    return Object.prototype.hasOwnProperty.call(readRemoteCacheRef(), mk);
   }
 
   function readEffectiveRemoteCache() {
@@ -2641,6 +2659,22 @@ export function createLedgerStore({
     const rawTarget = typeof ledger === 'string' && ledger.trim() ? ledger.trim() : '';
     const targetLedger = rawTarget ? normalizeLedgerName(rawTarget) : '';
     const filterBySubLedger = Boolean(targetLedger && targetLedger !== MASTER_LEDGER_NAME);
+    const cacheKey = [
+      filterSpec.month || '',
+      filterSpec.year || '',
+      filterSpec.startDate || '',
+      filterSpec.endDate || '',
+      targetLedger,
+      memoryRemoteVersion,
+      getRawStorageString(STORAGE_KEYS.remoteCache) || '',
+      getRawStorageString(STORAGE_KEYS.queue) || '',
+      getRawStorageString(STORAGE_KEYS.renames) || '',
+    ].join('|');
+    const cachedView = periodViewCache.get(cacheKey);
+    if (cachedView) {
+      return cachedView;
+    }
+
     const visible = [];
     const allQueue = forEachEffectiveTransaction(
       (tx) => {
@@ -2679,7 +2713,7 @@ export function createLedgerStore({
           totalExpense > 0 ? Math.round((amount / totalExpense) * 1000) / 10 : 0,
       }));
 
-    return {
+    const result = {
       ...filterSpec,
       ledger: targetLedger || null,
       totalExpense,
@@ -2694,6 +2728,12 @@ export function createLedgerStore({
         (item) => item.op === QUEUE_OP.delete && item.syncStatus === SYNC_STATUS.failed,
       ),
     };
+    if (periodViewCache.size >= MAX_PERIOD_VIEW_CACHE) {
+      const oldestKey = periodViewCache.keys().next().value;
+      periodViewCache.delete(oldestKey);
+    }
+    periodViewCache.set(cacheKey, result);
+    return result;
   }
 
   function getLatestMerchantNoteAmount(merchantName, note) {
@@ -2994,6 +3034,7 @@ export function createLedgerStore({
     hasCachedMonth,
     getEffectiveCachedMonths,
     hasEffectiveCachedMonth,
+    invalidateMemoryCache,
     getMonthView,
     getYearView,
     getDateRangeView,

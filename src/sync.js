@@ -578,13 +578,33 @@ export function createSyncEngine({
     return { ok: true };
   }
 
+  function withCrossTabSyncLock(fn) {
+    if (
+      typeof navigator !== 'undefined' &&
+      navigator.locks &&
+      typeof navigator.locks.request === 'function'
+    ) {
+      return navigator.locks.request(
+        'sheetflow-sync-lock',
+        { ifAvailable: true },
+        async (lock) => {
+          if (!lock) {
+            return { ok: true, skipped: true, lockedByOtherTab: true, syncedCount: 0 };
+          }
+          return fn();
+        },
+      );
+    }
+    return fn();
+  }
+
   function syncPending() {
     if (inflightSync) {
       followUpRequested = true;
       return inflightSync;
     }
 
-    inflightSync = (async () => {
+    inflightSync = withCrossTabSyncLock(async () => {
       let totalSyncedCount = 0;
       let anySkipped = true;
 
@@ -706,7 +726,7 @@ export function createSyncEngine({
       return anySkipped
         ? { ok: true, syncedCount: 0, skipped: true }
         : { ok: true, syncedCount: totalSyncedCount };
-    })();
+    });
 
     inflightSync.finally(() => {
       inflightSync = null;
