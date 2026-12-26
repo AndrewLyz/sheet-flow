@@ -22,3 +22,14 @@
   3. **歷史店家自動推斷分類**：當 `category` 為空白或 `"auto"` 時，GAS 惰性掃描最近 2,000 列（排除含 `#待分類` 的列）以精準／包含比對同收支類型店家並帶入最近分類；若查無紀錄則回退 `固定與其他`（收入為 `其他`）並自動附加 `#待分類` 標籤，方便事後批次整理與 `#標籤結清`。
   4. **設定頁範本安全**：設定頁「說明」提供一鍵複製 JSON 範本（透過 `buildShortcutAutoPostTemplate`），密鑰欄位固定為佔位符，不於 UI 明文暴露本機密鑰。
 
+## v0.16.3.0 補充：SWR 自動拉取（P1）、GAS 防重與快取（P2）及 `#待分類` 閉環（U1＋U2）
+
+- **P1 啟動／喚醒 SWR 自動拉取**：GAS `doGet` 新增純讀 `CacheService` 的 `?action=version`（回傳 `txVer`／`settingsVer`），並於 `list`／`listYear` 附帶 `txVer`。前端 `syncCoordinator.maybePullLatestMonth()` 於開機與喚醒時（30 秒節流）先比對 `txVer`，僅於雲端版本變動時靜默 `refreshMonth(selectedMonth)`；若遇舊版 GAS（`UNKNOWN_ACTION`）自動降級為 60 秒節流靜默拉取。
+- **P2 GAS 效能與防呆強化**：
+  - `getCachedMerchantCategoryIndex_` 將 2,000 列店家分類索引快取於 `CacheService`（`sf_mcat_<txVer>`，TTL 300 秒）；無自訂 `id` 的請求略過全表 `getExistingIds_`。
+  - 未提供 `id` 的自動入帳以 `(日期|類型|金額|商家|付款方式|帳本)` 雜湊於 `CacheService` 建立 60 秒去重視窗（`AUTO_RECORD_DEDUPE_TTL_SECONDS = 60`），防止冷啟動逾時重試重複入帳。
+  - 若 `amount < 0` 且整批 0 筆有效入帳，明確回傳 `{ ok: false, error: 'INVALID_AMOUNT', invalidCount }`。
+- **U1 `#待分類` 整理閉環**：明細頁狀態橫幅在當月存在 `#待分類` 紀錄時顯示 1 鍵「去分類」按鈕（直接開啟搜尋 `#待分類` 且不彈鍵盤）；於單筆編輯手動點選分類或批次「多選 → 分類」儲存時，自動以 `replaceNoteTag` 移除 `#待分類`，確保 GAS 後續能正確學習該店家分類。
+- **U2 捷徑教學對齊新版 iOS**：設定頁「說明」與範本佔位符統一為「錢包」、「`[數量]`」、「`[商家]`」及 2 步驟「文字 → 檔案」。
+
+

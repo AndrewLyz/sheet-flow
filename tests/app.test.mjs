@@ -8785,7 +8785,7 @@ test('v0.16.2.0 (Apple Pay auto-record): buildShortcutAutoPostTemplate and GAS a
   const tplObj = JSON.parse(tplRaw);
   assert.equal(tplObj.token, '貼上你的 GAS 密鑰');
   assert.equal(tplObj.transaction.category, 'auto');
-  assert.equal(tplObj.transaction.amount, '[金額]');
+  assert.equal(tplObj.transaction.amount, '[數量]');
   assert.equal(tplObj.transaction.merchant, '[商家]');
   assert.equal(tplObj.transaction.paymentMethod, '信用卡');
   assert.equal(tplObj.transaction.ledger, '旅遊帳本');
@@ -8848,6 +8848,179 @@ test('v0.16.2.0 (Apple Pay auto-record): buildShortcutAutoPostTemplate and GAS a
     JSON.parse(JSON.stringify(sandbox.resolveAutoCategoryForMerchant_(idx, '未知新商家', '支出'))),
     { category: '固定與其他', matched: false },
   );
+});
+
+test('v0.16.3.0 (P1+P2+U1): SWR txVer pull, GAS cache/dedupe/INVALID_AMOUNT, and #待分類 triage banner', async () => {
+  const vm = await import('node:vm');
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const { createSyncCoordinator } = await import('../src/sync-coordinator.js');
+  const { createLedgerView } = await import('../src/views/ledger-view.js');
+
+  // 1. P1: maybePullLatestMonth skips refreshMonth when txVer is unchanged, pulls when changed, and falls back on OUTDATED_GAS
+  let refreshCount = 0;
+  let versionResp = { ok: true, txVer: 'v1' };
+  const coord = createSyncCoordinator({
+    store: {
+      hasValidConfig: () => true,
+      getQueue: () => [],
+      getPendingRenames: () => [],
+      getCatalogs: () => ({ dirty: false }),
+    },
+    syncEngine: {
+      syncPending: async () => ({ ok: true, skipped: true }),
+      fetchRemoteVersion: async () => versionResp,
+      refreshMonth: async () => {
+        refreshCount += 1;
+        return { ok: true, txVer: versionResp.txVer || '' };
+      },
+    },
+    state: {
+      selectedMonth: '2026-12',
+      fullSyncInFlight: false,
+      syncedMonths: new Set(['2026-12']),
+      syncedYears: new Set(),
+      inflightYears: new Set(),
+    },
+    els: {},
+    helpers: { computeBackoffDelayMs: () => null },
+    actions: {
+      showToast: () => {},
+      renderAll: () => {},
+      flushPendingDeleteNow: () => {},
+      flushPendingTemplateNow: () => {},
+      runRecurringCheck: () => [],
+      renderRecurringManager: () => {},
+      checkForAppUpdate: async () => {},
+    },
+  });
+
+  // First pull: lastSeenTxVer is empty -> pulls and records v1
+  const r1 = await coord.maybePullLatestMonth({ force: true });
+  assert.equal(r1.ok, true);
+  assert.equal(refreshCount, 1);
+
+  // Second pull with same txVer -> unchanged, does not call refreshMonth
+  const r2 = await coord.maybePullLatestMonth({ force: true });
+  assert.equal(r2.unchanged, true);
+  assert.equal(refreshCount, 1);
+
+  // Third pull with new txVer -> pulls again
+  versionResp = { ok: true, txVer: 'v2' };
+  const r3 = await coord.maybePullLatestMonth({ force: true });
+  assert.equal(r3.ok, true);
+  assert.equal(refreshCount, 2);
+
+  // Outdated GAS fallback -> falls back to refreshMonth directly
+  versionResp = { ok: false, error: 'OUTDATED_GAS' };
+  const r4 = await coord.maybePullLatestMonth({ force: true });
+  assert.equal(r4.ok, true);
+  assert.equal(refreshCount, 3);
+
+  // 2. P2: GAS CacheService merchant index caching & 60s dedupe key/read/write
+  const gsPath = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../gas/Code.gs');
+  const gsCode = fs.readFileSync(gsPath, 'utf8');
+  const cacheMap = new Map();
+  let sheetScanCount = 0;
+  const sandbox = {
+    Utilities: {
+      formatDate: (_d, _tz, fmt) => (fmt === 'yyyy-MM-dd' ? '2026-12-26' : '20261226115000'),
+      newBlob: (s) => ({ getBytes: () => Buffer.from(String(s), 'utf8') }),
+    },
+    CacheService: {
+      getScriptCache: () => ({
+        get: (k) => (cacheMap.has(k) ? cacheMap.get(k) : null),
+        put: (k, v) => {
+          cacheMap.set(k, String(v));
+        },
+        putAll: (obj) => {
+          for (const [k, v] of Object.entries(obj)) cacheMap.set(k, String(v));
+        },
+        getAll: (keys) => {
+          const out = {};
+          for (const k of keys) if (cacheMap.has(k)) out[k] = cacheMap.get(k);
+          return out;
+        },
+        remove: (k) => cacheMap.delete(k),
+        removeAll: (keys) => {
+          for (const k of keys) cacheMap.delete(k);
+        },
+      }),
+    },
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(gsCode, sandbox);
+
+  const fakeSheet = {
+    getLastRow: () => 2,
+    getRange: () => {
+      sheetScanCount += 1;
+      return { getValues: () => [['支出', '飲食', 120, '信用卡', '', '2026-12-25', '星巴克']] };
+    },
+  };
+  sandbox.getCachedMerchantCategoryIndex_(fakeSheet);
+  sandbox.getCachedMerchantCategoryIndex_(fakeSheet);
+  assert.equal(sheetScanCount, 1, 'Second getCachedMerchantCategoryIndex_ call must hit CacheService');
+
+  const dKey = sandbox.buildAutoRecordDedupeKey_(
+    { date: '2026-12-26', type: '支出', merchant: '星巴克', paymentMethod: '信用卡', ledger: '總帳本' },
+    120,
+  );
+  assert.equal(sandbox.readAutoRecordDedupeId_(dKey), '');
+  sandbox.writeAutoRecordDedupeId_(dKey, 'ap_test_1');
+  assert.equal(sandbox.readAutoRecordDedupeId_(dKey), 'ap_test_1');
+
+  // 3. U1: ledgerView.renderStatusBanner surfaces #待分類 triage button when untagged items exist
+  let triageTriggered = false;
+  const bannerEl = createMockDomElement('div');
+  const lStore = createLedgerStore({ storage: createMemoryStorage() });
+  lStore.saveConfig({
+    gasUrl: 'https://script.google.com/macros/s/AKfycbTestMock123/exec',
+    token: 'secret-token-123',
+  });
+  const ledgerView = createLedgerView({
+    store: lStore,
+    state: { privacy: { hideExpense: false, hideIncome: false }, activeLedger: MASTER_LEDGER_NAME },
+    els: { recordsStatusBanner: bannerEl },
+    helpers: {
+      createEl: createMockDomElement,
+      createCategoryBadgeEl: () => createMockDomElement('span'),
+      formatExpenseAmount: (a) => `NT$ ${a}`,
+      formatIncomeAmount: (a) => `NT$ ${a}`,
+      formatTxSignedAmount: (t) => `-NT$ ${t.amount}`,
+      formatTxRawAmount: (_t, a) => `NT$ ${a}`,
+    },
+    actions: {
+      closeLedgerPopover: () => {},
+      openSettingsSheet: () => {},
+      resetAnalyticsSelections: () => {},
+      renderAll: () => {},
+      runBackgroundSync: async () => {},
+      openDuplicateSheet: () => {},
+      confirmAndDeleteTransaction: async () => {},
+      openEditSheet: () => {},
+      openConfirmDialog: async () => true,
+      flushPendingDeleteNow: () => {},
+      openUntaggedTriage: () => {
+        triageTriggered = true;
+      },
+      showToast: () => {},
+    },
+  });
+  ledgerView.renderStatusBanner({
+    failedDeletes: [],
+    pendingDeletesCount: 0,
+    transactions: [
+      { id: 't1', note: '#待分類', syncStatus: 'synced' },
+      { id: 't2', note: '午餐 #待分類', syncStatus: 'synced' },
+    ],
+  });
+  assert.equal(bannerEl.hidden, false);
+  assert.equal(bannerEl.children[0].textContent, '有 2 筆待分類紀錄');
+  const triageBtn = bannerEl.children[1].children[0];
+  assert.equal(triageBtn.textContent, '去分類');
+  triageBtn.click();
+  assert.equal(triageTriggered, true);
 });
 
 

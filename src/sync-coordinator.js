@@ -20,6 +20,10 @@ export function createSyncCoordinator({ store, syncEngine, state, els, helpers, 
   let bgRetryAttempt = 0;
   let bgRetryTimer = 0;
   let lastAutoWakeSyncAt = 0;
+  let lastPullCheckAt = 0;
+  let lastSeenTxVer = '';
+  let versionActionSupported = true;
+  let swrPullInFlight = false;
   let wasOfflineEvent = false;
 
   function cancelBgRetry() {
@@ -281,6 +285,9 @@ export function createSyncCoordinator({ store, syncEngine, state, els, helpers, 
         res = isYearScope
           ? await syncEngine.refreshYear(targetYear)
           : await syncEngine.refreshMonth(state.selectedMonth);
+        if (res.ok && res.txVer) {
+          lastSeenTxVer = res.txVer;
+        }
         if (isYearScope && res.ok) {
           state.syncedYears.add(targetYear);
         } else if (!isYearScope && res.ok) {
@@ -303,12 +310,64 @@ export function createSyncCoordinator({ store, syncEngine, state, els, helpers, 
     }
   }
 
+  async function maybePullLatestMonth({ force = false, minIntervalMs = 30000 } = {}) {
+    const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+    const targetMonth = state.selectedMonth;
+    if (
+      !targetMonth ||
+      !store.hasValidConfig() ||
+      !isOnline ||
+      state.fullSyncInFlight ||
+      swrPullInFlight
+    ) {
+      return { ok: true, skipped: true };
+    }
+    const now = Date.now();
+    const effectiveInterval = versionActionSupported ? minIntervalMs : Math.max(minIntervalMs, 60000);
+    if (!force && lastPullCheckAt > 0 && now - lastPullCheckAt < effectiveInterval) {
+      return { ok: true, skipped: true };
+    }
+    lastPullCheckAt = now;
+    swrPullInFlight = true;
+    try {
+      let shouldPull = !versionActionSupported;
+      let checkedVer = '';
+      if (versionActionSupported && typeof syncEngine.fetchRemoteVersion === 'function') {
+        const verRes = await syncEngine.fetchRemoteVersion();
+        if (verRes && verRes.ok && verRes.txVer) {
+          checkedVer = verRes.txVer;
+          if (lastSeenTxVer && verRes.txVer === lastSeenTxVer) {
+            return { ok: true, unchanged: true, txVer: verRes.txVer };
+          }
+          shouldPull = true;
+        } else if (verRes && verRes.error === 'OUTDATED_GAS') {
+          versionActionSupported = false;
+          shouldPull = true;
+        } else {
+          return { ok: false, skipped: true };
+        }
+      }
+      if (!shouldPull) return { ok: true, unchanged: true };
+      const res = await syncEngine.refreshMonth(targetMonth);
+      if (res && res.ok) {
+        state.syncedMonths.add(targetMonth);
+        if (res.txVer || checkedVer) {
+          lastSeenTxVer = res.txVer || checkedVer;
+        }
+        renderAll();
+      }
+      return res || { ok: false };
+    } finally {
+      swrPullInFlight = false;
+    }
+  }
+
   function maybeRunAutoWakeSync({ force = false } = {}) {
     const now = Date.now();
     if (!force && now - lastAutoWakeSyncAt < 15000) return;
     lastAutoWakeSyncAt = now;
     if (typeof checkForAppUpdate === 'function') void checkForAppUpdate();
-    void runBackgroundSync();
+    void runBackgroundSync().then(() => maybePullLatestMonth({ force }));
   }
 
   function handleOnline() {
@@ -338,6 +397,7 @@ export function createSyncCoordinator({ store, syncEngine, state, els, helpers, 
     withCrossTabSyncLock,
     runBackgroundSync,
     triggerFullSync,
+    maybePullLatestMonth,
     maybeRunAutoWakeSync,
     handleOnline,
     handleOffline,

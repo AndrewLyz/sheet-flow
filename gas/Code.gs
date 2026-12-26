@@ -273,7 +273,17 @@ function doGet(e) {
         ok: true,
         action: 'ping',
         sheetName: sheet.getName(),
+        txVer: getTxCacheVersion_(),
         serverTime: new Date().toISOString(),
+      });
+    }
+
+    if (action === 'version') {
+      return jsonResponse_({
+        ok: true,
+        action: 'version',
+        txVer: getTxCacheVersion_(),
+        settingsVer: getSettingsCacheVersion_(),
       });
     }
 
@@ -296,6 +306,7 @@ function doGet(e) {
         ok: true,
         action: 'list',
         month: month,
+        txVer: getTxCacheVersion_(),
         transactions: transactions,
         catalogs: catalogs,
       });
@@ -320,6 +331,7 @@ function doGet(e) {
         ok: true,
         action: 'listYear',
         year: year,
+        txVer: getTxCacheVersion_(),
         transactions: transactions,
         catalogs: catalogs,
       });
@@ -457,27 +469,33 @@ function doPost(e) {
       });
     }
 
-    const existingIds = getExistingIds_(sheet);
+    var hasExplicitId = false;
+    for (var j = 0; j < items.length; j++) {
+      if (String((items[j] && items[j].id) || '').trim()) {
+        hasExplicitId = true;
+        break;
+      }
+    }
+    const existingIds = hasExplicitId ? getExistingIds_(sheet) : {};
     const rowsToAppend = [];
     const insertedIds = [];
     const duplicateIds = [];
     const resolvedCategories = {};
+    const pendingAutoDedupeEntries = [];
+    var invalidCount = 0;
     var merchantCategoryIndex = null;
 
     for (var i = 0; i < items.length; i++) {
       const tx = items[i] || {};
-      var id = String(tx.id || '').trim();
-      if (!id) {
-        id = generateAutoTransactionId_(tz, i);
-      }
-
-      if (existingIds[id]) {
-        duplicateIds.push(id);
-        continue;
-      }
+      const explicitId = String(tx.id || '').trim();
+      const isAutoId = !explicitId;
+      var id = explicitId;
 
       const amount = parseNonNegativeAmount_(tx.amount);
-      if (amount < 0) continue;
+      if (amount < 0) {
+        invalidCount += 1;
+        continue;
+      }
 
       const resolvedTx = {
         id: id,
@@ -487,14 +505,29 @@ function doPost(e) {
         paymentMethod: String(tx.paymentMethod || '').trim() || '現金',
         note: String(tx.note || '').trim(),
         merchant: String(tx.merchant || '').trim(),
-        ledger: tx.ledger,
+        ledger: normalizeLedgerValue_(tx.ledger),
       };
+
+      if (isAutoId) {
+        const dedupeKey = buildAutoRecordDedupeKey_(resolvedTx, amount);
+        const existingAutoId = readAutoRecordDedupeId_(dedupeKey);
+        if (existingAutoId) {
+          duplicateIds.push(existingAutoId);
+          continue;
+        }
+        id = generateAutoTransactionId_(tz, i);
+        resolvedTx.id = id;
+        pendingAutoDedupeEntries.push({ key: dedupeKey, id: id });
+      } else if (existingIds[id]) {
+        duplicateIds.push(id);
+        continue;
+      }
 
       const wantAutoCat =
         !resolvedTx.category || resolvedTx.category.toLowerCase() === 'auto';
       if (wantAutoCat) {
         if (!merchantCategoryIndex) {
-          merchantCategoryIndex = buildRecentMerchantCategoryIndex_(sheet);
+          merchantCategoryIndex = getCachedMerchantCategoryIndex_(sheet);
         }
         const autoRes = resolveAutoCategoryForMerchant_(
           merchantCategoryIndex,
@@ -515,16 +548,29 @@ function doPost(e) {
       );
     }
 
+    if (insertedIds.length === 0 && duplicateIds.length === 0 && invalidCount > 0) {
+      return jsonResponse_({
+        ok: false,
+        error: 'INVALID_AMOUNT',
+        message: '缺少有效的非負金額，請確認捷徑已帶入「數量」變數',
+        invalidCount: invalidCount,
+      });
+    }
+
     if (rowsToAppend.length > 0) {
       const startRow = sheet.getLastRow() + 1;
       sheet.getRange(startRow, 1, rowsToAppend.length, HEADERS.length).setValues(rowsToAppend);
       bumpTxCacheVersion_();
+      for (var d = 0; d < pendingAutoDedupeEntries.length; d++) {
+        writeAutoRecordDedupeId_(pendingAutoDedupeEntries[d].key, pendingAutoDedupeEntries[d].id);
+      }
     }
 
     return jsonResponse_({
       ok: true,
       insertedIds: insertedIds,
       duplicateIds: duplicateIds,
+      invalidCount: invalidCount,
       resolvedCategories: resolvedCategories,
       syncTime: syncTime,
     });
@@ -537,6 +583,52 @@ function doPost(e) {
   } finally {
     lock.releaseLock();
   }
+}
+
+const AUTO_RECORD_DEDUPE_TTL_SECONDS = 60;
+
+function buildAutoRecordDedupeKey_(tx, amount) {
+  const raw = [
+    String(tx.date || ''),
+    String(tx.type || ''),
+    String(amount),
+    String(tx.merchant || '').trim().toLowerCase(),
+    String(tx.paymentMethod || '').trim().toLowerCase(),
+    String(tx.ledger || '').trim().toLowerCase(),
+  ].join('|');
+  try {
+    if (
+      typeof Utilities !== 'undefined' &&
+      Utilities.computeDigest &&
+      Utilities.DigestAlgorithm &&
+      Utilities.DigestAlgorithm.SHA_256
+    ) {
+      const bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, raw);
+      var hex = '';
+      for (var i = 0; i < bytes.length; i++) {
+        const b = (bytes[i] + 256) % 256;
+        hex += (b < 16 ? '0' : '') + b.toString(16);
+      }
+      return 'sf_ap_dedup_' + hex.slice(0, 32);
+    }
+  } catch (_) {}
+  return 'sf_ap_dedup_' + raw.slice(0, 120);
+}
+
+function readAutoRecordDedupeId_(key) {
+  try {
+    if (typeof CacheService === 'undefined' || !key) return '';
+    return CacheService.getScriptCache().get(key) || '';
+  } catch (_) {
+    return '';
+  }
+}
+
+function writeAutoRecordDedupeId_(key, id) {
+  try {
+    if (typeof CacheService === 'undefined' || !key || !id) return;
+    CacheService.getScriptCache().put(key, String(id), AUTO_RECORD_DEDUPE_TTL_SECONDS);
+  } catch (_) {}
 }
 
 function generateAutoTransactionId_(tz, index) {
@@ -559,6 +651,34 @@ function appendNoteTagIfMissing_(note, tag) {
   if (!cleanNote) return cleanTag;
   const maxPrefix = Math.max(0, 200 - cleanTag.length - 1);
   return (cleanNote.slice(0, maxPrefix).trim() + ' ' + cleanTag).trim();
+}
+
+function getCachedMerchantCategoryIndex_(sheet) {
+  var ver = '';
+  try {
+    if (typeof CacheService !== 'undefined') {
+      ver = getTxCacheVersion_();
+      if (ver) {
+        const raw = getChunkedCache_(CacheService.getScriptCache(), 'sf_mcat_' + ver);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed['支出'] && parsed['收入']) return parsed;
+        }
+      }
+    }
+  } catch (_) {}
+  const index = buildRecentMerchantCategoryIndex_(sheet);
+  try {
+    if (typeof CacheService !== 'undefined' && ver) {
+      putChunkedCache_(
+        CacheService.getScriptCache(),
+        'sf_mcat_' + ver,
+        JSON.stringify(index),
+        TX_CACHE_TTL_SECONDS,
+      );
+    }
+  } catch (_) {}
+  return index;
 }
 
 function buildRecentMerchantCategoryIndex_(sheet) {

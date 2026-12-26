@@ -2043,7 +2043,7 @@ export function buildShortcutAutoPostTemplate({
       transaction: {
         type: TX_TYPE.expense,
         category: 'auto',
-        amount: '[金額]',
+        amount: '[數量]',
         paymentMethod: safePay,
         merchant: '[商家]',
         ledger: safeLedger,

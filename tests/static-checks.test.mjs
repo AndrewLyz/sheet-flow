@@ -84,7 +84,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.16.2.0'));
+  assert.ok(html.includes('SheetFlow v0.16.3.0'));
   assert.ok(html.includes('id="cal-yesterday-btn"'));
   assert.ok(html.includes('id="edit-save-more-btn"'));
   assert.ok(html.includes('id="budget-sync-future-btn"'));
@@ -1242,14 +1242,8 @@ test('v0.16.1.0 (P5b): modular coordinator/views, shared drag reorder, converged
 
 test('v0.16.2.0 (Apple Pay auto-record): GAS auto-ID/date/amount/category, Settings JSON template card, and ADR-0019 addendum', () => {
   const html = readText('index.html');
-  const app = readText('app.js');
-  const sw = readText('sw.js');
   const gs = readText('gas/Code.gs');
   const adr19 = readText('docs/adr/0019-shortcuts-deeplink-and-installment-expansion.md');
-
-  assert.ok(app.includes("export const APP_VERSION = '0.16.2.0';"));
-  assert.ok(sw.includes("const APP_VERSION = '0.16.2.0';"));
-  assert.ok(html.includes('SheetFlow v0.16.2.0'));
 
   assert.ok(html.includes('id="shortcut-json-preview"'));
   assert.ok(html.includes('id="copy-shortcut-json-btn"'));
@@ -1259,6 +1253,38 @@ test('v0.16.2.0 (Apple Pay auto-record): GAS auto-ID/date/amount/category, Setti
   assert.ok(gs.includes('resolveAutoCategoryForMerchant_'));
   assert.ok(gs.includes('#待分類'));
   assert.ok(adr19.includes('v0.16.2.0'));
+});
+
+test('v0.16.3.0 (P1+P2+U1+U2): SWR txVer pull, GAS cache/dedupe/INVALID_AMOUNT, #待分類 triage, and iOS 錢包/數量 copy', () => {
+  const html = readText('index.html');
+  const app = readText('app.js');
+  const sw = readText('sw.js');
+  const gs = readText('gas/Code.gs');
+  const syncSrc = readText('src/sync.js');
+  const coordSrc = readText('src/sync-coordinator.js');
+  const ledgerSrc = readText('src/views/ledger-view.js');
+  const editorSrc = readText('src/views/editor-view.js');
+  const adr19 = readText('docs/adr/0019-shortcuts-deeplink-and-installment-expansion.md');
+
+  assert.ok(app.includes("export const APP_VERSION = '0.16.3.0';"));
+  assert.ok(sw.includes("const APP_VERSION = '0.16.3.0';"));
+  assert.ok(html.includes('SheetFlow v0.16.3.0'));
+
+  assert.ok(gs.includes("action === 'version'"));
+  assert.ok(gs.includes('getCachedMerchantCategoryIndex_'));
+  assert.ok(gs.includes('AUTO_RECORD_DEDUPE_TTL_SECONDS'));
+  assert.ok(gs.includes('INVALID_AMOUNT'));
+
+  assert.ok(syncSrc.includes('fetchRemoteVersion'));
+  assert.ok(coordSrc.includes('maybePullLatestMonth'));
+  assert.ok(ledgerSrc.includes('openUntaggedTriage'));
+  assert.ok(ledgerSrc.includes('去分類'));
+  assert.ok(editorSrc.includes('editCategoryExplicitlySelected'));
+  assert.ok(app.includes('並移除 #待分類'));
+
+  assert.ok(html.includes('錢包'));
+  assert.ok(html.includes('[數量]'));
+  assert.ok(adr19.includes('v0.16.3.0'));
 });
 
 

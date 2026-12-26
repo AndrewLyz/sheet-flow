@@ -39,6 +39,7 @@ import {
   extractNoteTags,
   stripNoteTags,
   toggleNoteTag,
+  replaceNoteTag,
   collectNoteTagsSummary,
   MAX_CREATE_BATCH_SIZE,
   MAX_MUTATION_BATCH_SIZE,
@@ -107,7 +108,7 @@ export {
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.16.2.0';
+export const APP_VERSION = '0.16.3.0';
 import {
   MASKED_AMOUNT,
   EXPENSE_CATEGORIES,
@@ -2210,6 +2211,10 @@ function initBrowserApp() {
       openEditSheet,
       openConfirmDialog,
       flushPendingDeleteNow,
+      openUntaggedTriage: () => {
+        openSearchSheet();
+        setSearchQuery('#待分類', { focus: false });
+      },
       showToast,
     },
   });
@@ -3137,13 +3142,24 @@ function initBrowserApp() {
       const displayLabel = trimmedMerchant || payload.category;
       const amtText = formatTxRawAmount(payload.type, amount);
       if (state.editingTx) {
+        let removedUntagged = false;
+        if (
+          state.editCategoryExplicitlySelected &&
+          extractNoteTags(payload.note).includes('#待分類')
+        ) {
+          payload.note = replaceNoteTag(payload.note, '#待分類', '');
+          removedUntagged = true;
+        }
         store.queueEditTransaction(state.editingTx.id, payload);
         triggerHaptic('success');
         const nextMonth = String(payload.date || '').slice(0, 7);
+        const untaggedSuffix = removedUntagged ? '並移除 #待分類' : '';
         if (nextMonth && nextMonth !== state.selectedMonth) {
-          showToast(`已更新「${displayLabel} · ${amtText}」，並移至 ${formatMonthPillLabel(nextMonth)}`);
+          showToast(
+            `已更新「${displayLabel} · ${amtText}」${untaggedSuffix}，並移至 ${formatMonthPillLabel(nextMonth)}`,
+          );
         } else {
-          showToast(`已更新「${displayLabel} · ${amtText}」`);
+          showToast(`已更新「${displayLabel} · ${amtText}」${untaggedSuffix}`);
         }
       } else {
         store.addTransaction(payload);
@@ -4088,7 +4104,7 @@ function initBrowserApp() {
       return './?action=add&amount=120&merchant=星巴克&payment=信用卡';
     }
     const base = `${window.location.origin}${window.location.pathname}`;
-    return `${base}?action=add&amount=[金額]&merchant=[店家]&payment=信用卡`;
+    return `${base}?action=add&amount=[數量]&merchant=[商家]&payment=信用卡`;
   }
 
   function syncShortcutJsonPreview() {
@@ -4340,7 +4356,7 @@ function initBrowserApp() {
   if (!deepLink && !store.hasValidConfig()) {
     openSettingsSheet();
   } else if (store.hasValidConfig() && navigator.onLine !== false) {
-    void runBackgroundSync();
+    void runBackgroundSync().then(() => syncCoordinator.maybePullLatestMonth({ force: true }));
   }
 }
 

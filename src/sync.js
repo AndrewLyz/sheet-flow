@@ -772,6 +772,7 @@ export function createSyncEngine({
       return {
         ok: true,
         conflictResolved: true,
+        txVer: typeof data.txVer === 'string' ? data.txVer : '',
         message: syncRes.message || '偵測到另一裝置有較新設定，已載入最新版本',
         view: getView(periodKey),
       };
@@ -795,7 +796,11 @@ export function createSyncEngine({
         view: getView(periodKey),
       };
     }
-    return { ok: true, view: getView(periodKey) };
+    return {
+      ok: true,
+      txVer: typeof data.txVer === 'string' ? data.txVer : '',
+      view: getView(periodKey),
+    };
   }
 
   async function refreshMonth(month) {
@@ -816,6 +821,28 @@ export function createSyncEngine({
       getView: store.getYearView,
       applyRows: store.applyRemoteYear,
     });
+  }
+
+  async function fetchRemoteVersion() {
+    if (!isOnline() || !store.hasValidConfig()) {
+      return { ok: false, skipped: true };
+    }
+    const { gasUrl, token } = store.getConfig();
+    const url = buildGetUrl(gasUrl, { action: 'version', token });
+    const data = await fetchJsonWithTimeout(url, { method: 'GET', redirect: 'follow' });
+    if (!data.ok) {
+      if (data.offline) return { ok: false, offline: true };
+      const isOutdated = data.error === 'UNKNOWN_ACTION';
+      return {
+        ok: false,
+        error: isOutdated ? 'OUTDATED_GAS' : data.error || 'VERSION_FAILED',
+      };
+    }
+    return {
+      ok: true,
+      txVer: typeof data.txVer === 'string' ? data.txVer : '',
+      settingsVer: typeof data.settingsVer === 'string' ? data.settingsVer : '',
+    };
   }
 
   async function checkLedgerUsage(ledgerName) {
@@ -897,6 +924,7 @@ export function createSyncEngine({
     syncPending,
     syncSettings,
     checkLedgerUsage,
+    fetchRemoteVersion,
     refreshMonth,
     refreshYear,
     searchCloud,

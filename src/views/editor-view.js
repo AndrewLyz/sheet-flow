@@ -237,6 +237,7 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
       btn.addEventListener('click', () => {
         state.sheetCategory = cat;
         state.sheetCategoryTouched = true;
+        state.editCategoryExplicitlySelected = true;
         if (!state.sheetCategoryByType) state.sheetCategoryByType = {};
         if (!state.sheetCategoryTouchedByType) state.sheetCategoryTouchedByType = {};
         state.sheetCategoryByType[state.sheetType] = cat;
@@ -1052,6 +1053,7 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     };
     state.sheetPayment = tx.paymentMethod;
     state.sheetCategoryTouched = true;
+    state.editCategoryExplicitlySelected = false;
     state.sheetPaymentTouched = true;
     state.editorBudgetBase = null;
     state.sheetDate = tx.date || formatLocalDate(new Date());

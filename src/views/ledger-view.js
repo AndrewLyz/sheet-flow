@@ -13,7 +13,7 @@ import {
   resolveBatchSelectionMeta,
   normalizeLedgerName,
 } from '../domain.js';
-import { extractNoteTags, stripNoteTags } from '../tags-and-templates.js';
+import { extractNoteTags, stripNoteTags, replaceNoteTag } from '../tags-and-templates.js';
 import { getTransactionSyncBadge, triggerHaptic } from '../gestures-and-motion.js';
 import { bindSwipeRow, closeAllOpenSwipeRows } from './optics-and-gestures.js';
 
@@ -42,6 +42,7 @@ export function createLedgerView({ store, state, els, helpers, actions }) {
     openEditSheet,
     openConfirmDialog,
     flushPendingDeleteNow,
+    openUntaggedTriage,
     showToast,
   } = actions;
 
@@ -147,7 +148,23 @@ export function createLedgerView({ store, state, els, helpers, actions }) {
       els.recordsStatusBanner.hidden = false;
       els.recordsStatusBanner.textContent = `有 ${view.pendingDeletesCount} 筆刪除作業待同步至 Google Sheets。`;
     } else {
-      els.recordsStatusBanner.hidden = true;
+      const untaggedCount = (Array.isArray(view.transactions) ? view.transactions : []).filter((tx) =>
+        extractNoteTags(tx?.note).includes('#待分類'),
+      ).length;
+      if (untaggedCount > 0 && typeof openUntaggedTriage === 'function') {
+        els.recordsStatusBanner.hidden = false;
+        els.recordsStatusBanner.appendChild(
+          createEl('span', '', `有 ${untaggedCount} 筆待分類紀錄`),
+        );
+        const bannerActions = createEl('div', 'banner-actions');
+        const triageBtn = createEl('button', 'banner-btn', '去分類');
+        triageBtn.type = 'button';
+        triageBtn.addEventListener('click', () => openUntaggedTriage());
+        bannerActions.appendChild(triageBtn);
+        els.recordsStatusBanner.appendChild(bannerActions);
+      } else {
+        els.recordsStatusBanner.hidden = true;
+      }
     }
   }
 
@@ -594,32 +611,42 @@ export function createLedgerView({ store, state, els, helpers, actions }) {
           closeBatchPickerModal();
           return;
         }
-        const editEntries = meta.items.map((tx) => ({
-          id: tx.id,
-          remoteTx: tx.syncStatus === SYNC_STATUS.synced ? tx : null,
-          fields: {
-            date: tx.date,
-            type: tx.type,
-            merchant: tx.merchant || '',
-            category: kind === 'category' ? targetVal : tx.category,
-            amount: tx.amount,
-            paymentMethod: tx.paymentMethod,
-            note: tx.note || '',
-            ledger:
-              kind === 'ledger'
-                ? targetVal
-                : tx.ledger
-                ? normalizeLedgerName(tx.ledger)
-                : state.activeLedger,
-          },
-        }));
+        let cleanedUntaggedCount = 0;
+        const editEntries = meta.items.map((tx) => {
+          let nextNote = tx.note || '';
+          if (kind === 'category' && extractNoteTags(nextNote).includes('#待分類')) {
+            nextNote = replaceNoteTag(nextNote, '#待分類', '');
+            cleanedUntaggedCount += 1;
+          }
+          return {
+            id: tx.id,
+            remoteTx: tx.syncStatus === SYNC_STATUS.synced ? tx : null,
+            fields: {
+              date: tx.date,
+              type: tx.type,
+              merchant: tx.merchant || '',
+              category: kind === 'category' ? targetVal : tx.category,
+              amount: tx.amount,
+              paymentMethod: tx.paymentMethod,
+              note: nextNote,
+              ledger:
+                kind === 'ledger'
+                  ? targetVal
+                  : tx.ledger
+                  ? normalizeLedgerName(tx.ledger)
+                  : state.activeLedger,
+            },
+          };
+        });
         store.queueBatchEdits(editEntries);
         closeBatchPickerModal();
         exitBatchMode();
         triggerHaptic('success');
         showToast(
           kind === 'category'
-            ? `已將 ${meta.count} 筆分類改為「${targetVal}」`
+            ? cleanedUntaggedCount > 0
+              ? `已將 ${meta.count} 筆分類改為「${targetVal}」並移除 #待分類`
+              : `已將 ${meta.count} 筆分類改為「${targetVal}」`
             : `已將 ${meta.count} 筆移至「${targetVal}」`,
         );
         void runBackgroundSync();
