@@ -2055,5 +2055,140 @@ export function buildShortcutAutoPostTemplate({
 }
 
 /**
+ * AA 分帳／代墊試算（純現金流模型）：
+ * - mode === 'aa'：自己這份採四捨五入（Math.round），備註附帶 AA 原總額/人數。
+ * - mode === 'proxy'：帳上記實付總額，備註附帶 #代墊 與代墊差額（其餘人數）。
+ */
+export function computeSplitCalculation({
+  totalAmount = 0,
+  peopleCount = 2,
+  mode = 'aa',
+} = {}) {
+  const safeTotal = Math.max(0, Math.round(Number(totalAmount) || 0));
+  const safePeople = Math.max(2, Math.min(99, Math.trunc(Number(peopleCount) || 2)));
+  const safeMode = mode === 'proxy' ? 'proxy' : 'aa';
+  const perPerson = safeTotal > 0 ? Math.round(safeTotal / safePeople) : 0;
+  const otherShare = Math.max(0, safeTotal - perPerson);
+  const otherPeople = Math.max(1, safePeople - 1);
+
+  if (safeMode === 'proxy') {
+    return {
+      mode: 'proxy',
+      totalAmount: safeTotal,
+      peopleCount: safePeople,
+      perPerson,
+      appliedAmount: safeTotal,
+      otherShare,
+      otherPeople,
+      noteAddon:
+        safeTotal > 0 ? `代墊 ${formatCurrency(otherShare)}（${otherPeople}人）` : '',
+      tagToAdd: '#代墊',
+    };
+  }
+
+  return {
+    mode: 'aa',
+    totalAmount: safeTotal,
+    peopleCount: safePeople,
+    perPerson,
+    appliedAmount: perPerson,
+    otherShare,
+    otherPeople,
+    noteAddon: safeTotal > 0 ? `AA ${formatCurrency(safeTotal)}/${safePeople}人` : '',
+    tagToAdd: '',
+  };
+}
+
+/**
+ * 計算指定月份與帳本內「尚未到期且尚未入帳」的已啟用固定支出預告清單與總額。
+ * 僅統計嚴格晚於 todayIso 的日期（過去月份回傳空陣列）。
+ */
+export function computeUpcomingRecurringSummary({
+  rules = [],
+  month = '',
+  ledger = MASTER_LEDGER_NAME,
+  transactions = [],
+  skippedRecurringIds = [],
+  todayIso = formatLocalDate(new Date()),
+} = {}) {
+  const cleanToday = /^\d{4}-\d{2}-\d{2}$/.test(String(todayIso || ''))
+    ? String(todayIso)
+    : formatLocalDate(new Date());
+  const cleanMonth = /^\d{4}-\d{2}$/.test(String(month || ''))
+    ? String(month)
+    : cleanToday.slice(0, 7);
+  const targetLedger = normalizeLedgerName(ledger);
+  const [y, m] = cleanMonth.split('-').map(Number);
+
+  if (cleanMonth < cleanToday.slice(0, 7)) {
+    return { count: 0, totalAmount: 0, items: [] };
+  }
+
+  const existingIds = new Set(
+    (Array.isArray(transactions) ? transactions : [])
+      .map((tx) => String(tx?.id || '').trim())
+      .filter(Boolean),
+  );
+  const skippedSet = new Set(
+    (Array.isArray(skippedRecurringIds) ? skippedRecurringIds : [])
+      .map((id) => String(id || '').trim())
+      .filter(Boolean),
+  );
+
+  const items = [];
+  for (const rule of Array.isArray(rules) ? rules : []) {
+    if (!rule || rule.enabled === false) continue;
+    if (rule.type === TX_TYPE.income) continue;
+    const ruleLedger = normalizeLedgerName(rule.ledger);
+    if (targetLedger !== MASTER_LEDGER_NAME && ruleLedger !== targetLedger) continue;
+
+    const amount = Math.max(0, Math.round(Number(rule.amount) || 0));
+    if (amount <= 0) continue;
+
+    const isYearly = rule.frequency === 'yearly';
+    if (isYearly) {
+      const mo = Math.max(1, Math.min(12, Math.trunc(Number(rule.monthOfYear) || 1)));
+      if (mo !== m) continue;
+    }
+
+    const dueDate = resolveMonthlyOccurrenceDate(y, m, rule.dayOfMonth || 1);
+    if (dueDate <= cleanToday) continue;
+    if (rule.startDate && /^\d{4}-\d{2}-\d{2}$/.test(String(rule.startDate)) && dueDate < rule.startDate) {
+      continue;
+    }
+
+    const expectedId = isYearly ? `rec_${rule.id}_${y}` : `rec_${rule.id}_${cleanMonth}`;
+    if (existingIds.has(expectedId) || skippedSet.has(expectedId)) continue;
+
+    items.push({
+      ruleId: String(rule.id || ''),
+      title: String(rule.merchant || rule.category || '固定支出').trim(),
+      category: String(rule.category || '固定與其他').trim(),
+      amount,
+      dueDate,
+      dueDay: Number(dueDate.slice(8, 10)) || 1,
+      ledger: ruleLedger,
+    });
+  }
+
+  items.sort((a, b) => a.dueDate.localeCompare(b.dueDate) || b.amount - a.amount);
+  const totalAmount = items.reduce((sum, item) => sum + item.amount, 0);
+  return { count: items.length, totalAmount, items };
+}
+
+/**
+ * 計算本月安全可動用餘額（Safe-to-Spend = 本月剩餘預算 - 待扣固定支出）。
+ */
+export function computeSafeToSpend({
+  budgetRemaining = 0,
+  upcomingRecurringTotal = 0,
+  hasBudget = false,
+} = {}) {
+  if (!hasBudget) return null;
+  return Math.round((Number(budgetRemaining) || 0) - Math.max(0, Number(upcomingRecurringTotal) || 0));
+}
+
+/**
  * 帳本狀態、BYOC 設定與本機離線佇列管理模組。
  */
+

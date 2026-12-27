@@ -682,6 +682,7 @@
             <button type="button" id="edit-save-template-btn" class="note-template-btn" aria-label="存為常用範本" title="存為常用範本">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
             </button>
+            <button type="button" id="edit-split-btn" class="note-aux-btn" aria-haspopup="dialog" aria-label="AA 分帳／代墊試算" title="AA 分帳／代墊試算">分帳</button>
             <button type="button" id="edit-installment-btn" class="note-aux-btn" aria-haspopup="dialog" aria-label="信用卡分期展開" title="信用卡分期展開">分期</button>
             <button type="button" id="edit-to-recurring-btn" class="note-aux-btn" aria-label="設為固定收支" title="設為固定收支" hidden>設為固定</button>
           </div>
@@ -896,7 +897,7 @@
               </section>
 
               <div class="version-footer">
-                <p id="app-version" class="app-version">SheetFlow v0.16.4.2</p>
+                <p id="app-version" class="app-version">SheetFlow v0.16.5.0</p>
                 <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
               </div>
             </div>
@@ -1240,6 +1241,38 @@
           </label>
           <div id="installment-preview" class="installment-preview tabular"></div>
           <div id="installment-error" class="sheet-error" role="alert" hidden></div>
+        </div>
+      </section>
+    </div>
+
+    <div id="split-modal" class="note-modal-backdrop installment-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="split-modal-title" hidden>
+      <section class="ios-popup-card installment-card">
+        <div class="ios-popup-nav">
+          <button type="button" id="split-cancel-btn" class="sheet-nav-btn">取消</button>
+          <h3 id="split-modal-title" class="ios-popup-title">AA 分帳／代墊</h3>
+          <button type="button" id="split-apply-btn" class="sheet-nav-btn is-bold">套用</button>
+        </div>
+        <div class="installment-body">
+          <div id="split-mode-btns" class="split-mode-row" role="radiogroup" aria-label="分帳模式">
+            <button type="button" class="installment-chip is-active" data-split-mode="aa" aria-pressed="true">AA 自付</button>
+            <button type="button" class="installment-chip" data-split-mode="proxy" aria-pressed="false">我先代墊</button>
+          </div>
+          <label class="installment-custom-row" for="split-total-input">
+            <span>帳單總額 (NT$)</span>
+            <input id="split-total-input" type="number" inputmode="numeric" min="2" max="99999999" step="1" class="text-input tabular" placeholder="輸入總額">
+          </label>
+          <div id="split-people-chips" class="installment-chips split-people-chips" role="group" aria-label="常用人數">
+            <button type="button" class="installment-chip is-active" data-split-people="2">2 人</button>
+            <button type="button" class="installment-chip" data-split-people="3">3 人</button>
+            <button type="button" class="installment-chip" data-split-people="4">4 人</button>
+            <button type="button" class="installment-chip" data-split-people="5">5 人</button>
+          </div>
+          <label class="installment-custom-row" for="split-people-input">
+            <span>自訂人數（2–99 人）</span>
+            <input id="split-people-input" type="number" inputmode="numeric" min="2" max="99" step="1" class="text-input tabular" value="2">
+          </label>
+          <div id="split-preview" class="installment-preview tabular"></div>
+          <div id="split-error" class="sheet-error" role="alert" hidden></div>
         </div>
       </section>
     </div>

@@ -108,7 +108,7 @@ export {
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.16.4.2';
+export const APP_VERSION = '0.16.5.0';
 import {
   MASKED_AMOUNT,
   EXPENSE_CATEGORIES,
@@ -964,6 +964,16 @@ function initBrowserApp() {
     recurringDeleteBtn: document.getElementById('recurring-delete-btn'),
     checkUpdateBtn: document.getElementById('check-update-btn'),
     settingsUpdateDot: document.getElementById('settings-update-dot'),
+    editSplitBtn: document.getElementById('edit-split-btn'),
+    splitModal: document.getElementById('split-modal'),
+    splitCancelBtn: document.getElementById('split-cancel-btn'),
+    splitApplyBtn: document.getElementById('split-apply-btn'),
+    splitModeBtns: document.getElementById('split-mode-btns'),
+    splitTotalInput: document.getElementById('split-total-input'),
+    splitPeopleChips: document.getElementById('split-people-chips'),
+    splitPeopleInput: document.getElementById('split-people-input'),
+    splitPreview: document.getElementById('split-preview'),
+    splitError: document.getElementById('split-error'),
     editInstallmentBtn: document.getElementById('edit-installment-btn'),
     editToRecurringBtn: document.getElementById('edit-to-recurring-btn'),
     installmentModal: document.getElementById('installment-modal'),
@@ -3326,6 +3336,7 @@ function initBrowserApp() {
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       if (els.confirmModal && !els.confirmModal.hidden) resolveConfirmDialog(false);
+      else if (els.splitModal && !els.splitModal.hidden) modalsView.closeSplitModal();
       else if (els.installmentModal && !els.installmentModal.hidden) closeInstallmentModal();
       else if (modalsView.isCategoryVisualOpen()) closeCategoryVisualModal();
       else if (els.recurringModal && !els.recurringModal.hidden) closeRecurringModal();
@@ -3344,6 +3355,7 @@ function initBrowserApp() {
     if (!els.editModal || els.editModal.hidden) return;
     if (
       (els.confirmModal && !els.confirmModal.hidden) ||
+      (els.splitModal && !els.splitModal.hidden) ||
       (els.installmentModal && !els.installmentModal.hidden) ||
       modalsView.isCategoryVisualOpen() ||
       (els.noteModal && !els.noteModal.hidden) ||

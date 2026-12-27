@@ -84,7 +84,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.16.4.2'));
+  assert.ok(html.includes('SheetFlow v0.16.5.0'));
   assert.ok(html.includes('id="cal-yesterday-btn"'));
   assert.ok(html.includes('id="edit-save-more-btn"'));
   assert.ok(html.includes('id="budget-sync-future-btn"'));
@@ -1332,18 +1332,46 @@ test('v0.16.4.1: Analytics smoothness (renderDrilldownOnly, KPI memo, header col
 });
 
 test('v0.16.4.2: anti-accidental pager swipe lock, smoothed velocity, and horizontal strip exclusions', () => {
-  const html = readText('index.html');
   const app = readText('app.js');
-  const sw = readText('sw.js');
   const gestures = readText('src/gestures-and-motion.js');
 
-  assert.ok(app.includes("export const APP_VERSION = '0.16.4.2';"));
-  assert.ok(sw.includes("const APP_VERSION = '0.16.4.2';"));
-  assert.ok(html.includes('SheetFlow v0.16.4.2'));
   assert.ok(app.includes('.ledger-quick-filter-bar, .analytics-preset-row, .pill-row'));
   assert.ok(app.includes('absDx < 22 || absDx <= absDy * 1.8'));
   assert.ok(gestures.includes('absDx >= 40 && velocityX <= -0.55'));
 });
+
+test('v0.16.5.0 (U3+V3+F2+F1): multi-ledger quick date, glass-flat templates scrim/border, AA split modal, and upcoming bills Safe-to-Spend', () => {
+  const html = readText('index.html');
+  const css = readText('styles.css');
+  const app = readText('app.js');
+  const sw = readText('sw.js');
+  const editorSrc = readText('src/views/editor-view.js');
+  const modalsSrc = readText('src/views/modals-view.js');
+  const budgetSrc = readText('src/views/budget-view.js');
+  const glossary = readText('GLOSSARY.md');
+
+  assert.ok(app.includes("export const APP_VERSION = '0.16.5.0';"));
+  assert.ok(sw.includes("const APP_VERSION = '0.16.5.0';"));
+  assert.ok(html.includes('SheetFlow v0.16.5.0'));
+
+  // U3 & V3
+  assert.ok(editorSrc.includes("isToday ? '昨天' : '今天'"));
+  assert.ok(css.includes('html[data-theme="glass-flat"] .quick-templates-backdrop'));
+  assert.equal(css.includes('html[data-theme="glass-flat"] .quick-templates-popover.lg-glass {'), false);
+
+  // F2
+  assert.ok(html.includes('id="edit-split-btn"'));
+  assert.ok(html.includes('id="split-modal"'));
+  assert.ok(modalsSrc.includes('computeSplitCalculation'));
+  assert.ok(modalsSrc.includes('openSplitModal'));
+
+  // F1
+  assert.ok(budgetSrc.includes('computeUpcomingRecurringSummary'));
+  assert.ok(budgetSrc.includes('computeSafeToSpend'));
+  assert.ok(css.includes('.budget-upcoming-box'));
+  assert.ok(glossary.includes('Safe-to-Spend（安全可動用餘額）'));
+});
+
 
 
 

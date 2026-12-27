@@ -16,8 +16,10 @@ import {
   formatCurrency,
   formatTransactionsToCsv,
   buildInstallmentPayloads,
+  computeSplitCalculation,
 } from '../domain.js';
 import {
+  extractNoteTags,
   extractSingleFilterTag,
   resolveDefaultSettleTargetTag,
   replaceNoteTag,
@@ -280,6 +282,73 @@ export function createModalsView({ store, syncEngine, calc, state, els, helpers,
     if (els.installmentPeriodsInput) els.installmentPeriodsInput.value = '3';
     els.installmentModal.hidden = false;
     renderInstallmentPreview();
+  }
+
+  /* ===== AA Split / Proxy-Pay Calculator Modal ===== */
+  let splitMode = 'aa';
+
+  function closeSplitModal() {
+    if (!els.splitModal) return;
+    els.splitModal.hidden = true;
+    if (els.splitError) els.splitError.hidden = true;
+  }
+
+  function renderSplitPreview() {
+    if (!els.splitModal || !els.splitPreview) return;
+    const totalAmt = Math.max(0, Math.round(Number(els.splitTotalInput?.value) || 0));
+    const rawPeople = Math.trunc(Number(els.splitPeopleInput?.value) || 0);
+    if (els.splitModeBtns) {
+      for (const btn of els.splitModeBtns.querySelectorAll('[data-split-mode]')) {
+        const active = btn.dataset.splitMode === splitMode;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-pressed', String(active));
+      }
+    }
+    if (els.splitPeopleChips) {
+      for (const chip of els.splitPeopleChips.querySelectorAll('[data-split-people]')) {
+        chip.classList.toggle('is-active', Number(chip.dataset.splitPeople) === rawPeople);
+      }
+    }
+    if (els.splitError) els.splitError.hidden = true;
+    if (totalAmt < 2 || rawPeople < 2 || rawPeople > 99) {
+      els.splitPreview.textContent = '請輸入總額（>= 2）與人數（2–99 人）';
+      if (els.splitApplyBtn) els.splitApplyBtn.disabled = true;
+      return;
+    }
+    const res = computeSplitCalculation({
+      totalAmount: totalAmt,
+      peopleCount: rawPeople,
+      mode: splitMode,
+    });
+    els.splitPreview.replaceChildren();
+    const line1 = createEl('div', '');
+    const line2 = createEl('div', '');
+    if (res.mode === 'proxy') {
+      line1.innerHTML = `實付總額 <strong>NT$ ${formatCurrency(res.appliedAmount)}</strong>（每人約 NT$ ${formatCurrency(res.perPerson)}）`;
+      line2.textContent = `套用後將自動在備註加上「${res.tagToAdd} ${res.noteAddon}」`;
+    } else {
+      line1.innerHTML = `自己這份 <strong>NT$ ${formatCurrency(res.appliedAmount)}</strong>（總額 NT$ ${formatCurrency(res.totalAmount)} ÷ ${res.peopleCount} 人）`;
+      line2.textContent = `套用後將回填計算機並在備註加上「${res.noteAddon}」`;
+    }
+    els.splitPreview.append(line1, line2);
+    if (els.splitApplyBtn) els.splitApplyBtn.disabled = res.appliedAmount < 1;
+  }
+
+  function openSplitModal() {
+    if (!els.splitModal || state.editingTx || state.sheetType !== TX_TYPE.expense) return;
+    if (calc.hasOperator()) {
+      calc.evaluate();
+      renderCalcAndBudgetHint();
+    }
+    const amt = calc.getValue();
+    splitMode = 'aa';
+    if (els.splitTotalInput) els.splitTotalInput.value = amt > 0 ? String(amt) : '';
+    if (els.splitPeopleInput) els.splitPeopleInput.value = '2';
+    els.splitModal.hidden = false;
+    renderSplitPreview();
+    if (els.splitTotalInput && amt <= 0) {
+      els.splitTotalInput.focus({ preventScroll: true });
+    }
   }
 
   /* ===== F2: Filtered List Copy / CSV & #Tag Settle / Replace ===== */
@@ -725,6 +794,82 @@ export function createModalsView({ store, syncEngine, calc, state, els, helpers,
       });
     }
 
+    if (els.editSplitBtn) {
+      els.editSplitBtn.addEventListener('click', openSplitModal);
+    }
+    if (els.splitCancelBtn) {
+      els.splitCancelBtn.addEventListener('click', closeSplitModal);
+    }
+    if (els.splitModal) {
+      els.splitModal.addEventListener('click', (e) => {
+        if (e.target === els.splitModal) closeSplitModal();
+      });
+    }
+    if (els.splitModeBtns) {
+      els.splitModeBtns.addEventListener('click', (e) => {
+        const btn = e.target?.closest?.('[data-split-mode]');
+        if (!btn) return;
+        splitMode = btn.dataset.splitMode === 'proxy' ? 'proxy' : 'aa';
+        triggerHaptic('selection');
+        renderSplitPreview();
+      });
+    }
+    if (els.splitPeopleChips && els.splitPeopleInput) {
+      els.splitPeopleChips.addEventListener('click', (e) => {
+        const chip = e.target?.closest?.('[data-split-people]');
+        if (!chip) return;
+        els.splitPeopleInput.value = chip.dataset.splitPeople || '2';
+        triggerHaptic('selection');
+        renderSplitPreview();
+      });
+    }
+    if (els.splitTotalInput) {
+      els.splitTotalInput.addEventListener('input', renderSplitPreview);
+    }
+    if (els.splitPeopleInput) {
+      els.splitPeopleInput.addEventListener('input', renderSplitPreview);
+    }
+    if (els.splitApplyBtn) {
+      els.splitApplyBtn.addEventListener('click', () => {
+        if (els.splitError) els.splitError.hidden = true;
+        const totalAmt = Math.max(0, Math.round(Number(els.splitTotalInput?.value) || 0));
+        const rawPeople = Math.trunc(Number(els.splitPeopleInput?.value) || 0);
+        if (totalAmt < 2 || rawPeople < 2 || rawPeople > 99) {
+          if (els.splitError) {
+            els.splitError.textContent = '請輸入有效總額（>= 2）與人數（2–99 人）';
+            els.splitError.hidden = false;
+          }
+          return;
+        }
+        const res = computeSplitCalculation({
+          totalAmount: totalAmt,
+          peopleCount: rawPeople,
+          mode: splitMode,
+        });
+        calc.setValue(res.appliedAmount);
+        const existingNote = String(state.sheetNote || '').trim();
+        const existingTags = extractNoteTags(existingNote);
+        const parts = [];
+        if (existingNote) parts.push(existingNote);
+        if (res.tagToAdd && !existingTags.includes(res.tagToAdd)) {
+          parts.push(res.tagToAdd);
+        }
+        if (res.noteAddon && !existingNote.includes(res.noteAddon)) {
+          parts.push(res.noteAddon);
+        }
+        state.sheetNote = parts.join(' ').trim().slice(0, 200);
+        closeSplitModal();
+        renderCalcAndBudgetHint();
+        renderEditorSheet();
+        triggerHaptic('success');
+        showToast(
+          res.mode === 'proxy'
+            ? `已套用代墊 NT$ ${formatCurrency(res.appliedAmount)} 並標記 #代墊`
+            : `已套用 AA 自付 NT$ ${formatCurrency(res.appliedAmount)}`,
+        );
+      });
+    }
+
     if (els.editInstallmentBtn) {
       els.editInstallmentBtn.addEventListener('click', openInstallmentModal);
     }
@@ -863,6 +1008,9 @@ export function createModalsView({ store, syncEngine, calc, state, els, helpers,
     closeInstallmentModal,
     openInstallmentModal,
     renderInstallmentPreview,
+    closeSplitModal,
+    openSplitModal,
+    renderSplitPreview,
     handleCopyFilteredList,
     handleExportFilteredCsv,
     openTagSettleModal,

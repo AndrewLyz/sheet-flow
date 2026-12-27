@@ -281,19 +281,19 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     const isSingleLedger =
       catalogs.ledgers.length <= 1 &&
       (!state.sheetLedger || state.sheetLedger === MASTER_LEDGER_NAME);
-    const showQuickDate = Boolean(isSingleLedger && !state.editingTx && els.sheetQuickDateBtn);
+    const showQuickDate = Boolean(!state.editingTx && els.sheetQuickDateBtn);
     if (els.sheetQuickDateBtn) {
       els.sheetQuickDateBtn.hidden = !showQuickDate;
       if (showQuickDate) {
         const todayIso = formatLocalDate(new Date());
         const isToday = state.sheetDate === todayIso;
-        els.sheetQuickDateBtn.textContent = isToday ? '切到昨天' : '回到今天';
+        els.sheetQuickDateBtn.textContent = isToday ? '昨天' : '今天';
         els.sheetQuickDateBtn.classList.toggle('is-yesterday', !isToday);
         els.sheetQuickDateBtn.setAttribute('aria-label', isToday ? '切換日期為昨天' : '切換日期為今天');
       }
     }
     if (els.sheetLedgerDropdown) {
-      els.sheetLedgerDropdown.hidden = showQuickDate;
+      els.sheetLedgerDropdown.hidden = Boolean(isSingleLedger && showQuickDate);
     }
 
     if (els.sheetLedgerBtn && els.sheetLedgerMenu) {
@@ -365,6 +365,9 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
       }
     }
 
+    if (els.editSplitBtn) {
+      els.editSplitBtn.hidden = Boolean(state.editingTx || state.sheetType !== TX_TYPE.expense);
+    }
     if (els.editInstallmentBtn) {
       els.editInstallmentBtn.hidden = Boolean(state.editingTx || state.sheetType !== TX_TYPE.expense);
     }

@@ -7,6 +7,8 @@ import {
   formatLocalDate,
   formatCurrency,
   computeBudgetModel,
+  computeUpcomingRecurringSummary,
+  computeSafeToSpend,
   selectTopBudgetAlertCategories,
   getCategoryVisual,
 } from '../domain.js';
@@ -37,6 +39,24 @@ export function createBudgetView({ store, state, els, helpers, actions }) {
     });
   }
 
+  function getUpcomingRecurringForMonth(view) {
+    const catalogs = store.getCatalogs();
+    const rules =
+      typeof store.getRecurringRules === 'function'
+        ? store.getRecurringRules()
+        : Array.isArray(catalogs.recurringRules)
+        ? catalogs.recurringRules
+        : [];
+    return computeUpcomingRecurringSummary({
+      rules,
+      month: state.selectedMonth,
+      ledger: state.activeLedger,
+      transactions: view.transactions,
+      skippedRecurringIds: catalogs.skippedRecurringIds || [],
+      todayIso: formatLocalDate(new Date()),
+    });
+  }
+
   function renderLedgerBudgetStrip(view, { animate = false } = {}) {
     if (!els.ledgerBudgetStrip) return;
     const model = getCurrentBudgetModel(view);
@@ -49,7 +69,13 @@ export function createBudgetView({ store, state, els, helpers, actions }) {
     }
     els.ledgerBudgetStrip.hidden = false;
     const topAlerts = selectTopBudgetAlertCategories(model, 3);
-    state.ledgerBudgetHasAlerts = topAlerts.length > 0;
+    const upcoming = getUpcomingRecurringForMonth(view);
+    const safeToSpend = computeSafeToSpend({
+      budgetRemaining: model.remaining,
+      upcomingRecurringTotal: upcoming.totalAmount,
+      hasBudget: model.hasBudget,
+    });
+    state.ledgerBudgetHasAlerts = topAlerts.length > 0 || upcoming.count > 0;
     if (!state.ledgerBudgetHasAlerts) {
       state.ledgerBudgetExpanded = false;
     }
@@ -92,7 +118,7 @@ export function createBudgetView({ store, state, els, helpers, actions }) {
       }
     }
     if (els.ledgerBudgetDrawer) {
-      if (!state.ledgerBudgetExpanded || topAlerts.length === 0) {
+      if (!state.ledgerBudgetExpanded || !state.ledgerBudgetHasAlerts) {
         els.ledgerBudgetDrawer.hidden = true;
         els.ledgerBudgetDrawer.replaceChildren();
       } else {
@@ -139,6 +165,30 @@ export function createBudgetView({ store, state, els, helpers, actions }) {
           row.append(head, track);
           els.ledgerBudgetDrawer.appendChild(row);
         }
+        if (upcoming.count > 0) {
+          const fmtCompact = (n) =>
+            state.privacy.hideExpense ? MASKED_AMOUNT : `NT$ ${formatCurrency(Math.abs(n))}`;
+          const upRow = createEl('button', 'ledger-upcoming-row');
+          upRow.type = 'button';
+          upRow.addEventListener('click', () => switchTab('budget'));
+          upRow.appendChild(
+            createEl('span', 'tabular', `待扣固定支出 ${upcoming.count} 筆 · ${fmtCompact(upcoming.totalAmount)}`),
+          );
+          if (safeToSpend !== null) {
+            const safeLabel =
+              safeToSpend < 0
+                ? `安全可動用 -${fmtCompact(safeToSpend)}`
+                : `安全可動用 ${fmtCompact(safeToSpend)}`;
+            upRow.appendChild(
+              createEl(
+                'strong',
+                `tabular${safeToSpend < 0 ? ' is-over' : ' is-ok'}`,
+                safeLabel,
+              ),
+            );
+          }
+          els.ledgerBudgetDrawer.appendChild(upRow);
+        }
         const manageBtn = createEl('button', 'ledger-budget-manage-btn', '管理預算 →');
         manageBtn.type = 'button';
         manageBtn.addEventListener('click', () => switchTab('budget'));
@@ -154,6 +204,12 @@ export function createBudgetView({ store, state, els, helpers, actions }) {
   ) {
     if (!els.budgetHeroBody || !els.budgetCatList) return;
     const model = getCurrentBudgetModel(view);
+    const upcoming = getUpcomingRecurringForMonth(view);
+    const safeToSpend = computeSafeToSpend({
+      budgetRemaining: model.remaining,
+      upcomingRecurringTotal: upcoming.totalAmount,
+      hasBudget: model.hasBudget,
+    });
     const hideAmt = state.privacy.hideExpense;
     const fmtAmt = (n) => (hideAmt ? MASKED_AMOUNT : `NT$ ${formatCurrency(Math.abs(n))}`);
 
@@ -237,6 +293,55 @@ export function createBudgetView({ store, state, els, helpers, actions }) {
           ),
         );
       }
+    }
+
+    if (upcoming.count > 0) {
+      const box = createEl('div', 'budget-upcoming-box');
+      const expanded = Boolean(state.budgetUpcomingExpanded);
+      const toggleBtn = createEl(
+        'button',
+        `budget-upcoming-toggle${expanded ? ' is-expanded' : ''}`,
+      );
+      toggleBtn.type = 'button';
+      toggleBtn.setAttribute('aria-expanded', String(expanded));
+      toggleBtn.appendChild(
+        createEl('span', 'budget-upcoming-left tabular', `待扣固定支出 ${upcoming.count} 筆 · ${fmtAmt(upcoming.totalAmount)}`),
+      );
+      const rightWrap = createEl('span', 'budget-upcoming-right tabular');
+      if (safeToSpend !== null) {
+        const safeText =
+          safeToSpend < 0
+            ? `安全可動用 -${fmtAmt(safeToSpend)}`
+            : `安全可動用 ${fmtAmt(safeToSpend)}`;
+        rightWrap.appendChild(
+          createEl('strong', safeToSpend < 0 ? 'is-over' : 'is-ok', safeText),
+        );
+      }
+      const chev = createEl('span', 'budget-upcoming-chev', '▾');
+      chev.setAttribute('aria-hidden', 'true');
+      rightWrap.appendChild(chev);
+      toggleBtn.appendChild(rightWrap);
+      toggleBtn.addEventListener('click', () => {
+        state.budgetUpcomingExpanded = !state.budgetUpcomingExpanded;
+        renderBudgetView(view, { forceFromZero: false });
+      });
+      box.appendChild(toggleBtn);
+
+      if (expanded) {
+        const listEl = createEl('div', 'budget-upcoming-list');
+        for (const item of upcoming.items) {
+          const row = createEl('div', 'budget-upcoming-item');
+          const mmdd = `${item.dueDate.slice(5, 7)}/${item.dueDate.slice(8, 10)}`;
+          row.append(
+            createEl('span', 'budget-upcoming-date tabular', mmdd),
+            createEl('span', 'budget-upcoming-title', item.title),
+            createEl('strong', 'budget-upcoming-amt tabular', fmtAmt(item.amount)),
+          );
+          listEl.appendChild(row);
+        }
+        box.appendChild(listEl);
+      }
+      els.budgetHeroBody.appendChild(box);
     }
 
     els.budgetCatList.replaceChildren();

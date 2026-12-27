@@ -76,3 +76,8 @@ _Avoid_：Category、Hashtag、Label
 位於明細頁清單上方的暫時性單選篩選條件（涵蓋「全部」、「支出」、「收入」以及當月動態出現的 **Note Tag（備註標籤）** 與常用 **Payment Method（付款方式）**）；僅篩選目前 **Ledger Month（帳務月份）** 與 **Ledger（帳本）** 底下顯示的明細與多選對象，不改動頁面上方的整月收支結餘摘要，並於切換月份或帳本時自動重設為「全部」。
 _Avoid_：Global Search、Saved View、Filter Preset
 
+**Safe-to-Spend（安全可動用餘額）**：
+在已設定 **Budget（每月預算）** 的當月，將本月剩餘預算扣除尚未到期且尚未入帳的已啟用固定支出（**Recurring Rule（固定收支規則）**）總額後，使用者在該月剩餘天數中真正可安心動用的餘額。
+_Avoid_：Available Balance、帳戶餘額
+
+

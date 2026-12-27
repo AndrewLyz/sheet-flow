@@ -8028,7 +8028,7 @@ test('v0.15.10.0 (U4): calculator decimals, adaptive 000/decimal key, single-led
   editorView.renderEditorSheet();
   assert.equal(sheetQuickDateBtn.hidden, false);
   assert.equal(sheetLedgerDropdown.hidden, true);
-  assert.equal(sheetQuickDateBtn.textContent, '切到昨天');
+  assert.equal(sheetQuickDateBtn.textContent, '昨天');
   assert.equal(calcTripleZeroBtn.textContent, '000');
   assert.equal(calcTripleZeroBtn.dataset.adaptiveMode, '000');
 
@@ -8038,10 +8038,10 @@ test('v0.15.10.0 (U4): calculator decimals, adaptive 000/decimal key, single-led
   assert.equal(calcTripleZeroBtn.textContent, '.');
   assert.equal(calcTripleZeroBtn.dataset.adaptiveMode, 'decimal');
 
-  // Switch date to yesterday -> button flips to 回到今天
+  // Switch date to yesterday -> button flips to 今天
   editorState.sheetDate = '2020-01-01';
   editorView.renderEditorSheet();
-  assert.equal(sheetQuickDateBtn.textContent, '回到今天');
+  assert.equal(sheetQuickDateBtn.textContent, '今天');
 
   // Edit mode hides quick-date and disables ledger button when single-ledger
   editorState.editingTx = { id: 'tx_1', syncStatus: 'synced' };
@@ -8050,11 +8050,11 @@ test('v0.15.10.0 (U4): calculator decimals, adaptive 000/decimal key, single-led
   assert.equal(sheetLedgerDropdown.hidden, false);
   assert.equal(sheetLedgerBtn.disabled, true);
 
-  // Adding a 2nd ledger restores dropdown in Create mode
+  // Adding a 2nd ledger shows both dropdown and compact quick-date button in Create mode (U3)
   store.addCatalogItem('ledgers', '旅遊帳');
   editorState.editingTx = null;
   editorView.renderEditorSheet();
-  assert.equal(sheetQuickDateBtn.hidden, true);
+  assert.equal(sheetQuickDateBtn.hidden, false);
   assert.equal(sheetLedgerDropdown.hidden, false);
   assert.equal(sheetLedgerBtn.disabled, false);
 
@@ -9279,6 +9279,81 @@ test('v0.16.4.1: analyticsView.renderDrilldownOnly skips chart/KPI rebuild and a
     else globalThis.document = prevDoc;
   }
 });
+
+test('v0.16.5.0 (F2+F1): computeSplitCalculation (AA & proxy-pay), computeUpcomingRecurringSummary, and computeSafeToSpend', async () => {
+  const {
+    computeSplitCalculation,
+    computeUpcomingRecurringSummary,
+    computeSafeToSpend,
+  } = await import('../src/domain.js');
+
+  // 1. F2: AA split rounds to nearest TWD integer & generates AA note
+  const aa = computeSplitCalculation({ totalAmount: 1000, peopleCount: 3, mode: 'aa' });
+  assert.equal(aa.appliedAmount, 333);
+  assert.equal(aa.perPerson, 333);
+  assert.equal(aa.noteAddon, 'AA 1,000/3人');
+  assert.equal(aa.tagToAdd, '');
+
+  // 2. F2: Proxy-pay keeps full cash-flow total, computes others' share, and adds #代墊 tag
+  const proxy = computeSplitCalculation({ totalAmount: 1200, peopleCount: 4, mode: 'proxy' });
+  assert.equal(proxy.appliedAmount, 1200);
+  assert.equal(proxy.perPerson, 300);
+  assert.equal(proxy.otherShare, 900);
+  assert.equal(proxy.noteAddon, '代墊 900（3人）');
+  assert.equal(proxy.tagToAdd, '#代墊');
+
+  // 3. F1: Upcoming recurring filters strictly after todayIso, respects enabled/type/ledger/existing/skipped
+  const rules = [
+    { id: 'r1', enabled: true, type: '支出', frequency: 'monthly', dayOfMonth: 28, amount: 12000, merchant: '房東', category: '居住日用', ledger: MASTER_LEDGER_NAME },
+    { id: 'r2', enabled: true, type: '支出', frequency: 'monthly', dayOfMonth: 10, amount: 500, merchant: '電信費', category: '固定與其他', ledger: MASTER_LEDGER_NAME }, // already past todayIso=15
+    { id: 'r3', enabled: true, type: '收入', frequency: 'monthly', dayOfMonth: 25, amount: 50000, merchant: '薪資', category: '薪資', ledger: MASTER_LEDGER_NAME }, // income ignored
+    { id: 'r4', enabled: false, type: '支出', frequency: 'monthly', dayOfMonth: 26, amount: 300, merchant: '停用訂閱', category: '固定與其他', ledger: MASTER_LEDGER_NAME },
+    { id: 'r5', enabled: true, type: '支出', frequency: 'monthly', dayOfMonth: 20, amount: 800, merchant: '旅遊保險', category: '固定與其他', ledger: '旅遊' },
+    { id: 'r6', enabled: true, type: '支出', frequency: 'monthly', dayOfMonth: 22, amount: 600, merchant: '已入帳健身', category: '運動娛樂', ledger: MASTER_LEDGER_NAME },
+    { id: 'r7', enabled: true, type: '支出', frequency: 'monthly', dayOfMonth: 24, amount: 400, merchant: '已略過串流', category: '運動娛樂', ledger: MASTER_LEDGER_NAME },
+  ];
+  const upMaster = computeUpcomingRecurringSummary({
+    rules,
+    month: '2026-12',
+    ledger: MASTER_LEDGER_NAME,
+    transactions: [{ id: 'rec_r6_2026-12' }],
+    skippedRecurringIds: ['rec_r7_2026-12'],
+    todayIso: '2026-12-15',
+  });
+  assert.equal(upMaster.count, 2);
+  assert.equal(upMaster.totalAmount, 12800);
+  assert.deepEqual(
+    upMaster.items.map((i) => i.ruleId),
+    ['r5', 'r1'],
+  );
+
+  // Sub-ledger filters only that ledger's upcoming rules
+  const upTravel = computeUpcomingRecurringSummary({
+    rules,
+    month: '2026-12',
+    ledger: '旅遊',
+    transactions: [],
+    skippedRecurringIds: [],
+    todayIso: '2026-12-15',
+  });
+  assert.equal(upTravel.count, 1);
+  assert.equal(upTravel.totalAmount, 800);
+
+  // Past month returns empty
+  const upPast = computeUpcomingRecurringSummary({
+    rules,
+    month: '2026-11',
+    ledger: MASTER_LEDGER_NAME,
+    todayIso: '2026-12-15',
+  });
+  assert.equal(upPast.count, 0);
+
+  // 4. F1: Safe-to-Spend calculation
+  assert.equal(computeSafeToSpend({ budgetRemaining: 20000, upcomingRecurringTotal: 12800, hasBudget: true }), 7200);
+  assert.equal(computeSafeToSpend({ budgetRemaining: 5000, upcomingRecurringTotal: 12800, hasBudget: true }), -7800);
+  assert.equal(computeSafeToSpend({ budgetRemaining: 0, upcomingRecurringTotal: 12800, hasBudget: false }), null);
+});
+
 
 
 
