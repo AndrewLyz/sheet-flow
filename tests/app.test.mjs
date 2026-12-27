@@ -8768,8 +8768,7 @@ test('v0.16.2.0 (Apple Pay auto-record): buildShortcutAutoPostTemplate and GAS a
   assert.equal(tplObj.transaction.ledger, '旅遊帳本');
 
   // 2. Evaluate gas/Code.gs helper functions in isolated vm sandbox
-  const gsPath = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../gas/Code.gs');
-  const gsCode = fs.readFileSync(gsPath, 'utf8');
+  const gsCode = fs.readFileSync(new URL('../gas/Code.gs', import.meta.url), 'utf8');
   const sandbox = {
     Utilities: {
       formatDate: (_d, _tz, fmt) => (fmt === 'yyyy-MM-dd' ? '2026-12-26' : '20261226103000'),
@@ -8895,8 +8894,7 @@ test('v0.16.3.0 (P1+P2+U1): SWR txVer pull, GAS cache/dedupe/INVALID_AMOUNT, and
   assert.equal(refreshCount, 3);
 
   // 2. P2: GAS CacheService merchant index caching & 60s dedupe key/read/write
-  const gsPath = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../gas/Code.gs');
-  const gsCode = fs.readFileSync(gsPath, 'utf8');
+  const gsCode = fs.readFileSync(new URL('../gas/Code.gs', import.meta.url), 'utf8');
   const cacheMap = new Map();
   let sheetScanCount = 0;
   const sandbox = {
