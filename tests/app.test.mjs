@@ -1277,15 +1277,17 @@ test('Slice F: groupTransactionsByDate sorts descending, labels today/yesterday/
 });
 
 test('Slice G: computeSwipeTargetPage resolves threshold, flick velocity, and [0, 1] boundary clamping', () => {
-  // Distance > 22% switches pages
-  assert.equal(computeSwipeTargetPage({ currentPage: 0, deltaX: -100, viewportWidth: 390, velocityX: 0 }), 1);
+  // Distance >= 30% switches pages; shorter drags without fast flick stay put
+  assert.equal(computeSwipeTargetPage({ currentPage: 0, deltaX: -120, viewportWidth: 390, velocityX: 0 }), 1);
+  assert.equal(computeSwipeTargetPage({ currentPage: 0, deltaX: -100, viewportWidth: 390, velocityX: 0 }), 0);
   assert.equal(computeSwipeTargetPage({ currentPage: 0, deltaX: -40, viewportWidth: 390, velocityX: 0 }), 0);
-  assert.equal(computeSwipeTargetPage({ currentPage: 1, deltaX: 100, viewportWidth: 390, velocityX: 0 }), 0);
-  assert.equal(computeSwipeTargetPage({ currentPage: 1, deltaX: 40, viewportWidth: 390, velocityX: 0 }), 1);
+  assert.equal(computeSwipeTargetPage({ currentPage: 1, deltaX: 120, viewportWidth: 390, velocityX: 0 }), 0);
+  assert.equal(computeSwipeTargetPage({ currentPage: 1, deltaX: 100, viewportWidth: 390, velocityX: 0 }), 1);
 
-  // Fast flick switches even on shorter drag
-  assert.equal(computeSwipeTargetPage({ currentPage: 0, deltaX: -30, viewportWidth: 390, velocityX: -0.45 }), 1);
-  assert.equal(computeSwipeTargetPage({ currentPage: 1, deltaX: 30, viewportWidth: 390, velocityX: 0.45 }), 0);
+  // Fast flick requires both >= 40px distance and >= 0.55 velocity (blocks tiny release jitter)
+  assert.equal(computeSwipeTargetPage({ currentPage: 0, deltaX: -25, viewportWidth: 390, velocityX: -0.9 }), 0);
+  assert.equal(computeSwipeTargetPage({ currentPage: 0, deltaX: -45, viewportWidth: 390, velocityX: -0.6 }), 1);
+  assert.equal(computeSwipeTargetPage({ currentPage: 1, deltaX: 45, viewportWidth: 390, velocityX: 0.6 }), 0);
 
   // Clamping at boundaries
   assert.equal(computeSwipeTargetPage({ currentPage: 0, deltaX: 180, viewportWidth: 390, velocityX: 0.9 }), 0);

@@ -108,7 +108,7 @@ export {
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.16.4.1';
+export const APP_VERSION = '0.16.4.2';
 import {
   MASKED_AMOUNT,
   EXPENSE_CATEGORIES,
@@ -2483,7 +2483,7 @@ function initBrowserApp() {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
       if (
         e.target.closest(
-          'button, input, a, .donut-seg, .segmented, .analytics-seg-row, .analytics-time-bars',
+          'button, input, a, .donut-seg, .segmented, .analytics-seg-row, .analytics-time-bars, .ledger-quick-filter-bar, .analytics-preset-row, .pill-row',
         )
       ) {
         return;
@@ -2508,12 +2508,14 @@ function initBrowserApp() {
       const dy = e.clientY - startY;
 
       if (!lockedHorizontal) {
-        if (Math.abs(dy) > 9 && Math.abs(dy) > Math.abs(dx) * 1.05) {
+        const absDx = Math.abs(dx);
+        const absDy = Math.abs(dy);
+        if (absDy >= 8 && absDy >= absDx * 0.65) {
           aborted = true;
           active = false;
           return;
         }
-        if (Math.abs(dx) < 9) return;
+        if (absDx < 22 || absDx <= absDy * 1.8) return;
         if (rowFg) {
           const rowOpen =
             Boolean(rowFg.closest('.tx-swipe-wrap.is-open')) ||
@@ -2538,10 +2540,13 @@ function initBrowserApp() {
       }
 
       const now = performance.now();
-      const dt = Math.max(1, now - lastTime);
-      vx = (e.clientX - lastX) / dt;
-      lastX = e.clientX;
-      lastTime = now;
+      const dt = now - lastTime;
+      if (dt >= 4) {
+        const instantVx = (e.clientX - lastX) / dt;
+        vx = vx * 0.6 + instantVx * 0.4;
+        lastX = e.clientX;
+        lastTime = now;
+      }
 
       const maxPage = MAIN_TABS.length - 1;
       const width = Math.max(200, els.pagerViewport.clientWidth || 390);

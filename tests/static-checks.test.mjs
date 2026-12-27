@@ -84,7 +84,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.16.4.1'));
+  assert.ok(html.includes('SheetFlow v0.16.4.2'));
   assert.ok(html.includes('id="cal-yesterday-btn"'));
   assert.ok(html.includes('id="edit-save-more-btn"'));
   assert.ok(html.includes('id="budget-sync-future-btn"'));
@@ -1317,16 +1317,11 @@ test('v0.16.4.0 (V1+V2+V4+F3+U4+P4+P5): paper-dark 4-tier elevation, note-bar 36
 });
 
 test('v0.16.4.1: Analytics smoothness (renderDrilldownOnly, KPI memo, header collapse memo, segmented blur removal, cloneNode)', () => {
-  const html = readText('index.html');
   const css = readText('styles.css');
   const app = readText('app.js');
-  const sw = readText('sw.js');
   const analyticsSrc = readText('src/views/analytics-view.js');
   const ledgerSrc = readText('src/views/ledger-view.js');
 
-  assert.ok(app.includes("export const APP_VERSION = '0.16.4.1';"));
-  assert.ok(sw.includes("const APP_VERSION = '0.16.4.1';"));
-  assert.ok(html.includes('SheetFlow v0.16.4.1'));
   assert.ok(analyticsSrc.includes('renderDrilldownOnly'));
   assert.ok(analyticsSrc.includes('lastKpiSig'));
   assert.ok(app.includes('lastHeaderCollapseKey'));
@@ -1335,6 +1330,21 @@ test('v0.16.4.1: Analytics smoothness (renderDrilldownOnly, KPI memo, header col
   assert.ok(css.includes('contain: layout style;'));
   assert.ok(ledgerSrc.includes('cloneNode(true)'));
 });
+
+test('v0.16.4.2: anti-accidental pager swipe lock, smoothed velocity, and horizontal strip exclusions', () => {
+  const html = readText('index.html');
+  const app = readText('app.js');
+  const sw = readText('sw.js');
+  const gestures = readText('src/gestures-and-motion.js');
+
+  assert.ok(app.includes("export const APP_VERSION = '0.16.4.2';"));
+  assert.ok(sw.includes("const APP_VERSION = '0.16.4.2';"));
+  assert.ok(html.includes('SheetFlow v0.16.4.2'));
+  assert.ok(app.includes('.ledger-quick-filter-bar, .analytics-preset-row, .pill-row'));
+  assert.ok(app.includes('absDx < 22 || absDx <= absDy * 1.8'));
+  assert.ok(gestures.includes('absDx >= 40 && velocityX <= -0.55'));
+});
+
 
 
 

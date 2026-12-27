@@ -22,11 +22,12 @@ export function computeSwipeTargetPage({
   const current = Math.max(0, Math.min(maxPage, Math.round(Number(currentPage) || 0)));
   const width = Math.max(1, Number(viewportWidth) || 390);
   const ratio = deltaX / width;
+  const absDx = Math.abs(deltaX);
 
-  if (deltaX < 0 && (ratio <= -0.22 || velocityX <= -0.35)) {
+  if (deltaX < 0 && (ratio <= -0.3 || (absDx >= 40 && velocityX <= -0.55))) {
     return Math.min(maxPage, current + 1);
   }
-  if (deltaX > 0 && (ratio >= 0.22 || velocityX >= 0.35)) {
+  if (deltaX > 0 && (ratio >= 0.3 || (absDx >= 40 && velocityX >= 0.55))) {
     return Math.max(0, current - 1);
   }
   return current;
