@@ -9354,6 +9354,59 @@ test('v0.16.5.0 (F2+F1): computeSplitCalculation (AA & proxy-pay), computeUpcomi
   assert.equal(computeSafeToSpend({ budgetRemaining: 0, upcomingRecurringTotal: 12800, hasBudget: false }), null);
 });
 
+test('v0.16.5.1: updateRecordsCountLabel does not throw when view is omitted on analytics/budget tabs', async () => {
+  const { createLedgerView } = await import('../src/views/ledger-view.js');
+  const recordsCount = createMockDomElement('span');
+  const ledgerBatchToggleBtn = createMockDomElement('button');
+  const state = {
+    activeTab: 'analytics',
+    analyticsScope: 'month',
+    ledgerQuickFilter: null,
+    batchMode: false,
+    privacy: { hideExpense: false, hideIncome: false },
+  };
+  const ledgerView = createLedgerView({
+    store: createLedgerStore({ storage: createMemoryStorage() }),
+    state,
+    els: { recordsCount, ledgerBatchToggleBtn },
+    helpers: {
+      createEl: createMockDomElement,
+      createCategoryBadgeEl: () => createMockDomElement('span'),
+      formatExpenseAmount: (a) => `NT$ ${a}`,
+      formatIncomeAmount: (a) => `NT$ ${a}`,
+      formatTxSignedAmount: (t) => `-NT$ ${t.amount}`,
+      formatTxRawAmount: (_t, a) => `NT$ ${a}`,
+    },
+    actions: {
+      closeLedgerPopover: () => {},
+      openSettingsSheet: () => {},
+      resetAnalyticsSelections: () => {},
+      renderAll: () => {},
+      runBackgroundSync: async () => {},
+      openDuplicateSheet: () => {},
+      confirmAndDeleteTransaction: async () => {},
+      openEditSheet: () => {},
+      openConfirmDialog: async () => true,
+      flushPendingDeleteNow: () => {},
+      openUntaggedTriage: () => {},
+      showToast: () => {},
+    },
+  });
+
+  // Calling with no args (exact call pattern in refreshAnalyticsOnly) must not throw
+  ledgerView.updateRecordsCountLabel();
+  assert.equal(recordsCount.textContent, '本月分析');
+  assert.equal(ledgerBatchToggleBtn.hidden, true);
+
+  // Even when a ledger quick filter was previously active
+  state.ledgerQuickFilter = { kind: 'type', value: '支出' };
+  state.analyticsScope = 'year';
+  ledgerView.updateRecordsCountLabel();
+  assert.equal(recordsCount.textContent, '年度分析');
+  assert.equal(ledgerBatchToggleBtn.hidden, true);
+});
+
+
 
 
 

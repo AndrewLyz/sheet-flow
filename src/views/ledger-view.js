@@ -293,7 +293,8 @@ export function createLedgerView({ store, state, els, helpers, actions }) {
     return `支出 ${formatExpenseAmount(exp)}`;
   }
 
-  function updateRecordsCountLabel(view, filteredList = null) {
+  function updateRecordsCountLabel(view = null, filteredList = null) {
+    const txList = Array.isArray(view?.transactions) ? view.transactions : [];
     if (state.activeTab === 'analytics') {
       els.recordsCount.textContent =
         state.analyticsScope === 'year'
@@ -304,18 +305,20 @@ export function createLedgerView({ store, state, els, helpers, actions }) {
     } else if (state.activeTab === 'budget') {
       els.recordsCount.textContent = '預算管理';
     } else if (state.ledgerQuickFilter) {
-      const list = Array.isArray(filteredList) ? filteredList : applyQuickFilter(view.transactions);
+      const list = Array.isArray(filteredList) ? filteredList : applyQuickFilter(txList);
       els.recordsCount.textContent = `篩選 ${list.length} 筆 · ${formatQuickFilterSubtotal(list)}`;
     } else {
-      els.recordsCount.textContent = `共 ${view.transactions.length} 筆`;
+      els.recordsCount.textContent = `共 ${txList.length} 筆`;
     }
     if (els.ledgerBatchToggleBtn) {
       const visibleCount =
-        state.ledgerQuickFilter && Array.isArray(filteredList)
+        state.activeTab !== 'ledger'
+          ? 0
+          : state.ledgerQuickFilter && Array.isArray(filteredList)
           ? filteredList.length
           : state.ledgerQuickFilter
-          ? applyQuickFilter(view.transactions).length
-          : view.transactions.length;
+          ? applyQuickFilter(txList).length
+          : txList.length;
       const showBtn = state.activeTab === 'ledger' && visibleCount > 0 && !state.batchMode;
       els.ledgerBatchToggleBtn.hidden = !showBtn;
       els.ledgerBatchToggleBtn.textContent = '多選';
