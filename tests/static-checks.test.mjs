@@ -84,7 +84,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.16.5.1'));
+  assert.ok(html.includes('SheetFlow v0.16.6.0'));
   assert.ok(html.includes('id="cal-yesterday-btn"'));
   assert.ok(html.includes('id="edit-save-more-btn"'));
   assert.ok(html.includes('id="budget-sync-future-btn"'));
@@ -1350,10 +1350,6 @@ test('v0.16.5.0 (U3+V3+F2+F1): multi-ledger quick date, glass-flat templates scr
   const budgetSrc = readText('src/views/budget-view.js');
   const glossary = readText('GLOSSARY.md');
 
-  assert.ok(app.includes("export const APP_VERSION = '0.16.5.1';"));
-  assert.ok(sw.includes("const APP_VERSION = '0.16.5.1';"));
-  assert.ok(html.includes('SheetFlow v0.16.5.1'));
-
   // U3 & V3
   assert.ok(editorSrc.includes("isToday ? '昨天' : '今天'"));
   assert.ok(css.includes('html[data-theme="glass-flat"] .quick-templates-backdrop'));
@@ -1371,6 +1367,23 @@ test('v0.16.5.0 (U3+V3+F2+F1): multi-ledger quick date, glass-flat templates scr
   assert.ok(css.includes('.budget-upcoming-box'));
   assert.ok(glossary.includes('Safe-to-Spend（安全可動用餘額）'));
 });
+
+test('v0.16.6.0 (P3): GAS per-period cache versions and contiguous row batch updates', () => {
+  const html = readText('index.html');
+  const app = readText('app.js');
+  const sw = readText('sw.js');
+  const gs = readText('gas/Code.gs');
+
+  assert.ok(app.includes("export const APP_VERSION = '0.16.6.0';"));
+  assert.ok(sw.includes("const APP_VERSION = '0.16.6.0';"));
+  assert.ok(html.includes('SheetFlow v0.16.6.0'));
+
+  assert.ok(gs.includes('TX_GLOBAL_EPOCH_KEY'));
+  assert.ok(gs.includes('getPeriodCacheVersion_'));
+  assert.ok(gs.includes('extractAffectedPeriods_'));
+  assert.ok(gs.includes('applyContiguousRowUpdates_'));
+});
+
 
 
 

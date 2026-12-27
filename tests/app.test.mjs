@@ -9406,6 +9406,95 @@ test('v0.16.5.1: updateRecordsCountLabel does not throw when view is omitted on 
   assert.equal(ledgerBatchToggleBtn.hidden, true);
 });
 
+test('v0.16.6.0 (P3): GAS per-period cache versions isolate month/year invalidation and applyContiguousRowUpdates_ batches runs', async () => {
+  const fs = await import('node:fs');
+  const vm = await import('node:vm');
+  const gsCode = fs.readFileSync(new URL('../gas/Code.gs', import.meta.url), 'utf8');
+  const cacheStore = new Map();
+  const fakeCache = {
+    get: (k) => (cacheStore.has(k) ? cacheStore.get(k) : null),
+    getAll: (keys) => {
+      const out = {};
+      for (const k of keys) {
+        if (cacheStore.has(k)) out[k] = cacheStore.get(k);
+      }
+      return out;
+    },
+    put: (k, v) => cacheStore.set(k, String(v)),
+    putAll: (obj) => {
+      for (const [k, v] of Object.entries(obj)) cacheStore.set(k, String(v));
+    },
+    remove: (k) => cacheStore.delete(k),
+    removeAll: (keys) => keys.forEach((k) => cacheStore.delete(k)),
+  };
+  const sandbox = {
+    CacheService: { getScriptCache: () => fakeCache },
+    SpreadsheetApp: { getActiveSpreadsheet: () => ({ getSpreadsheetTimeZone: () => 'Asia/Taipei' }) },
+    Utilities: {
+      newBlob: (s) => ({ getBytes: () => Buffer.from(String(s), 'utf8') }),
+    },
+    Date,
+    Math,
+    JSON,
+    String,
+    Number,
+    Array,
+    Object,
+    RegExp,
+    Boolean,
+  };
+  vm.runInNewContext(gsCode, sandbox);
+
+  // 1. Seed cached data for 2026-12, 2026-11, 2026, and 2025
+  const decVer0 = sandbox.getPeriodCacheVersion_('2026-12');
+  const novVer0 = sandbox.getPeriodCacheVersion_('2026-11');
+  const y26Ver0 = sandbox.getPeriodCacheVersion_('2026');
+  const y25Ver0 = sandbox.getPeriodCacheVersion_('2025');
+  sandbox.writeCachedTransactionsByPrefix_('2026-12', [{ id: 'd1' }], decVer0);
+  sandbox.writeCachedTransactionsByPrefix_('2026-11', [{ id: 'n1' }], novVer0);
+  sandbox.writeCachedTransactionsByPrefix_('2026', [{ id: 'd1' }, { id: 'n1' }], y26Ver0);
+  sandbox.writeCachedTransactionsByPrefix_('2025', [{ id: 'o1' }], y25Ver0);
+
+  // Mutating 2026-12 invalidates ONLY 2026-12 and 2026; 2026-11 & 2025 stay warm!
+  sandbox.bumpTxCacheVersion_(['2026-12-27']);
+  assert.equal(sandbox.readCachedTransactionsByPrefix_('2026-12'), null);
+  assert.equal(sandbox.readCachedTransactionsByPrefix_('2026'), null);
+  assert.deepEqual(sandbox.readCachedTransactionsByPrefix_('2026-11'), [{ id: 'n1' }]);
+  assert.deepEqual(sandbox.readCachedTransactionsByPrefix_('2025'), [{ id: 'o1' }]);
+
+  // Global bump (no args, e.g. bulkRename) invalidates ALL periods including 2026-11 & 2025
+  sandbox.bumpTxCacheVersion_();
+  assert.equal(sandbox.readCachedTransactionsByPrefix_('2026-11'), null);
+  assert.equal(sandbox.readCachedTransactionsByPrefix_('2025'), null);
+
+  // 2. applyContiguousRowUpdates_ coalesces [5, 6, 7, 10, 11] into 2 setValues calls
+  const rangeCalls = [];
+  const fakeSheet = {
+    getRange: (row, col, numRows, numCols) => ({
+      setValues: (vals) => {
+        rangeCalls.push({ row, col, numRows, numCols, vals });
+      },
+    }),
+  };
+  const writeCalls = sandbox.applyContiguousRowUpdates_(fakeSheet, [
+    { row: 11, cells: ['r11'] },
+    { row: 6, cells: ['r6_old'] },
+    { row: 5, cells: ['r5'] },
+    { row: 10, cells: ['r10'] },
+    { row: 7, cells: ['r7'] },
+    { row: 6, cells: ['r6_new'] }, // duplicate row -> last write wins
+  ]);
+  assert.equal(writeCalls, 2);
+  assert.equal(rangeCalls.length, 2);
+  assert.equal(rangeCalls[0].row, 5);
+  assert.equal(rangeCalls[0].numRows, 3);
+  assert.deepEqual(JSON.parse(JSON.stringify(rangeCalls[0].vals)), [['r5'], ['r6_new'], ['r7']]);
+  assert.equal(rangeCalls[1].row, 10);
+  assert.equal(rangeCalls[1].numRows, 2);
+  assert.deepEqual(JSON.parse(JSON.stringify(rangeCalls[1].vals)), [['r10'], ['r11']]);
+});
+
+
 
 
 

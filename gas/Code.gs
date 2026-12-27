@@ -183,6 +183,8 @@ function clearCachedSettingsCatalogs_() {
   } catch (_) {}
 }
 
+const TX_GLOBAL_EPOCH_KEY = 'sf_tx_epoch';
+
 function getTxCacheVersion_() {
   try {
     const cache = CacheService.getScriptCache();
@@ -197,20 +199,83 @@ function getTxCacheVersion_() {
   }
 }
 
-function bumpTxCacheVersion_() {
+function getTxGlobalEpoch_() {
   try {
     const cache = CacheService.getScriptCache();
-    cache.put(
-      TX_CACHE_VER_KEY,
-      String(Date.now()) + '_' + Math.floor(Math.random() * 1000000),
-      21600,
-    );
+    let epoch = cache.get(TX_GLOBAL_EPOCH_KEY);
+    if (!epoch) {
+      epoch = 'e' + String(Date.now()) + '_' + Math.floor(Math.random() * 1000000);
+      cache.put(TX_GLOBAL_EPOCH_KEY, epoch, 21600);
+    }
+    return epoch;
+  } catch (_) {
+    return '';
+  }
+}
+
+function getPeriodCacheVersion_(datePrefix) {
+  try {
+    const prefix = String(datePrefix || '').trim();
+    if (!prefix) return getTxCacheVersion_();
+    const cache = CacheService.getScriptCache();
+    const epoch = getTxGlobalEpoch_();
+    const key = 'sf_tx_pver_' + prefix;
+    let pver = cache.get(key);
+    if (!pver) {
+      pver = 'p' + String(Date.now()) + '_' + Math.floor(Math.random() * 1000000);
+      cache.put(key, pver, 21600);
+    }
+    return (epoch ? epoch + '_' : '') + pver;
+  } catch (_) {
+    return '';
+  }
+}
+
+function extractAffectedPeriods_(affectedDates) {
+  const periods = {};
+  if (!Array.isArray(affectedDates)) return [];
+  for (var i = 0; i < affectedDates.length; i++) {
+    const raw = String(affectedDates[i] || '').trim();
+    if (/^\d{4}-\d{2}/.test(raw)) {
+      periods[raw.slice(0, 7)] = true;
+      periods[raw.slice(0, 4)] = true;
+    } else if (/^\d{4}$/.test(raw)) {
+      periods[raw] = true;
+    }
+  }
+  return Object.keys(periods);
+}
+
+function bumpTxCacheVersion_(affectedDates) {
+  try {
+    const cache = CacheService.getScriptCache();
+    const stamp = String(Date.now()) + '_' + Math.floor(Math.random() * 1000000);
+    const updates = {};
+    updates[TX_CACHE_VER_KEY] = stamp;
+
+    const periods = extractAffectedPeriods_(affectedDates);
+    if (periods.length > 0) {
+      for (var i = 0; i < periods.length; i++) {
+        updates['sf_tx_pver_' + periods[i]] = 'p' + stamp + '_' + i;
+      }
+    } else {
+      updates[TX_GLOBAL_EPOCH_KEY] = 'e' + stamp;
+    }
+
+    if (typeof cache.putAll === 'function') {
+      cache.putAll(updates, 21600);
+    } else {
+      const keys = Object.keys(updates);
+      for (var k = 0; k < keys.length; k++) {
+        cache.put(keys[k], updates[keys[k]], 21600);
+      }
+    }
   } catch (_) {}
 }
 
 function readCachedTransactionsByPrefix_(datePrefix) {
   try {
-    const ver = getTxCacheVersion_();
+    const ver = getPeriodCacheVersion_(datePrefix);
     if (!ver) return null;
     const raw = getChunkedCache_(CacheService.getScriptCache(), 'sf_tx_' + ver + '_' + datePrefix);
     if (!raw) return null;
@@ -223,7 +288,7 @@ function readCachedTransactionsByPrefix_(datePrefix) {
 
 function writeCachedTransactionsByPrefix_(datePrefix, list, expectedVer) {
   try {
-    const ver = getTxCacheVersion_();
+    const ver = getPeriodCacheVersion_(datePrefix);
     if (!ver || !Array.isArray(list)) return;
     if (expectedVer && ver !== expectedVer) return;
     const json = JSON.stringify(list);
@@ -479,6 +544,7 @@ function doPost(e) {
     const existingIds = hasExplicitId ? getExistingIds_(sheet) : {};
     const rowsToAppend = [];
     const insertedIds = [];
+    const insertedDates = [];
     const duplicateIds = [];
     const resolvedCategories = {};
     const pendingAutoDedupeEntries = [];
@@ -543,6 +609,7 @@ function doPost(e) {
 
       existingIds[id] = true;
       insertedIds.push(id);
+      insertedDates.push(resolvedTx.date);
       rowsToAppend.push(
         [sanitizeCell_(id)].concat(buildTransactionRowCells_(resolvedTx, amount, syncTime)),
       );
@@ -560,7 +627,7 @@ function doPost(e) {
     if (rowsToAppend.length > 0) {
       const startRow = sheet.getLastRow() + 1;
       sheet.getRange(startRow, 1, rowsToAppend.length, HEADERS.length).setValues(rowsToAppend);
-      bumpTxCacheVersion_();
+      bumpTxCacheVersion_(insertedDates);
       for (var d = 0; d < pendingAutoDedupeEntries.length; d++) {
         writeAutoRecordDedupeId_(pendingAutoDedupeEntries[d].key, pendingAutoDedupeEntries[d].id);
       }
@@ -770,10 +837,14 @@ function handleUpdate_(sheet, payload, syncTime) {
     };
   }
 
+  const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone() || 'Asia/Taipei';
+  const oldDate = normalizeDateCell_(sheet.getRange(rowIndex, 2, 1, 1).getValue(), tz);
+  const newDate = String(tx.date || '').trim();
+
   sheet.getRange(rowIndex, 2, 1, HEADERS.length - 1).setValues([
     buildTransactionRowCells_(tx, amount, syncTime),
   ]);
-  bumpTxCacheVersion_();
+  bumpTxCacheVersion_([oldDate, newDate]);
 
   return {
     ok: true,
@@ -945,13 +1016,49 @@ function handleDelete_(sheet, payload) {
     };
   }
 
+  const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone() || 'Asia/Taipei';
+  const oldDate = normalizeDateCell_(sheet.getRange(rowIndex, 2, 1, 1).getValue(), tz);
   sheet.deleteRow(rowIndex);
-  bumpTxCacheVersion_();
+  bumpTxCacheVersion_(oldDate ? [oldDate] : null);
   return {
     ok: true,
     action: 'delete',
     id: id,
   };
+}
+
+function applyContiguousRowUpdates_(sheet, pendingUpdates) {
+  if (!Array.isArray(pendingUpdates) || pendingUpdates.length === 0) return 0;
+  // 若同一列在同一批次重複更新，採最後一次寫入（Last-Write-Wins）
+  const byRow = {};
+  for (var i = 0; i < pendingUpdates.length; i++) {
+    const entry = pendingUpdates[i];
+    if (!entry || !(entry.row >= 2) || !Array.isArray(entry.cells)) continue;
+    byRow[entry.row] = entry.cells;
+  }
+  const rows = Object.keys(byRow)
+    .map(function (k) {
+      return Number(k);
+    })
+    .sort(function (a, b) {
+      return a - b;
+    });
+  if (rows.length === 0) return 0;
+
+  var writeCalls = 0;
+  var idx = 0;
+  while (idx < rows.length) {
+    var runStart = rows[idx];
+    var runValues = [byRow[runStart]];
+    while (idx + 1 < rows.length && rows[idx + 1] === runStart + runValues.length) {
+      idx += 1;
+      runValues.push(byRow[rows[idx]]);
+    }
+    sheet.getRange(runStart, 2, runValues.length, HEADERS.length - 1).setValues(runValues);
+    writeCalls += 1;
+    idx += 1;
+  }
+  return writeCalls;
 }
 
 function handleBatchMutations_(sheet, payload, syncTime) {
@@ -963,21 +1070,27 @@ function handleBatchMutations_(sheet, payload, syncTime) {
   const notFoundDeleteIds = [];
   const invalidIds = [];
 
+  const tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone() || 'Asia/Taipei';
   const lastRow = sheet.getLastRow();
   const rowById = {};
+  const oldDateByRow = {};
   if (lastRow > 1) {
-    const idValues = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
-    for (var i = 0; i < idValues.length; i++) {
-      const cellVal = String(idValues[i][0] || '').trim();
+    const idDateValues = sheet.getRange(2, 1, lastRow - 1, 2).getValues();
+    for (var i = 0; i < idDateValues.length; i++) {
+      const cellVal = String(idDateValues[i][0] || '').trim();
       if (!cellVal) continue;
+      const rowNum = i + 2;
       const unescaped = cellVal.replace(/^'(?=[=+\-@])/, '');
-      if (!(cellVal in rowById)) rowById[cellVal] = i + 2;
-      if (!(unescaped in rowById)) rowById[unescaped] = i + 2;
+      if (!(cellVal in rowById)) rowById[cellVal] = rowNum;
+      if (!(unescaped in rowById)) rowById[unescaped] = rowNum;
+      oldDateByRow[rowNum] = normalizeDateCell_(idDateValues[i][1], tz);
     }
   }
 
   let anyMutated = false;
+  const affectedDates = [];
   try {
+    const pendingRowUpdates = [];
     for (var u = 0; u < updates.length; u++) {
       const tx = updates[u] || {};
       const id = String(tx.id || '').trim();
@@ -991,11 +1104,17 @@ function handleBatchMutations_(sheet, payload, syncTime) {
         notFoundUpdateIds.push(id);
         continue;
       }
-      anyMutated = true;
-      sheet.getRange(targetRow, 2, 1, HEADERS.length - 1).setValues([
-        buildTransactionRowCells_(tx, amount, syncTime),
-      ]);
+      pendingRowUpdates.push({
+        row: targetRow,
+        cells: buildTransactionRowCells_(tx, amount, syncTime),
+      });
+      if (oldDateByRow[targetRow]) affectedDates.push(oldDateByRow[targetRow]);
+      if (tx.date) affectedDates.push(String(tx.date).trim());
       updatedIds.push(id);
+    }
+    if (pendingRowUpdates.length > 0) {
+      anyMutated = true;
+      applyContiguousRowUpdates_(sheet, pendingRowUpdates);
     }
 
     const rowsToDelete = [];
@@ -1009,6 +1128,7 @@ function handleBatchMutations_(sheet, payload, syncTime) {
         continue;
       }
       deletedIds.push(delId);
+      if (oldDateByRow[delRow]) affectedDates.push(oldDateByRow[delRow]);
       if (!seenDeleteRows[delRow]) {
         seenDeleteRows[delRow] = true;
         rowsToDelete.push(delRow);
@@ -1033,7 +1153,7 @@ function handleBatchMutations_(sheet, payload, syncTime) {
     }
   } finally {
     if (anyMutated) {
-      bumpTxCacheVersion_();
+      bumpTxCacheVersion_(affectedDates.length > 0 ? affectedDates : null);
     }
   }
 
@@ -1642,7 +1762,7 @@ function readTransactionsByDatePrefix_(sheet, datePrefix, options) {
     if (cached !== null) return cached;
   }
 
-  const verBefore = getTxCacheVersion_();
+  const verBefore = getPeriodCacheVersion_(datePrefix);
   const lastRow = sheet.getLastRow();
   if (lastRow <= 1) {
     writeCachedTransactionsByPrefix_(datePrefix, [], verBefore);
