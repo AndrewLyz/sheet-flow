@@ -173,6 +173,10 @@ export function createLedgerStore({
     cachedConfigRaw = null;
     cachedConfigObj = null;
     storage.removeItem(STORAGE_KEYS.config);
+    const prefs = getPrefs();
+    if (prefs.lastSeenTxVer) {
+      writePrefs({ ...prefs, lastSeenTxVer: '' });
+    }
   }
 
   function getPrefs() {
@@ -1341,6 +1345,19 @@ export function createLedgerStore({
       storage.setItem('sheetflow_theme', resolved);
     } catch {}
     return resolved;
+  }
+
+  function getLastSeenTxVer() {
+    const prefs = getPrefs();
+    return typeof prefs.lastSeenTxVer === 'string' ? prefs.lastSeenTxVer.trim() : '';
+  }
+
+  function setLastSeenTxVer(ver) {
+    const clean = String(ver || '').trim();
+    const prefs = getPrefs();
+    if (prefs.lastSeenTxVer === clean) return clean;
+    writePrefs({ ...prefs, lastSeenTxVer: clean });
+    return clean;
   }
 
   function getPrivacyPrefs() {
@@ -2974,6 +2991,8 @@ export function createLedgerStore({
     setPrivacyPrefs,
     getTheme,
     setTheme,
+    getLastSeenTxVer,
+    setLastSeenTxVer,
     getCatalogs,
     addCatalogItem,
     renameCatalogItem,

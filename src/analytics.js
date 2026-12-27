@@ -462,6 +462,16 @@ export function computeAnalyticsModel({
       percentage: scopedTotal > 0 ? Math.round((t.total / scopedTotal) * 1000) / 10 : 0,
     }));
 
+  const topTransactions = scopedList
+    .slice()
+    .sort(
+      (a, b) =>
+        b.amount - a.amount ||
+        String(b.date || '').localeCompare(String(a.date || '')) ||
+        String(b.id || '').localeCompare(String(a.id || '')),
+    )
+    .slice(0, 5);
+
   return {
     scope: safeScope,
     periodKey,
@@ -497,6 +507,7 @@ export function computeAnalyticsModel({
       peakKey: peakBucket ? peakBucket.key : null,
     },
     topMerchants,
+    topTransactions,
     tagSummary,
   };
 }

@@ -43,6 +43,7 @@ export function createLedgerView({ store, state, els, helpers, actions }) {
     openConfirmDialog,
     flushPendingDeleteNow,
     openUntaggedTriage,
+    onExportFilteredCsv,
     showToast,
   } = actions;
 
@@ -148,23 +149,7 @@ export function createLedgerView({ store, state, els, helpers, actions }) {
       els.recordsStatusBanner.hidden = false;
       els.recordsStatusBanner.textContent = `有 ${view.pendingDeletesCount} 筆刪除作業待同步至 Google Sheets。`;
     } else {
-      const untaggedCount = (Array.isArray(view.transactions) ? view.transactions : []).filter((tx) =>
-        extractNoteTags(tx?.note).includes('#待分類'),
-      ).length;
-      if (untaggedCount > 0 && typeof openUntaggedTriage === 'function') {
-        els.recordsStatusBanner.hidden = false;
-        els.recordsStatusBanner.appendChild(
-          createEl('span', '', `有 ${untaggedCount} 筆待分類紀錄`),
-        );
-        const bannerActions = createEl('div', 'banner-actions');
-        const triageBtn = createEl('button', 'banner-btn', '去分類');
-        triageBtn.type = 'button';
-        triageBtn.addEventListener('click', () => openUntaggedTriage());
-        bannerActions.appendChild(triageBtn);
-        els.recordsStatusBanner.appendChild(bannerActions);
-      } else {
-        els.recordsStatusBanner.hidden = true;
-      }
+      els.recordsStatusBanner.hidden = true;
     }
   }
 
@@ -192,11 +177,6 @@ export function createLedgerView({ store, state, els, helpers, actions }) {
 
   function buildQuickFilterOptions(transactions) {
     const list = Array.isArray(transactions) ? transactions : [];
-    const options = [
-      { label: '全部', filter: null },
-      { label: '支出', filter: { kind: 'type', value: TX_TYPE.expense } },
-      { label: '收入', filter: { kind: 'type', value: TX_TYPE.income } },
-    ];
     const tagCounts = new Map();
     const payCounts = new Map();
     for (const tx of list) {
@@ -208,12 +188,22 @@ export function createLedgerView({ store, state, els, helpers, actions }) {
         payCounts.set(pm, (payCounts.get(pm) || 0) + 1);
       }
     }
+    const untaggedCount = tagCounts.get('#待分類') || 0;
+    const options = [{ label: '全部', filter: null }];
+    if (untaggedCount > 0) {
+      options.push({
+        label: `#待分類 (${untaggedCount})`,
+        filter: { kind: 'tag', value: '#待分類' },
+        isTriage: true,
+      });
+    }
+    options.push(
+      { label: '支出', filter: { kind: 'type', value: TX_TYPE.expense } },
+      { label: '收入', filter: { kind: 'type', value: TX_TYPE.income } },
+    );
     const topTags = Array.from(tagCounts.entries())
-      .sort((a, b) => {
-        if (a[0] === '#待分類') return -1;
-        if (b[0] === '#待分類') return 1;
-        return b[1] - a[1] || a[0].localeCompare(b[0], 'zh-Hant');
-      })
+      .filter(([tag]) => tag !== '#待分類')
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-Hant'))
       .slice(0, 3);
     for (const [tag] of topTags) {
       options.push({ label: tag, filter: { kind: 'tag', value: tag } });
@@ -235,6 +225,10 @@ export function createLedgerView({ store, state, els, helpers, actions }) {
         els.ledgerQuickFilterBar.replaceChildren();
         els.ledgerQuickFilterBar.hidden = true;
       }
+      if (els.ledgerQuickFilterStatus) {
+        els.ledgerQuickFilterStatus.replaceChildren();
+        els.ledgerQuickFilterStatus.hidden = true;
+      }
       return [];
     }
     const options = buildQuickFilterOptions(list);
@@ -252,7 +246,9 @@ export function createLedgerView({ store, state, els, helpers, actions }) {
         const active = isSameQuickFilter(opt.filter, state.ledgerQuickFilter);
         const btn = createEl(
           'button',
-          `ledger-filter-chip${active ? ' is-active' : ''}${opt.filter?.kind === 'tag' ? ' is-tag' : ''}`,
+          `ledger-filter-chip${active ? ' is-active' : ''}${
+            opt.filter?.kind === 'tag' ? ' is-tag' : ''
+          }${opt.isTriage ? ' is-triage' : ''}`,
           opt.label,
         );
         btn.type = 'button';
@@ -269,6 +265,44 @@ export function createLedgerView({ store, state, els, helpers, actions }) {
           renderAll();
         });
         els.ledgerQuickFilterBar.appendChild(btn);
+      }
+    }
+    if (els.ledgerQuickFilterStatus) {
+      els.ledgerQuickFilterStatus.replaceChildren();
+      if (!state.ledgerQuickFilter) {
+        els.ledgerQuickFilterStatus.hidden = true;
+      } else {
+        els.ledgerQuickFilterStatus.hidden = false;
+        els.ledgerQuickFilterStatus.appendChild(
+          createEl(
+            'span',
+            'ledger-filter-status-text tabular',
+            `已篩選 ${filtered.length} 筆 · ${formatQuickFilterSubtotal(filtered)}`,
+          ),
+        );
+        const actionsWrap = createEl('div', 'ledger-filter-status-actions');
+        if (typeof onExportFilteredCsv === 'function') {
+          const csvBtn = createEl('button', 'ledger-filter-action-btn', '匯出 CSV');
+          csvBtn.type = 'button';
+          csvBtn.disabled = filtered.length === 0;
+          csvBtn.addEventListener('click', () => {
+            onExportFilteredCsv({
+              filenameBase: `${state.selectedMonth}-${state.ledgerQuickFilter.value}`,
+              transactions: filtered,
+              truncated: false,
+            });
+          });
+          actionsWrap.appendChild(csvBtn);
+        }
+        const clearBtn = createEl('button', 'ledger-filter-action-btn is-clear', '清除');
+        clearBtn.type = 'button';
+        clearBtn.addEventListener('click', () => {
+          triggerHaptic('selection');
+          state.ledgerQuickFilter = null;
+          renderAll();
+        });
+        actionsWrap.appendChild(clearBtn);
+        els.ledgerQuickFilterStatus.appendChild(actionsWrap);
       }
     }
     return filtered;
@@ -304,9 +338,6 @@ export function createLedgerView({ store, state, els, helpers, actions }) {
           : '本月分析';
     } else if (state.activeTab === 'budget') {
       els.recordsCount.textContent = '預算管理';
-    } else if (state.ledgerQuickFilter) {
-      const list = Array.isArray(filteredList) ? filteredList : applyQuickFilter(txList);
-      els.recordsCount.textContent = `篩選 ${list.length} 筆 · ${formatQuickFilterSubtotal(list)}`;
     } else {
       els.recordsCount.textContent = `共 ${txList.length} 筆`;
     }

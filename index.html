@@ -318,6 +318,7 @@
             </div>
 
             <div id="ledger-quick-filter-bar" class="ledger-quick-filter-bar" role="group" aria-label="明細快速篩選" hidden></div>
+            <div id="ledger-quick-filter-status" class="ledger-quick-filter-status" hidden></div>
 
             <div id="tx-groups" class="tx-groups"></div>
           </section>
@@ -398,6 +399,14 @@
                 <span class="analytics-hint">點擊看明細</span>
               </div>
               <div id="analytics-merchants-list" class="breakdown-list"></div>
+            </section>
+
+            <section id="analytics-top-tx-card" class="analytics-card lg-glass" aria-label="單筆最高 Top 5" hidden>
+              <div class="analytics-head">
+                <h2 id="analytics-top-tx-title">本月 Top 5 單筆最高支出</h2>
+                <span class="analytics-hint">點擊編輯</span>
+              </div>
+              <div id="analytics-top-tx-list" class="breakdown-list"></div>
             </section>
 
             <section id="analytics-tags-card" class="analytics-card lg-glass" aria-label="備註標籤彙總" hidden>
@@ -897,7 +906,7 @@
               </section>
 
               <div class="version-footer">
-                <p id="app-version" class="app-version">SheetFlow v0.16.6.0</p>
+                <p id="app-version" class="app-version">SheetFlow v0.16.7.0</p>
                 <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
               </div>
             </div>

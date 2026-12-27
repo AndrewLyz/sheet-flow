@@ -84,7 +84,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.16.6.0'));
+  assert.ok(html.includes('SheetFlow v0.16.7.0'));
   assert.ok(html.includes('id="cal-yesterday-btn"'));
   assert.ok(html.includes('id="edit-save-more-btn"'));
   assert.ok(html.includes('id="budget-sync-future-btn"'));
@@ -1273,14 +1273,53 @@ test('v0.16.3.0 (P1+P2+U1+U2): SWR txVer pull, GAS cache/dedupe/INVALID_AMOUNT, 
 
   assert.ok(syncSrc.includes('fetchRemoteVersion'));
   assert.ok(coordSrc.includes('maybePullLatestMonth'));
-  assert.ok(ledgerSrc.includes('openUntaggedTriage'));
-  assert.ok(ledgerSrc.includes('去分類'));
+  assert.ok(ledgerSrc.includes('is-triage'));
+  assert.ok(ledgerSrc.includes('#待分類'));
   assert.ok(editorSrc.includes('editCategoryExplicitlySelected'));
   assert.ok(app.includes('並移除 #待分類'));
 
   assert.ok(html.includes('錢包'));
   assert.ok(html.includes('[數量]'));
   assert.ok(adr19.includes('v0.16.3.0'));
+});
+
+test('v0.16.7.0 (P1+U1+V1+U2+F1+F2): persistent lastSeenTxVer, pinned #待分類 triage chip, filter status bar CSV export, and analytics Top 5 single transactions', () => {
+  const html = readText('index.html');
+  const css = readText('styles.css');
+  const app = readText('app.js');
+  const sw = readText('sw.js');
+  const storeSrc = readText('src/store.js');
+  const coordSrc = readText('src/sync-coordinator.js');
+  const ledgerSrc = readText('src/views/ledger-view.js');
+  const analyticsSrc = readText('src/analytics.js');
+  const analyticsViewSrc = readText('src/views/analytics-view.js');
+  const glossary = readText('GLOSSARY.md');
+  const adr05 = readText('docs/adr/0005-offline-first-mutation-queue.md');
+
+  assert.ok(app.includes("export const APP_VERSION = '0.16.7.0';"));
+  assert.ok(sw.includes("const APP_VERSION = '0.16.7.0';"));
+  assert.ok(html.includes('SheetFlow v0.16.7.0'));
+
+  assert.ok(storeSrc.includes('getLastSeenTxVer'));
+  assert.ok(storeSrc.includes('setLastSeenTxVer'));
+  assert.ok(coordSrc.includes('hasTargetCached'));
+  assert.ok(coordSrc.includes('persistLastSeenTxVer'));
+
+  assert.ok(html.includes('id="ledger-quick-filter-status"'));
+  assert.ok(html.includes('id="analytics-top-tx-card"'));
+  assert.ok(css.includes('.ledger-filter-chip.is-triage'));
+  assert.ok(css.includes('.ledger-quick-filter-status'));
+  assert.ok(css.includes('.analytics-top-tx-sub'));
+
+  assert.ok(ledgerSrc.includes('onExportFilteredCsv'));
+  assert.ok(ledgerSrc.includes('ledgerQuickFilterStatus'));
+  assert.ok(app.includes('ledgerQuickFilterStatus'));
+  assert.ok(app.includes('analyticsTopTxCard'));
+  assert.ok(analyticsSrc.includes('topTransactions'));
+  assert.ok(analyticsViewSrc.includes('renderAnalyticsTopTransactions'));
+
+  assert.ok(adr05.includes('v0.16.7.0'));
+  assert.ok(glossary.includes('匯出 CSV'));
 });
 
 test('v0.16.4.0 (V1+V2+V4+F3+U4+P4+P5): paper-dark 4-tier elevation, note-bar 36px, quick filter bar, search auto-blur, cache & cross-tab lock', () => {
@@ -1369,14 +1408,7 @@ test('v0.16.5.0 (U3+V3+F2+F1): multi-ledger quick date, glass-flat templates scr
 });
 
 test('v0.16.6.0 (P3): GAS per-period cache versions and contiguous row batch updates', () => {
-  const html = readText('index.html');
-  const app = readText('app.js');
-  const sw = readText('sw.js');
   const gs = readText('gas/Code.gs');
-
-  assert.ok(app.includes("export const APP_VERSION = '0.16.6.0';"));
-  assert.ok(sw.includes("const APP_VERSION = '0.16.6.0';"));
-  assert.ok(html.includes('SheetFlow v0.16.6.0'));
 
   assert.ok(gs.includes('TX_GLOBAL_EPOCH_KEY'));
   assert.ok(gs.includes('getPeriodCacheVersion_'));

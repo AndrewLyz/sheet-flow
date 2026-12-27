@@ -21,10 +21,27 @@ export function createSyncCoordinator({ store, syncEngine, state, els, helpers, 
   let bgRetryTimer = 0;
   let lastAutoWakeSyncAt = 0;
   let lastPullCheckAt = 0;
-  let lastSeenTxVer = '';
+  let lastSeenTxVer =
+    typeof store.getLastSeenTxVer === 'function' ? store.getLastSeenTxVer() : '';
   let versionActionSupported = true;
   let swrPullInFlight = false;
   let wasOfflineEvent = false;
+
+  function readLastSeenTxVer() {
+    if (typeof store.getLastSeenTxVer === 'function') {
+      lastSeenTxVer = store.getLastSeenTxVer();
+    }
+    return lastSeenTxVer;
+  }
+
+  function persistLastSeenTxVer(ver) {
+    const clean = String(ver || '').trim();
+    if (!clean) return;
+    lastSeenTxVer = clean;
+    if (typeof store.setLastSeenTxVer === 'function') {
+      store.setLastSeenTxVer(clean);
+    }
+  }
 
   function cancelBgRetry() {
     if (bgRetryTimer) {
@@ -151,6 +168,7 @@ export function createSyncCoordinator({ store, syncEngine, state, els, helpers, 
       const res = await syncEngine.refreshMonth(targetMonth);
       if (res.ok) {
         state.syncedMonths.add(targetMonth);
+        if (res.txVer) persistLastSeenTxVer(res.txVer);
       }
       if (reqSeq === state.monthAutoSyncSeq && state.loadingMonth === targetMonth) {
         state.loadingMonth = '';
@@ -287,7 +305,7 @@ export function createSyncCoordinator({ store, syncEngine, state, els, helpers, 
           ? await syncEngine.refreshYear(targetYear)
           : await syncEngine.refreshMonth(state.selectedMonth);
         if (res.ok && res.txVer) {
-          lastSeenTxVer = res.txVer;
+          persistLastSeenTxVer(res.txVer);
         }
         if (isYearScope && res.ok) {
           state.syncedYears.add(targetYear);
@@ -333,11 +351,18 @@ export function createSyncCoordinator({ store, syncEngine, state, els, helpers, 
     try {
       let shouldPull = !versionActionSupported;
       let checkedVer = '';
+      const hasTargetCached =
+        typeof store.hasEffectiveCachedMonth === 'function'
+          ? store.hasEffectiveCachedMonth(targetMonth)
+          : typeof store.hasCachedMonth === 'function'
+          ? store.hasCachedMonth(targetMonth)
+          : true;
+      const persistedVer = readLastSeenTxVer();
       if (versionActionSupported && typeof syncEngine.fetchRemoteVersion === 'function') {
         const verRes = await syncEngine.fetchRemoteVersion();
         if (verRes && verRes.ok && verRes.txVer) {
           checkedVer = verRes.txVer;
-          if (lastSeenTxVer && verRes.txVer === lastSeenTxVer) {
+          if (persistedVer && verRes.txVer === persistedVer && hasTargetCached) {
             return { ok: true, unchanged: true, txVer: verRes.txVer };
           }
           shouldPull = true;
@@ -353,7 +378,7 @@ export function createSyncCoordinator({ store, syncEngine, state, els, helpers, 
       if (res && res.ok) {
         state.syncedMonths.add(targetMonth);
         if (res.txVer || checkedVer) {
-          lastSeenTxVer = res.txVer || checkedVer;
+          persistLastSeenTxVer(res.txVer || checkedVer);
         }
         renderAll();
       }

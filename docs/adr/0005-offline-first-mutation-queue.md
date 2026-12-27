@@ -40,4 +40,11 @@ status: accepted
 - **跨分頁互斥鎖下沉至 `syncPending()`**：原先由 `sync-coordinator.js` 外層把關跨分頁鎖，導致直接呼叫 `syncPending()` 或手動觸發 `triggerFullSync()` 時仍可能與另一分頁併發補傳。現改由 `sync.js` 在 `syncPending()` 取得並於 `finally` 釋放跨分頁鎖；若遭其他分頁持有鎖，則立即回傳 `{ ok: true, skipped: true, lockedByOtherTab: true, syncedCount: 0 }`（不發起重複網路請求），由 `sync-coordinator.js` 排程一次 2 秒後輕量重檢（若對方已清空佇列即零請求結束，若對方中途關閉則自動接手）。
 - **外部 `storage` 事件失效本機記憶體快取**：`store.js` 新增 `invalidateMemoryCache()`，於收到同源其他分頁觸發的 `window.storage` 事件時立即清空 `memoryRemoteMonths` 與唯讀月視圖快取，確保多視窗／多分頁畫面與待同步狀態保持一致。
 
+---
+
+## v0.16.7.0 修訂補充（持久化 `lastSeenTxVer` 與本機月份快取守衛）
+
+- **`lastSeenTxVer` 持久化於本機 prefs**：`store.js` 新增 `getLastSeenTxVer()` / `setLastSeenTxVer(ver)` 將最近一次已對齊之雲端 `txVer` 存於本機 `prefs`（`clearConfig()` 時一併清空，避免切換不同試算表時誤判版本相同）。
+- **冷啟動 SWR 快取存在性守衛**：`sync-coordinator.js` 的 `maybePullLatestMonth()` 僅在 **`verRes.txVer === lastSeenTxVer` 且 `store` 已快取 `targetMonth`**（`hasEffectiveCachedMonth` / `hasCachedMonth`）兩項條件同時成立時，才直接跳過 `refreshMonth()`；若使用者剛切換至未快取月份或遠端快取遭 LRU 驅逐，仍照常向 GAS 拉取完整月明細，防止空白漏資料。
+
 

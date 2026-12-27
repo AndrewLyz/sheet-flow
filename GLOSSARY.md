@@ -73,7 +73,7 @@ _Avoid_：Allowance、Quota、Spending Cap
 _Avoid_：Category、Hashtag、Label
 
 **Ledger Quick Filter（明細頁快速篩選）**：
-位於明細頁清單上方的暫時性單選篩選條件（涵蓋「全部」、「支出」、「收入」以及當月動態出現的 **Note Tag（備註標籤）** 與常用 **Payment Method（付款方式）**）；僅篩選目前 **Ledger Month（帳務月份）** 與 **Ledger（帳本）** 底下顯示的明細與多選對象，不改動頁面上方的整月收支結餘摘要，並於切換月份或帳本時自動重設為「全部」。
+位於明細頁清單上方的暫時性單選篩選條件（涵蓋「全部」、若有未分類紀錄則置頂高亮之「`#待分類 (N)`」、「支出」、「收入」以及當月動態出現的 **Note Tag（備註標籤）** 與常用 **Payment Method（付款方式）**）；僅篩選目前 **Ledger Month（帳務月份）** 與 **Ledger（帳本）** 底下顯示的明細與多選對象，不改動頁面上方的整月收支結餘摘要，並於切換月份或帳本時自動重設為「全部」。套用篩選時，晶片列下方即時展開專屬篩選狀態列，顯示篩選筆數、小計、一鍵「匯出 CSV」與「清除」操作。
 _Avoid_：Global Search、Saved View、Filter Preset
 
 **Safe-to-Spend（安全可動用餘額）**：

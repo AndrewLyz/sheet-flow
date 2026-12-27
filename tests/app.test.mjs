@@ -8990,12 +8990,9 @@ test('v0.16.3.0 (P1+P2+U1): SWR txVer pull, GAS cache/dedupe/INVALID_AMOUNT, and
       { id: 't2', note: '午餐 #待分類', syncStatus: 'synced' },
     ],
   });
-  assert.equal(bannerEl.hidden, false);
-  assert.equal(bannerEl.children[0].textContent, '有 2 筆待分類紀錄');
-  const triageBtn = bannerEl.children[1].children[0];
-  assert.equal(triageBtn.textContent, '去分類');
-  triageBtn.click();
-  assert.equal(triageTriggered, true);
+  // v0.16.7.0 (U1): #待分類 banner removed in favor of pinned quick filter chip
+  assert.equal(bannerEl.hidden, true);
+  assert.equal(triageTriggered, false);
 });
 
 test('v0.16.4.0 (P4+P5+F3+U4): periodView cache, invalidateMemoryCache, syncPending cross-tab lock, ledger quick filter, and search auto-blur', async () => {
@@ -9121,16 +9118,16 @@ test('v0.16.4.0 (P4+P5+F3+U4): periodView cache, invalidateMemoryCache, syncPend
   assert.equal(allRows.length, 2);
   assert.equal(filterBarEl.hidden, false);
   const chipLabels = filterBarEl.children.map((c) => c.textContent);
-  assert.deepEqual(chipLabels.slice(0, 4), ['全部', '支出', '收入', '#待分類']);
+  assert.deepEqual(chipLabels.slice(0, 4), ['全部', '#待分類 (1)', '支出', '收入']);
 
-  // Click #待分類 chip
-  filterBarEl.children[3].click();
+  // Click pinned #待分類 (1) chip
+  filterBarEl.children[1].click();
   assert.equal(renderAllCalls, 1);
   assert.deepEqual(fState.ledgerQuickFilter, { kind: 'tag', value: '#待分類' });
   const taggedRows = ledgerView.renderQuickFilterBar(monthView);
   assert.equal(taggedRows.length, 1);
   ledgerView.updateRecordsCountLabel(monthView, taggedRows);
-  assert.equal(countEl.textContent, '篩選 1 筆 · NT$ 120');
+  assert.equal(countEl.textContent, '共 2 筆');
 
   // Empty month hides quick filter bar and resets state
   const emptyRows = ledgerView.renderQuickFilterBar({ transactions: [] });
@@ -9490,6 +9487,191 @@ test('v0.16.6.0 (P3): GAS per-period cache versions isolate month/year invalidat
   assert.equal(rangeCalls[1].row, 10);
   assert.equal(rangeCalls[1].numRows, 2);
   assert.deepEqual(JSON.parse(JSON.stringify(rangeCalls[1].vals)), [['r10'], ['r11']]);
+});
+
+test('v0.16.7.0 (P1+U1+V1+U2+F1+F2): persistent lastSeenTxVer with cache guard, quick filter status bar CSV export, and analytics Top 5 single transactions', async () => {
+  // 1. P1: store persists lastSeenTxVer and clears it on clearConfig()
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage });
+  store.saveConfig({
+    gasUrl: 'https://script.google.com/macros/s/test/exec',
+    token: 'secret-token',
+  });
+  assert.equal(store.getLastSeenTxVer(), '');
+  store.setLastSeenTxVer('v-42');
+  assert.equal(store.getLastSeenTxVer(), 'v-42');
+
+  // Re-open store with same storage -> persisted version survives cold boot
+  const store2 = createLedgerStore({ storage });
+  assert.equal(store2.getLastSeenTxVer(), 'v-42');
+
+  // maybePullLatestMonth skips refreshMonth ONLY when txVer matches AND targetMonth is cached
+  const { createSyncCoordinator } = await import('../src/sync-coordinator.js');
+  let refreshCalls = 0;
+  const syncState = {
+    selectedMonth: '2026-12',
+    activeTab: 'ledger',
+    analyticsScope: 'month',
+    syncedMonths: new Set(),
+    syncedYears: new Set(),
+    inflightYears: new Set(),
+    syncInFlightCount: 0,
+    isSyncing: false,
+    fullSyncInFlight: false,
+  };
+  const coord = createSyncCoordinator({
+    store: store2,
+    syncEngine: {
+      fetchRemoteVersion: async () => ({ ok: true, txVer: 'v-42' }),
+      refreshMonth: async () => {
+        refreshCalls += 1;
+        store2.applyRemoteMonth('2026-12', []);
+        return { ok: true, txVer: 'v-42' };
+      },
+      syncPending: async () => ({ ok: true, skipped: true }),
+    },
+    state: syncState,
+    els: {},
+    helpers: { computeBackoffDelayMs: () => null },
+    actions: {
+      showToast: () => {},
+      renderAll: () => {},
+      flushPendingDeleteNow: () => {},
+      flushPendingTemplateNow: () => {},
+      runRecurringCheck: () => [],
+      renderRecurringManager: () => {},
+    },
+  });
+
+  // Uncached 2026-12 must still pull even though txVer === 'v-42'
+  const firstPull = await coord.maybePullLatestMonth({ force: true });
+  assert.equal(firstPull.ok, true);
+  assert.equal(refreshCalls, 1);
+
+  // Now 2026-12 is cached and txVer === 'v-42' -> skips full refreshMonth
+  const secondPull = await coord.maybePullLatestMonth({ force: true });
+  assert.equal(secondPull.unchanged, true);
+  assert.equal(refreshCalls, 1);
+
+  // clearConfig() clears lastSeenTxVer
+  store2.clearConfig();
+  assert.equal(store2.getLastSeenTxVer(), '');
+
+  // 2. U1+V1+U2+F2: pinned #待分類 (N) chip + dedicated filter status bar with CSV export & clear
+  const { createLedgerView } = await import('../src/views/ledger-view.js');
+  store2.addTransaction({
+    date: '2026-12-26',
+    type: '支出',
+    merchant: '7-11',
+    category: '飲食',
+    amount: 85,
+    paymentMethod: 'Apple Pay',
+    note: '#待分類',
+  });
+  store2.addTransaction({
+    date: '2026-12-25',
+    type: '支出',
+    merchant: '高鐵',
+    category: '交通',
+    amount: 1490,
+    paymentMethod: '信用卡',
+    note: '#出差',
+  });
+  const filterBarEl = createMockDomElement('div');
+  const filterStatusEl = createMockDomElement('div');
+  const countEl = createMockDomElement('span');
+  let exportedPayload = null;
+  const fState = {
+    activeTab: 'ledger',
+    activeLedger: MASTER_LEDGER_NAME,
+    selectedMonth: '2026-12',
+    ledgerQuickFilter: null,
+    batchMode: false,
+    batchSelectedIds: new Set(),
+    privacy: { hideExpense: false, hideIncome: false },
+  };
+  const ledgerView = createLedgerView({
+    store: store2,
+    state: fState,
+    els: {
+      ledgerQuickFilterBar: filterBarEl,
+      ledgerQuickFilterStatus: filterStatusEl,
+      recordsCount: countEl,
+    },
+    helpers: {
+      createEl: createMockDomElement,
+      createCategoryBadgeEl: () => createMockDomElement('span'),
+      formatExpenseAmount: (a) => `NT$ ${a}`,
+      formatIncomeAmount: (a) => `NT$ ${a}`,
+      formatTxSignedAmount: (t) => `-NT$ ${t.amount}`,
+      formatTxRawAmount: (_t, a) => `NT$ ${a}`,
+    },
+    actions: {
+      closeLedgerPopover: () => {},
+      openSettingsSheet: () => {},
+      resetAnalyticsSelections: () => {},
+      renderAll: () => {},
+      runBackgroundSync: async () => {},
+      openDuplicateSheet: () => {},
+      confirmAndDeleteTransaction: async () => {},
+      openEditSheet: () => {},
+      openConfirmDialog: async () => true,
+      flushPendingDeleteNow: () => {},
+      openUntaggedTriage: () => {},
+      onExportFilteredCsv: (opts) => {
+        exportedPayload = opts;
+      },
+      showToast: () => {},
+    },
+  });
+  const mv = store2.getMonthView('2026-12', MASTER_LEDGER_NAME);
+  ledgerView.renderQuickFilterBar(mv);
+  assert.equal(filterStatusEl.hidden, true);
+  assert.equal(filterBarEl.children[1].textContent, '#待分類 (1)');
+  assert.ok(filterBarEl.children[1].className.includes('is-triage'));
+  // #待分類 should not be duplicated in topTags
+  assert.equal(
+    filterBarEl.children.filter((c) => c.textContent.includes('#待分類')).length,
+    1,
+  );
+
+  // Activate #待分類 filter -> status bar appears with subtotal, CSV export, and clear
+  filterBarEl.children[1].click();
+  const filtered = ledgerView.renderQuickFilterBar(mv);
+  assert.equal(filtered.length, 1);
+  assert.equal(filterStatusEl.hidden, false);
+  assert.equal(filterStatusEl.children[0].textContent, '已篩選 1 筆 · NT$ 85');
+  const actionBtns = filterStatusEl.children[1].children;
+  assert.equal(actionBtns[0].textContent, '匯出 CSV');
+  assert.equal(actionBtns[1].textContent, '清除');
+  actionBtns[0].click();
+  assert.equal(exportedPayload.filenameBase, '2026-12-#待分類');
+  assert.equal(exportedPayload.transactions.length, 1);
+  actionBtns[1].click();
+  assert.equal(fState.ledgerQuickFilter, null);
+
+  // 3. F1: computeAnalyticsModel returns topTransactions (Top 5 sorted by amount desc, date desc)
+  const sampleTxs = [
+    { id: 'a', date: '2026-12-01', type: '支出', category: '飲食', merchant: 'A', amount: 100, paymentMethod: '現金' },
+    { id: 'b', date: '2026-12-05', type: '支出', category: '交通', merchant: 'B', amount: 2500, paymentMethod: '信用卡' },
+    { id: 'c', date: '2026-12-08', type: '支出', category: '居住日用', merchant: 'C', amount: 800, paymentMethod: '信用卡' },
+    { id: 'd', date: '2026-12-10', type: '支出', category: '飲食', merchant: 'D', amount: 2500, paymentMethod: 'Apple Pay' },
+    { id: 'e', date: '2026-12-12', type: '支出', category: '固定與其他', merchant: 'E', amount: 1200, paymentMethod: '轉帳' },
+    { id: 'f', date: '2026-12-15', type: '支出', category: '運動娛樂', merchant: 'F', amount: 600, paymentMethod: '信用卡' },
+    { id: 'g', date: '2026-12-16', type: '收入', category: '薪資', merchant: '公司', amount: 60000, paymentMethod: '轉帳' },
+  ];
+  const model = computeAnalyticsModel({
+    scope: 'month',
+    periodKey: '2026-12',
+    txType: '支出',
+    transactions: sampleTxs,
+    todayIso: '2026-12-27',
+  });
+  assert.equal(model.topTransactions.length, 5);
+  assert.deepEqual(
+    model.topTransactions.map((t) => t.id),
+    ['d', 'b', 'e', 'c', 'f'],
+  );
 });
 
 

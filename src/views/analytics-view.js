@@ -27,7 +27,8 @@ export function createAnalyticsView({ state, els, helpers, actions }) {
     renderTxGroupList,
     syncAnalyticsSegmentedUi,
   } = helpers;
-  const { toggleAnalyticsFilter, refreshAnalyticsOnly, resetAnalyticsSelections } = actions;
+  const { toggleAnalyticsFilter, refreshAnalyticsOnly, resetAnalyticsSelections, openEditSheet } =
+    actions;
 
   let lastRenderCache = null;
   let lastKpiSig = '';
@@ -319,6 +320,52 @@ export function createAnalyticsView({ state, els, helpers, actions }) {
     });
   }
 
+  function renderAnalyticsTopTransactions(model) {
+    if (!els.analyticsTopTxCard || !els.analyticsTopTxList) return;
+    const items = Array.isArray(model.topTransactions) ? model.topTransactions : [];
+    if (items.length === 0) {
+      els.analyticsTopTxCard.hidden = true;
+      els.analyticsTopTxList.replaceChildren();
+      return;
+    }
+    const scopePrefix =
+      model.scope === 'year' ? '全年' : model.scope === 'custom' ? '區間' : '本月';
+    if (els.analyticsTopTxTitle) {
+      els.analyticsTopTxTitle.textContent = `${scopePrefix} Top 5 單筆最高${model.txType}`;
+    }
+    els.analyticsTopTxCard.hidden = false;
+    els.analyticsTopTxList.replaceChildren();
+    const categoryVisuals =
+      typeof getCategoryVisuals === 'function' ? getCategoryVisuals() : undefined;
+    items.forEach((tx, idx) => {
+      const row = createEl('button', 'breakdown-row analytics-top-tx-row');
+      row.type = 'button';
+      row.appendChild(createEl('span', 'analytics-rank-num tabular', String(idx + 1)));
+      row.appendChild(createCategoryBadgeEl(tx.category, 30, 8, categoryVisuals));
+
+      const info = createEl('div', 'breakdown-info');
+      const top = createEl('div', 'breakdown-top');
+      const titleText = String(tx.merchant || '').trim() || tx.category || '未分類';
+      top.append(
+        createEl('span', 'breakdown-top-main', titleText),
+        createEl('span', 'tabular', formatTxRawAmount(model.txType, tx.amount)),
+      );
+      const dateStr = String(tx.date || '');
+      const mmdd = /^\d{4}-\d{2}-\d{2}$/.test(dateStr)
+        ? `${Number(dateStr.slice(5, 7))}/${Number(dateStr.slice(8, 10))}`
+        : dateStr;
+      const metaParts = [mmdd];
+      if (String(tx.merchant || '').trim() && tx.category) metaParts.push(tx.category);
+      if (tx.paymentMethod) metaParts.push(tx.paymentMethod);
+      info.append(top, createEl('div', 'analytics-top-tx-sub', metaParts.filter(Boolean).join(' · ')));
+      row.appendChild(info);
+      row.addEventListener('click', () => {
+        if (typeof openEditSheet === 'function') openEditSheet(tx);
+      });
+      els.analyticsTopTxList.appendChild(row);
+    });
+  }
+
   function renderAnalyticsDrilldown(model, transactions) {
     if (!els.analyticsDrilldownCollapsed || !els.analyticsDrilldownActive) return;
     const isYear = model.scope === 'year';
@@ -602,6 +649,7 @@ export function createAnalyticsView({ state, els, helpers, actions }) {
     renderAnalyticsKpiGrid(model, { forceFromZero, animateCharts });
     renderAnalyticsTimeChart(model);
     renderAnalyticsTopMerchants(model);
+    renderAnalyticsTopTransactions(model);
     renderAnalyticsTagsCard(model);
     renderAnalyticsDrilldown(model, currentView.transactions);
   }

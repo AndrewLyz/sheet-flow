@@ -108,7 +108,7 @@ export {
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.16.6.0';
+export const APP_VERSION = '0.16.7.0';
 import {
   MASKED_AMOUNT,
   EXPENSE_CATEGORIES,
@@ -752,6 +752,7 @@ function initBrowserApp() {
     recordsStatusBanner: document.getElementById('records-status-banner'),
     ledgerSummaryStrip: document.getElementById('ledger-summary-strip'),
     ledgerQuickFilterBar: document.getElementById('ledger-quick-filter-bar'),
+    ledgerQuickFilterStatus: document.getElementById('ledger-quick-filter-status'),
     viewLedger: document.getElementById('view-ledger'),
     viewAnalytics: document.getElementById('view-analytics'),
     viewBudget: document.getElementById('view-budget'),
@@ -804,6 +805,9 @@ function initBrowserApp() {
     analyticsMerchantsCard: document.getElementById('analytics-merchants-card'),
     analyticsMerchantsTitle: document.getElementById('analytics-merchants-title'),
     analyticsMerchantsList: document.getElementById('analytics-merchants-list'),
+    analyticsTopTxCard: document.getElementById('analytics-top-tx-card'),
+    analyticsTopTxTitle: document.getElementById('analytics-top-tx-title'),
+    analyticsTopTxList: document.getElementById('analytics-top-tx-list'),
     analyticsDrilldownCollapsed: document.getElementById('analytics-drilldown-collapsed'),
     analyticsDrilldownHint: document.getElementById('analytics-drilldown-hint'),
     analyticsShowAllBtn: document.getElementById('analytics-show-all-btn'),
@@ -1390,6 +1394,7 @@ function initBrowserApp() {
           onCopyFilteredList: (opts) => handleCopyFilteredList(opts),
           onExportFilteredCsv: (opts) => handleExportFilteredCsv(opts),
           onOpenTagSettle: (opts) => openTagSettleModal(opts),
+          openEditSheet: (tx) => openEditSheet(tx),
         },
       });
     }
@@ -2235,9 +2240,10 @@ function initBrowserApp() {
       openConfirmDialog,
       flushPendingDeleteNow,
       openUntaggedTriage: () => {
-        openSearchSheet();
-        setSearchQuery('#待分類', { focus: false });
+        state.ledgerQuickFilter = { kind: 'tag', value: '#待分類' };
+        renderAll();
       },
+      onExportFilteredCsv: (opts) => handleExportFilteredCsv(opts),
       showToast,
     },
   });
