@@ -9139,6 +9139,146 @@ test('v0.16.4.0 (P4+P5+F3+U4): periodView cache, invalidateMemoryCache, syncPend
   assert.equal(fState.ledgerQuickFilter, null);
 });
 
+test('v0.16.4.1: analyticsView.renderDrilldownOnly skips chart/KPI rebuild and animateCharts=false memoizes KPI grid', async () => {
+  const { createAnalyticsView } = await import('../src/views/analytics-view.js');
+  const kpiGrid = createMockDomElement('div');
+  const donutSvg = createMockDomElement('svg');
+  const breakdownList = createMockDomElement('div');
+  const timeBars = createMockDomElement('div');
+  const merchantsList = createMockDomElement('div');
+  const tagsList = createMockDomElement('div');
+  const drillCollapsed = createMockDomElement('div');
+  const drillActive = createMockDomElement('div');
+  const filterBanner = createMockDomElement('div');
+  const txGroups = createMockDomElement('div');
+  const expandWrap = createMockDomElement('div');
+  const expandBtn = createMockDomElement('button');
+  const donutCenterLabel = createMockDomElement('span');
+  const donutCenterValue = createMockDomElement('strong');
+
+  let rollCalls = 0;
+  let txListRenderCalls = 0;
+  let lastRenderedTxCount = 0;
+  const sampleTxs = Array.from({ length: 40 }, (_, i) => ({
+    id: `a_${i}`,
+    date: `2026-12-${String((i % 28) + 1).padStart(2, '0')}`,
+    type: '支出',
+    category: i % 2 === 0 ? '飲食' : '交通',
+    amount: 100 + i,
+    paymentMethod: '現金',
+    merchant: '全家',
+    note: '',
+    ledger: MASTER_LEDGER_NAME,
+    syncStatus: 'synced',
+  }));
+
+  const aState = {
+    selectedMonth: '2026-12',
+    analyticsScope: 'month',
+    analyticsType: '支出',
+    analyticsDim: 'category',
+    analyticsSelectedDim: null,
+    analyticsSelectedBucket: null,
+    analyticsSelectedMerchant: null,
+    analyticsSelectedTag: null,
+    analyticsShowAll: false,
+    analyticsLimit: 25,
+    privacy: { hideExpense: false, hideIncome: false },
+  };
+
+  const view = createAnalyticsView({
+    state: aState,
+    els: {
+      analyticsKpiGrid: kpiGrid,
+      donutSvg,
+      donutCenterLabel,
+      donutCenterValue,
+      breakdownList,
+      analyticsTimeCard: createMockDomElement('div'),
+      analyticsTimeBars: timeBars,
+      analyticsMerchantsList: merchantsList,
+      analyticsMerchantsTitle: createMockDomElement('div'),
+      analyticsTagsCard: createMockDomElement('div'),
+      analyticsTagsList: tagsList,
+      analyticsDrilldownCollapsed: drillCollapsed,
+      analyticsDrilldownActive: drillActive,
+      analyticsFilterBanner: filterBanner,
+      analyticsTxGroups: txGroups,
+      analyticsExpandMoreWrap: expandWrap,
+      analyticsExpandMoreBtn: expandBtn,
+    },
+    helpers: {
+      createEl: createMockDomElement,
+      createCategoryBadgeEl: () => createMockDomElement('span'),
+      createAnalyticsDimBadgeEl: () => createMockDomElement('span'),
+      getCategoryVisualForUi: () => ({ color: '#4E8DC4', icon: 'utensils' }),
+      getCategoryVisuals: () => ({}),
+      getAnalyticsDimVisual: () => ({ color: '#4E8DC4', icon: 'utensils' }),
+      getAnalyticsViewData: () => ({
+        isYear: false,
+        isCustom: false,
+        customRange: null,
+        selectedYear: '2026',
+        currentView: { transactions: sampleTxs },
+        prevView: { transactions: [] },
+      }),
+      formatExpenseAmount: (v) => `NT$ ${v}`,
+      formatTxRawAmount: (_t, v) => `NT$ ${v}`,
+      formatCustomRangeLabel: () => '',
+      animateRollNumber: () => {
+        rollCalls += 1;
+      },
+      renderTxGroupList: (_c, list) => {
+        txListRenderCalls += 1;
+        lastRenderedTxCount = list.length;
+      },
+      syncAnalyticsSegmentedUi: () => {},
+    },
+    actions: {
+      toggleAnalyticsFilter: () => {},
+      refreshAnalyticsOnly: () => {},
+      resetAnalyticsSelections: () => {},
+    },
+  });
+
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    createElementNS: (_ns, tag) => createMockDomElement(tag),
+  };
+  try {
+    // Initial full render
+    view.render({ forceFromZero: true, animateCharts: true });
+    const initialFirstKpiNode = kpiGrid.children[0];
+    assert.ok(rollCalls >= 1, 'Initial animated render should roll numbers');
+
+    // Filter toggle (animateCharts: false) must reuse KPI DOM nodes and skip roll animations
+    const rollsBeforeFilter = rollCalls;
+    aState.analyticsSelectedDim = '飲食';
+    view.render({ animateCharts: false });
+    assert.equal(kpiGrid.children[0], initialFirstKpiNode, 'KPI grid must be memoized when unchanged');
+    assert.equal(rollCalls, rollsBeforeFilter, 'animateCharts: false must not start roll animations');
+
+    // renderDrilldownOnly updates drilldown pagination without touching KPIs or donut
+    aState.analyticsSelectedDim = null;
+    aState.analyticsShowAll = true;
+    aState.analyticsLimit = 25;
+    view.renderDrilldownOnly();
+    assert.equal(lastRenderedTxCount, 25);
+    assert.equal(expandWrap.hidden, false);
+
+    aState.analyticsLimit = 75;
+    view.renderDrilldownOnly();
+    assert.equal(lastRenderedTxCount, 40);
+    assert.equal(expandWrap.hidden, true);
+    assert.equal(kpiGrid.children[0], initialFirstKpiNode);
+    assert.ok(txListRenderCalls >= 3);
+  } finally {
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+  }
+});
+
+
 
 
 

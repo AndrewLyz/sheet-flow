@@ -29,7 +29,10 @@ export function createAnalyticsView({ state, els, helpers, actions }) {
   } = helpers;
   const { toggleAnalyticsFilter, refreshAnalyticsOnly, resetAnalyticsSelections } = actions;
 
-  function renderAnalyticsKpiGrid(model, { forceFromZero = false } = {}) {
+  let lastRenderCache = null;
+  let lastKpiSig = '';
+
+  function renderAnalyticsKpiGrid(model, { forceFromZero = false, animateCharts = true } = {}) {
     if (!els.analyticsKpiGrid) return;
     const isYear = model.scope === 'year';
     const isCustom = model.scope === 'custom';
@@ -38,6 +41,30 @@ export function createAnalyticsView({ state, els, helpers, actions }) {
     const saveLabel = isYear ? '年度儲蓄率' : isCustom ? '區間儲蓄率' : '本月儲蓄率';
 
     const { hasBaseline, deltaAmount, deltaPct } = model.kpi.comparison;
+    const kpiSig = [
+      model.scope,
+      model.periodKey,
+      model.kpi.avgExpense,
+      model.kpi.avgSubtitle,
+      hasBaseline ? 1 : 0,
+      deltaAmount,
+      deltaPct,
+      model.kpi.savingsRate,
+      model.balance,
+      state.privacy.hideExpense ? 1 : 0,
+      state.privacy.hideIncome ? 1 : 0,
+    ].join('|');
+    if (
+      !forceFromZero &&
+      !animateCharts &&
+      kpiSig === lastKpiSig &&
+      els.analyticsKpiGrid.children &&
+      els.analyticsKpiGrid.children.length > 0
+    ) {
+      return;
+    }
+    lastKpiSig = kpiSig;
+
     const cmpSign = deltaPct !== null && deltaPct > 0 ? '+' : '';
     const cmpValue = hasBaseline ? `${cmpSign}${deltaPct}%` : '—';
     const cmpClass = hasBaseline ? (deltaPct <= 0 ? 'is-good' : 'is-warn') : '';
@@ -98,6 +125,7 @@ export function createAnalyticsView({ state, els, helpers, actions }) {
       card.appendChild(createEl('span', 'analytics-kpi-sub tabular', c.sub));
       els.analyticsKpiGrid.appendChild(card);
 
+      if (!animateCharts) return;
       if (idx === 0 && !state.privacy.hideExpense) {
         animateRollNumber(valEl, {
           key: 'kpiAvgExpense',
@@ -480,7 +508,7 @@ export function createAnalyticsView({ state, els, helpers, actions }) {
     const donutTargetAmt = activeItem ? activeItem.amount : model.scopedTotal;
     const isDonutHidden =
       model.txType === TX_TYPE.income ? state.privacy.hideIncome : state.privacy.hideExpense;
-    if (!isDonutHidden) {
+    if (animateCharts && !isDonutHidden) {
       animateRollNumber(els.donutCenterValue, {
         key: 'donutCenter',
         target: donutTargetAmt,
@@ -570,11 +598,20 @@ export function createAnalyticsView({ state, els, helpers, actions }) {
       });
     }
 
-    renderAnalyticsKpiGrid(model, { forceFromZero });
+    lastRenderCache = { model, transactions: currentView.transactions };
+    renderAnalyticsKpiGrid(model, { forceFromZero, animateCharts });
     renderAnalyticsTimeChart(model);
     renderAnalyticsTopMerchants(model);
     renderAnalyticsTagsCard(model);
     renderAnalyticsDrilldown(model, currentView.transactions);
+  }
+
+  function renderDrilldownOnly() {
+    if (!lastRenderCache) {
+      renderAnalyticsView({ animateCharts: false });
+      return;
+    }
+    renderAnalyticsDrilldown(lastRenderCache.model, lastRenderCache.transactions);
   }
 
   function renderAnalyticsTagsCard(model) {
@@ -615,5 +652,6 @@ export function createAnalyticsView({ state, els, helpers, actions }) {
 
   return {
     render: renderAnalyticsView,
+    renderDrilldownOnly,
   };
 }

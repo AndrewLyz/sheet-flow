@@ -108,7 +108,7 @@ export {
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.16.4.0';
+export const APP_VERSION = '0.16.4.1';
 import {
   MASKED_AMOUNT,
   EXPENSE_CATEGORIES,
@@ -1531,6 +1531,7 @@ function initBrowserApp() {
   }
 
   let headerCollapseRaf = 0;
+  let lastHeaderCollapseKey = '';
 
   function scheduleHeaderCollapse() {
     if (headerCollapseRaf) return;
@@ -1554,6 +1555,9 @@ function initBrowserApp() {
         : els.viewLedger;
     const scrollTop = activeScroller ? activeScroller.scrollTop : 0;
     const h = computeHeaderCollapseState(scrollTop, { reducedMotion: prefersReducedMotion() });
+    const key = `${h.largeOpacity.toFixed(3)}|${h.largeTranslateY}|${h.compactOpacity}|${h.compactTranslateY}|${h.compactScale}|${h.collapsed ? 1 : 0}|${h.curtainOpacity}`;
+    if (key === lastHeaderCollapseKey) return;
+    lastHeaderCollapseKey = key;
     els.topHeader.style.setProperty('--large-op', h.largeOpacity.toFixed(3));
     els.topHeader.style.setProperty('--large-ty', `${h.largeTranslateY}px`);
     els.topHeader.style.setProperty('--compact-op', String(h.compactOpacity));
@@ -1981,7 +1985,6 @@ function initBrowserApp() {
       }
     } else if (target === 1 && prevPage !== 1) {
       renderAnalyticsView({ forceFromZero: true });
-      triggerTransientClass(els.donutSvg, 'is-revealing', 520);
       if (state.analyticsScope === 'year') {
         void ensureAnalyticsYearSynced(state.selectedMonth.slice(0, 4));
       }
@@ -3774,13 +3777,13 @@ function initBrowserApp() {
     els.analyticsShowAllBtn.addEventListener('click', () => {
       state.analyticsShowAll = true;
       state.analyticsLimit = 25;
-      refreshAnalyticsOnly();
+      getAnalyticsView().renderDrilldownOnly();
     });
   }
   if (els.analyticsExpandMoreBtn) {
     els.analyticsExpandMoreBtn.addEventListener('click', () => {
       state.analyticsLimit = (Number(state.analyticsLimit) || 25) + 50;
-      renderAnalyticsView();
+      getAnalyticsView().renderDrilldownOnly();
     });
   }
 

@@ -7691,6 +7691,20 @@ html[data-theme="glass-flat"] .k-btn.is-submit.is-long-press {
   pointer-events: none;
 }
 
+/* ===== v0.16.4.1: Analytics Smoothness & Containment ===== */
+#view-analytics .segmented,
+html[data-theme="paper-light"] .segmented,
+html[data-theme="paper-dark"] .segmented {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.analytics-card,
+.analytics-kpi-card,
+#analytics-tx-groups .day-group {
+  contain: layout style;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

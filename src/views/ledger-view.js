@@ -439,6 +439,16 @@ export function createLedgerView({ store, state, els, helpers, actions }) {
       section.appendChild(header);
 
       const card = createEl('div', 'tx-card-stack');
+      let dupContentTpl = null;
+      let delContentTpl = null;
+      if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+        dupContentTpl = document.createElement('template');
+        dupContentTpl.innerHTML =
+          '<span class="tx-swipe-circle" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2.5"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></span><span class="tx-swipe-label">複製</span>';
+        delContentTpl = document.createElement('template');
+        delContentTpl.innerHTML =
+          '<span class="tx-swipe-circle" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg></span><span class="tx-swipe-label">刪除</span>';
+      }
       for (const tx of group.items) {
         const wrap = createEl('div', 'tx-swipe-wrap');
         const swipeActions = createEl('div', 'tx-swipe-actions');
@@ -449,8 +459,12 @@ export function createLedgerView({ store, state, els, helpers, actions }) {
           'aria-label',
           `複製 ${tx.merchant || tx.category} ${formatTxRawAmount(tx.type, tx.amount)}`,
         );
-        dupBtn.innerHTML =
-          '<span class="tx-swipe-circle" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2.5"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></span><span class="tx-swipe-label">複製</span>';
+        if (dupContentTpl && dupContentTpl.content) {
+          dupBtn.appendChild(dupContentTpl.content.cloneNode(true));
+        } else {
+          dupBtn.innerHTML =
+            '<span class="tx-swipe-circle" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2.5"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></span><span class="tx-swipe-label">複製</span>';
+        }
         dupBtn.addEventListener('click', () => {
           closeAllOpenSwipeRows();
           openDuplicateSheet(tx);
@@ -462,8 +476,12 @@ export function createLedgerView({ store, state, els, helpers, actions }) {
           'aria-label',
           `刪除 ${tx.merchant || tx.category} ${formatTxRawAmount(tx.type, tx.amount)}`,
         );
-        delBtn.innerHTML =
-          '<span class="tx-swipe-circle" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg></span><span class="tx-swipe-label">刪除</span>';
+        if (delContentTpl && delContentTpl.content) {
+          delBtn.appendChild(delContentTpl.content.cloneNode(true));
+        } else {
+          delBtn.innerHTML =
+            '<span class="tx-swipe-circle" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg></span><span class="tx-swipe-label">刪除</span>';
+        }
         delBtn.addEventListener('click', () =>
           void confirmAndDeleteTransaction(tx, { fromSwipeRow: true }),
         );

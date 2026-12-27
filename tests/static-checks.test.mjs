@@ -84,7 +84,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.16.4.0'));
+  assert.ok(html.includes('SheetFlow v0.16.4.1'));
   assert.ok(html.includes('id="cal-yesterday-btn"'));
   assert.ok(html.includes('id="edit-save-more-btn"'));
   assert.ok(html.includes('id="budget-sync-future-btn"'));
@@ -1296,10 +1296,6 @@ test('v0.16.4.0 (V1+V2+V4+F3+U4+P4+P5): paper-dark 4-tier elevation, note-bar 36
   const glossary = readText('GLOSSARY.md');
   const adr05 = readText('docs/adr/0005-offline-first-mutation-queue.md');
 
-  assert.ok(app.includes("export const APP_VERSION = '0.16.4.0';"));
-  assert.ok(sw.includes("const APP_VERSION = '0.16.4.0';"));
-  assert.ok(html.includes('SheetFlow v0.16.4.0'));
-
   assert.ok(css.includes('--bg-sheet: #25282D;'));
   assert.ok(css.includes('--bg-elevated: #2F333A;'));
   assert.ok(css.includes('inset: -4px -2px;'));
@@ -1319,6 +1315,27 @@ test('v0.16.4.0 (V1+V2+V4+F3+U4+P4+P5): paper-dark 4-tier elevation, note-bar 36
   assert.ok(glossary.includes('Ledger Quick Filter（明細頁快速篩選）'));
   assert.ok(adr05.includes('v0.16.4.0'));
 });
+
+test('v0.16.4.1: Analytics smoothness (renderDrilldownOnly, KPI memo, header collapse memo, segmented blur removal, cloneNode)', () => {
+  const html = readText('index.html');
+  const css = readText('styles.css');
+  const app = readText('app.js');
+  const sw = readText('sw.js');
+  const analyticsSrc = readText('src/views/analytics-view.js');
+  const ledgerSrc = readText('src/views/ledger-view.js');
+
+  assert.ok(app.includes("export const APP_VERSION = '0.16.4.1';"));
+  assert.ok(sw.includes("const APP_VERSION = '0.16.4.1';"));
+  assert.ok(html.includes('SheetFlow v0.16.4.1'));
+  assert.ok(analyticsSrc.includes('renderDrilldownOnly'));
+  assert.ok(analyticsSrc.includes('lastKpiSig'));
+  assert.ok(app.includes('lastHeaderCollapseKey'));
+  assert.ok(app.includes('getAnalyticsView().renderDrilldownOnly()'));
+  assert.ok(css.includes('#view-analytics .segmented'));
+  assert.ok(css.includes('contain: layout style;'));
+  assert.ok(ledgerSrc.includes('cloneNode(true)'));
+});
+
 
 
 
