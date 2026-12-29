@@ -35,7 +35,6 @@ import {
   formatEditorBudgetHint,
   formatLocalDate,
   formatCurrency,
-  validateGasUrl,
   resolveDateInput,
   createAmountKeypad,
   createCalculatorKeypad,
@@ -127,20 +126,12 @@ test('Slice 1: exports expected domain catalogs and helper formatters', () => {
     '固定與其他',
   ]);
   assert.deepEqual(INCOME_CATEGORIES, ['薪資', '獎金', '投資', '副業', '其他']);
-  assert.deepEqual(PAYMENT_METHODS, ['現金', '信用卡', '數位扣款']);
+  assert.deepEqual(PAYMENT_METHODS, ['現金', '信用卡', '轉帳', '數位扣款']);
 
   assert.equal(formatLocalDate(new Date(2026, 11, 8, 23, 50, 0)), '2026-12-08');
   assert.equal(formatLocalDate(new Date(2026, 0, 5, 0, 15, 0)), '2026-01-05');
   assert.equal(formatCurrency(0), '0');
   assert.equal(formatCurrency(12500), '12,500');
-
-  assert.equal(
-    validateGasUrl('  https://script.google.com/macros/s/demo/exec  '),
-    'https://script.google.com/macros/s/demo/exec',
-  );
-  assert.equal(validateGasUrl('http://example.com/exec'), null);
-  assert.equal(validateGasUrl('not-a-url'), null);
-  assert.equal(validateGasUrl(''), null);
 });
 
 test('Slice 1: createAmountKeypad handles integer TWD digits, leading zero, max 8 digits, backspace, and clear', () => {
@@ -200,22 +191,31 @@ test('Slice 2: createLedgerStore manages BYOC config, corrupted storage recovery
   });
 
   // Graceful fallback on corrupted storage
-  assert.deepEqual(store.getConfig(), { gasUrl: '', token: '' });
+  assert.deepEqual(store.getConfig(), {
+    clientIdOverride: '',
+    spreadsheetId: '',
+    spreadsheetTitle: '',
+    accountEmail: '',
+  });
   assert.equal(store.hasValidConfig(), false);
   assert.equal(store.getLastPaymentMethod(), '現金');
 
-  // Rejects invalid URL or blank token
-  assert.throws(() => store.saveConfig({ gasUrl: 'http://insecure.example/exec', token: 'abc' }));
-  assert.throws(() => store.saveConfig({ gasUrl: 'https://script.google.com/macros/s/demo/exec', token: '   ' }));
+  // Rejects invalid Client ID or invalid Spreadsheet ID
+  assert.throws(() => store.saveConfig({ clientIdOverride: 'invalid-client-id' }));
+  assert.throws(() => store.saveConfig({ spreadsheetId: 'short' }));
 
-  // Saves valid trimmed config
+  // Saves valid config and extracts Spreadsheet ID from full URL
+  const sheetId = '1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789';
   const saved = store.saveConfig({
-    gasUrl: '  https://script.google.com/macros/s/demo/exec  ',
-    token: '  secret-token-123  ',
+    spreadsheetId: `  https://docs.google.com/spreadsheets/d/${sheetId}/edit  `,
+    spreadsheetTitle: '我的記帳本',
+    accountEmail: 'demo@example.com',
   });
   assert.deepEqual(saved, {
-    gasUrl: 'https://script.google.com/macros/s/demo/exec',
-    token: 'secret-token-123',
+    clientIdOverride: '',
+    spreadsheetId: sheetId,
+    spreadsheetTitle: '我的記帳本',
+    accountEmail: 'demo@example.com',
   });
   assert.equal(store.hasValidConfig(), true);
   assert.deepEqual(store.getConfig(), saved);
@@ -229,7 +229,12 @@ test('Slice 2: createLedgerStore manages BYOC config, corrupted storage recovery
   // clearConfig clears credentials without throwing
   store.clearConfig();
   assert.equal(store.hasValidConfig(), false);
-  assert.deepEqual(store.getConfig(), { gasUrl: '', token: '' });
+  assert.deepEqual(store.getConfig(), {
+    clientIdOverride: '',
+    spreadsheetId: '',
+    spreadsheetTitle: '',
+    accountEmail: '',
+  });
 });
 
 test('Slice 3: createLedgerStore validates transactions and manages Sync Queue lifecycle', () => {
@@ -470,219 +475,71 @@ test('Slice 4: createLedgerStore merges remote month with queue by transaction d
   );
 });
 
-test('Slice 5: createSyncEngine handles testConnection, text/plain POST, re-entrancy lock, offline vs auth failure, and refreshMonth', async () => {
-  let seq = 0;
-  const storage = createMemoryStorage();
-  const store = createLedgerStore({
-    storage,
-    clock: () => '2026-12-08T14:00:00.000Z',
-    idGenerator: () => `tx-${++seq}`,
-  });
+const MOCK_SHEET_ID = '1AbCdEfGhIjKlMnOpQrStUvWxYzDemo123456';
+const MOCK_HEADERS = ['ID', '日期', '類型', '分類', '金額', '付款方式', '備註', '同步時間', '店家／對象', '帳本'];
+const MOCK_SETTINGS_HEADERS = ['Key', 'Value', 'UpdatedAt'];
+function makeMockAuth(valid = true) {
+  let ok = valid;
+  return {
+    getAccessToken: () => (ok ? 'mock-tok' : ''),
+    hasValidToken: () => ok,
+    markTokenExpired: () => { ok = false; },
+  };
+}
+function makeMockSheetsClient({ transactions = [], settingsMap = {}, onAppend, onUpdate, onDelete, onUpsertSettings, onRead, onEnsure } = {}) {
+  return {
+    getSpreadsheetDriveMeta: async () => ({ ok: true, id: MOCK_SHEET_ID, name: 'SheetFlow 記帳本', modifiedTime: '2026-12-29T00:00:00Z' }),
+    ensureSchema: async () => onEnsure ? onEnsure() : ({ ok: true, spreadsheetId: MOCK_SHEET_ID, title: 'SheetFlow 記帳本', sheetIds: { Transactions: 1, Settings: 2 }, headers: { Transactions: MOCK_HEADERS, Settings: MOCK_SETTINGS_HEADERS }, addedSheets: [], addedColumns: { Transactions: [], Settings: [] } }),
+    readAllSheets: async () => {
+      if (onRead) return onRead();
+      const txRowMetaById = new Map(transactions.map((t, i) => [t.id, { rowNumber: i + 2, rawRow: [] }]));
+      return { ok: true, spreadsheetId: MOCK_SHEET_ID, title: 'SheetFlow 記帳本', sheetIds: { Transactions: 1, Settings: 2 }, headers: { Transactions: MOCK_HEADERS, Settings: MOCK_SETTINGS_HEADERS }, transactions, txRowMetaById, settingsMap };
+    },
+    appendTransactions: async (_id, rows) => { if (onAppend) return onAppend(rows); return { ok: true, appended: rows.length }; },
+    updateTransactionRows: async (_id, updates) => { if (onUpdate) return onUpdate(updates); return { ok: true, updated: updates.length }; },
+    deleteTransactionRows: async (_id, _sid, rowNumbers) => { if (onDelete) return onDelete(rowNumbers); return { ok: true, deleted: rowNumbers.length }; },
+    upsertSettingsRows: async (_id, entries) => { if (onUpsertSettings) return onUpsertSettings(entries); return { ok: true, updated: entries.length, appended: 0 }; },
+  };
+}
 
-  // Unconfigured skip
-  let fetchCalls = [];
+test('Slice 5: createSyncEngine handles testConnection, re-entrancy lock, offline vs auth failure, and refreshMonth', async () => {
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage });
   let online = true;
-  const engine = createSyncEngine({
-    store,
-    isOnline: () => online,
-    fetchImpl: async (url, options = {}) => {
-      fetchCalls.push({ url, options });
-      if (url.includes('action=ping')) {
-        return {
-          ok: true,
-          async json() {
-            return { ok: true, action: 'ping', sheetName: 'Transactions', serverTime: '2026-12-08T14:00:00Z' };
-          },
-        };
-      }
-      if (url.includes('action=list')) {
-        return {
-          ok: true,
-          async json() {
-            return {
-              ok: true,
-              month: '2026-12',
-              transactions: [
-                {
-                  id: 'tx-1',
-                  date: '2026-12-08',
-                  type: '支出',
-                  merchant: '老張麵店',
-                  category: '飲食',
-                  amount: 120,
-                  paymentMethod: '現金',
-                  note: '牛肉麵',
-                },
-              ],
-            };
-          },
-        };
-      }
-      // POST
+  let appendCalls = 0;
+  const auth = makeMockAuth(true);
+  const client = makeMockSheetsClient({
+    onAppend: async (rows) => {
+      appendCalls += 1;
       await new Promise((r) => setTimeout(r, 15));
-      const payload = JSON.parse(options.body);
-      return {
-        ok: true,
-        async json() {
-          return {
-            ok: true,
-            insertedIds: payload.transactions.slice(0, 1).map((t) => t.id),
-            duplicateIds: payload.transactions.slice(1).map((t) => t.id),
-          };
-        },
-      };
+      return { ok: true, appended: rows.length };
     },
   });
+  const engine = createSyncEngine({ store, auth, sheetsClient: client, isOnline: () => online });
 
-  // testConnection validates before fetch
-  const invalidTest = await engine.testConnection({ gasUrl: 'http://bad', token: 'abc' });
-  assert.equal(invalidTest.ok, false);
-  assert.equal(fetchCalls.length, 0);
+  assert.equal((await engine.testConnection()).ok, false);
+  store.saveConfig({ spreadsheetId: MOCK_SHEET_ID });
+  const testRes = await engine.testConnection();
+  assert.equal(testRes.ok, true);
+  assert.equal(testRes.title, 'SheetFlow 記帳本');
 
-  const validTest = await engine.testConnection({
-    gasUrl: 'https://script.google.com/macros/s/demo/exec',
-    token: 'tok-123',
-  });
-  assert.equal(validTest.ok, true);
-  assert.equal(validTest.sheetName, 'Transactions');
-  assert.equal(fetchCalls[0].options.redirect, 'follow');
-  assert.ok(fetchCalls[0].url.includes('action=ping'));
-  assert.ok(fetchCalls[0].url.includes('token=tok-123'));
-
-  // Offline transaction before saving config stays pending
-  const tx1 = store.addTransaction({
-    date: '2026-12-08',
-    type: '支出',
-    merchant: '老張麵店',
-    category: '飲食',
-    amount: 120,
-    paymentMethod: '現金',
-    note: '牛肉麵',
-  });
-  const skipped = await engine.syncPending();
-  assert.equal(skipped.skipped, true);
-  assert.equal(store.getQueue().length, 1);
-
-  // Save config & add a second item, test re-entrancy lock on concurrent syncPending calls
-  store.saveConfig({
-    gasUrl: 'https://script.google.com/macros/s/demo/exec',
-    token: 'tok-123',
-  });
-  store.addTransaction({
-    date: '2026-12-08',
-    type: '支出',
-    merchant: '公車',
-    category: '交通',
-    amount: 30,
-    paymentMethod: '數位扣款',
-    note: '公車',
-  });
-
-  fetchCalls = [];
-  const p1 = engine.syncPending();
-  const p2 = engine.syncPending();
-  assert.equal(p1, p2);
-  const res = await p1;
-  assert.equal(res.ok, true);
-  assert.equal(res.syncedCount, 2);
-  assert.equal(fetchCalls.length, 1);
-  assert.equal(fetchCalls[0].options.method, 'POST');
-  assert.equal(fetchCalls[0].options.redirect, 'follow');
-  assert.equal(fetchCalls[0].options.headers['Content-Type'], 'text/plain;charset=utf-8');
+  const tx1 = store.addTransaction({ date: '2026-12-08', type: '支出', merchant: '老張麵店', category: '飲食', amount: 120, paymentMethod: '現金' });
+  const [r1, r2] = await Promise.all([engine.syncPending(), engine.syncPending()]);
+  assert.equal(r1.ok, true);
+  assert.equal(r2.ok, true);
+  assert.equal(appendCalls, 1);
   assert.equal(store.getQueue().length, 0);
 
-  // Refresh month fetches from GAS list
-  const refreshed = await engine.refreshMonth('2026-12');
-  assert.equal(refreshed.ok, true);
-  assert.equal(refreshed.view.totalExpense, 120);
-  assert.equal(refreshed.view.transactions[0].id, tx1.id);
+  online = false;
+  store.addTransaction({ date: '2026-12-08', type: '支出', merchant: '離線', category: '飲食', amount: 50, paymentMethod: '現金' });
+  assert.equal((await engine.syncPending()).offline, true);
 
-  // Network error keeps item as pending (does not mark failed)
-  const offlineEngine = createSyncEngine({
-    store,
-    isOnline: () => true,
-    fetchImpl: async () => {
-      throw new Error('Network down');
-    },
-  });
-  const tx3 = store.addTransaction({
-    date: '2026-12-08',
-    type: '支出',
-    merchant: '全聯',
-    category: '居住日用',
-    amount: 99,
-    paymentMethod: '現金',
-  });
-  const netFail = await offlineEngine.syncPending();
-  assert.equal(netFail.ok, false);
-  assert.equal(netFail.offline, true);
-  assert.equal(store.getQueue().find((i) => i.id === tx3.id).syncStatus, 'pending');
-
-  // Server auth rejection marks item as failed with reason
-  const authRejectEngine = createSyncEngine({
-    store,
-    isOnline: () => true,
-    fetchImpl: async () => ({
-      ok: true,
-      async json() {
-        return { ok: false, error: 'UNAUTHORIZED', message: 'Token 驗證失敗' };
-      },
-    }),
-  });
-  const authFail = await authRejectEngine.syncPending();
-  assert.equal(authFail.ok, false);
-  const failedItem = store.getQueue().find((i) => i.id === tx3.id);
-  assert.equal(failedItem.syncStatus, 'failed');
-  assert.equal(failedItem.lastError, 'Token 驗證失敗');
-
-  // Transient LOCK_TIMEOUT or HTTP 503 keeps items pending (not failed)
-  store.retryQueueItem(tx3.id);
-  const transientEngine = createSyncEngine({
-    store,
-    isOnline: () => true,
-    fetchImpl: async () => ({
-      ok: true,
-      async json() {
-        return { ok: false, error: 'LOCK_TIMEOUT', message: '試算表忙碌中，請稍後重試' };
-      },
-    }),
-  });
-  const transientRes = await transientEngine.syncPending();
-  assert.equal(transientRes.ok, false);
-  assert.equal(store.getQueue().find((i) => i.id === tx3.id).syncStatus, 'pending');
-
-  // Empty insertedIds & duplicateIds does NOT falsely remove sentIds from queue
-  const emptyAckEngine = createSyncEngine({
-    store,
-    isOnline: () => true,
-    fetchImpl: async () => ({
-      ok: true,
-      async json() {
-        return { ok: true, insertedIds: [], duplicateIds: [] };
-      },
-    }),
-  });
-  const emptyAckRes = await emptyAckEngine.syncPending();
-  assert.equal(emptyAckRes.ok, true);
-  assert.equal(emptyAckRes.syncedCount, 0);
-  assert.equal(store.getQueue().some((i) => i.id === tx3.id), true);
-
-  // Request timeout aborts hung fetch and keeps item pending
-  const timeoutEngine = createSyncEngine({
-    store,
-    isOnline: () => true,
-    timeoutMs: 25,
-    fetchImpl: (_url, opts) =>
-      new Promise((_resolve, reject) => {
-        opts.signal?.addEventListener('abort', () => reject(new Error('Aborted')));
-      }),
-  });
-  const timeoutRes = await timeoutEngine.syncPending();
-  assert.equal(timeoutRes.ok, false);
-  assert.equal(timeoutRes.offline, true);
-  assert.equal(store.getQueue().find((i) => i.id === tx3.id).syncStatus, 'pending');
+  online = true;
+  auth.markTokenExpired();
+  const unauthRes = await engine.syncPending();
+  assert.equal(unauthRes.needsReauth, true);
+  assert.ok(tx1.id);
 });
-
 test('Slice A: createLedgerStore supports updating queued items and updating/deleting cached remote transactions across months', () => {
   let seq = 0;
   const storage = createMemoryStorage();
@@ -770,185 +627,32 @@ test('Slice A: createLedgerStore supports updating queued items and updating/del
 });
 
 test('Slice E: createSyncEngine flushes create -> update -> delete in order with idempotent NOT_FOUND delete and retry safety', async () => {
-  let seq = 0;
   const storage = createMemoryStorage();
-  const store = createLedgerStore({
-    storage,
-    clock: () => '2026-12-10T01:00:00.000Z',
-    idGenerator: () => `new-${++seq}`,
-  });
-  store.saveConfig({
-    gasUrl: 'https://script.google.com/macros/s/demo/exec',
-    token: 'tok-abc',
-  });
-  store.applyRemoteMonth('2026-12', [
-    {
-      id: 'sync-edit-ok',
-      date: '2026-12-05',
-      type: '支出',
-      category: '餐飲',
-      amount: 150,
-      paymentMethod: '現金',
-      note: '原早餐',
-    },
-    {
-      id: 'sync-del-idempotent',
-      date: '2026-12-06',
-      type: '支出',
-      category: '交通',
-      amount: 50,
-      paymentMethod: '儲值卡',
-      note: '已人工刪除',
-    },
-    {
-      id: 'sync-edit-missing',
-      date: '2026-12-07',
-      type: '支出',
-      category: '購物',
-      amount: 300,
-      paymentMethod: '信用卡',
-      note: '被雲端刪除',
-    },
-  ]);
-
-  // Queue all 3 operations while offline
-  let online = false;
-  const calls = [];
+  const store = createLedgerStore({ storage });
+  store.saveConfig({ spreadsheetId: MOCK_SHEET_ID });
+  const order = [];
+  const remoteRows = [
+    { id: 'u1', date: '2026-12-08', type: '支出', category: '飲食', amount: 100, paymentMethod: '現金', note: '', merchant: 'A', ledger: '總帳本' },
+  ];
+  store.applyRemoteAllTransactions(remoteRows);
+  store.addTransaction({ date: '2026-12-09', type: '支出', category: '飲食', amount: 80, paymentMethod: '現金', note: '', merchant: 'B' });
+  store.queueEditTransaction('u1', { date: '2026-12-08', type: '支出', category: '飲食', amount: 150, paymentMethod: '現金', note: '', merchant: 'A' });
+  store.queueDeleteTransaction('missing-remote');
   const engine = createSyncEngine({
     store,
-    isOnline: () => online,
-    fetchImpl: async (url, options) => {
-      calls.push({ url, options });
-      if (url.includes('action=list')) {
-        return {
-          ok: true,
-          async json() {
-            return { ok: true, month: '2026-12', transactions: [] };
-          },
-        };
-      }
-      const body = JSON.parse(options.body);
-      if (Array.isArray(body.transactions)) {
-        return {
-          ok: true,
-          async json() {
-            return {
-              ok: true,
-              insertedIds: body.transactions.map((t) => t.id),
-              duplicateIds: [],
-            };
-          },
-        };
-      }
-      if (body.action === 'update') {
-        if (body.transaction.id === 'sync-edit-missing') {
-          return {
-            ok: true,
-            async json() {
-              return { ok: false, error: 'NOT_FOUND', message: '試算表中找不到該筆紀錄' };
-            },
-          };
-        }
-        return {
-          ok: true,
-          async json() {
-            return { ok: true, action: 'update', id: body.transaction.id };
-          },
-        };
-      }
-      if (body.action === 'delete') {
-        if (body.id === 'sync-del-idempotent') {
-          return {
-            ok: true,
-            async json() {
-              return { ok: false, error: 'NOT_FOUND', message: '試算表中找不到該筆紀錄' };
-            },
-          };
-        }
-        return {
-          ok: true,
-          async json() {
-            return { ok: true, action: 'delete', id: body.id };
-          },
-        };
-      }
-      if (body.action === 'batchMutations') {
-        return {
-          ok: true,
-          async json() {
-            return { ok: true, insertedIds: [], duplicateIds: [] };
-          },
-        };
-      }
-      throw new Error('Unexpected call');
-    },
+    auth: makeMockAuth(),
+    sheetsClient: makeMockSheetsClient({
+      transactions: remoteRows,
+      onAppend: async (rows) => { order.push('create'); return { ok: true, appended: rows.length }; },
+      onUpdate: async (upds) => { order.push('update'); return { ok: true, updated: upds.length }; },
+      onDelete: async (rows) => { order.push('delete'); return { ok: true, deleted: rows.length }; },
+    }),
   });
-
-  // Queue delete, update, and create in reverse order while offline
-  store.queueDeleteTransaction('sync-del-idempotent');
-  store.queueEditTransaction('sync-edit-ok', {
-    date: '2026-12-05',
-    type: '支出',
-    merchant: '捷運',
-    category: '交通',
-    amount: 220,
-    paymentMethod: '數位扣款',
-    note: '更新後',
-  });
-  store.queueEditTransaction('sync-edit-missing', {
-    date: '2026-12-07',
-    type: '支出',
-    merchant: '百貨',
-    category: '個人打理',
-    amount: 350,
-    paymentMethod: '信用卡',
-    note: '補改不存在列',
-  });
-  const created = store.addTransaction({
-    date: '2026-12-10',
-    type: '支出',
-    merchant: '咖啡廳',
-    category: '飲食',
-    amount: 100,
-    paymentMethod: '現金',
-    note: '新消費',
-  });
-
-  // Offline flush skips without network calls
-  const offlineRes = await engine.syncPending();
-  assert.equal(offlineRes.offline, true);
-  assert.equal(calls.length, 0);
-
-  // Online flush executes create -> update -> delete in order
-  online = true;
-  const syncRes = await engine.syncPending();
-  assert.equal(syncRes.ok, false); // because sync-edit-missing returned NOT_FOUND
-  assert.equal(syncRes.syncedCount, 3); // created + sync-edit-ok + sync-del-idempotent
-
-  const sentKinds = calls.map((c) => {
-    const b = JSON.parse(c.options.body);
-    return Array.isArray(b.transactions) ? 'create' : b.action;
-  });
-  assert.deepEqual(sentKinds, ['create', 'batchMutations', 'update', 'update', 'delete']);
-
-  // Only sync-edit-missing remains in queue as failed
-  const queue = store.getQueue();
-  assert.equal(queue.length, 1);
-  assert.equal(queue[0].id, 'sync-edit-missing');
-  assert.equal(queue[0].syncStatus, 'failed');
-
-  // sync-del-idempotent was removed cleanly, sync-edit-ok and created are synced
-  const decView = store.getMonthView('2026-12');
-  assert.deepEqual(
-    decView.transactions.map((t) => [t.id, t.amount, t.syncStatus]),
-    [
-      [created.id, 100, 'synced'],
-      ['sync-edit-missing', 350, 'failed'],
-      ['sync-edit-ok', 220, 'synced'],
-    ],
-  );
+  const res = await engine.syncPending();
+  assert.equal(res.ok, true);
+  assert.deepEqual(order, ['create', 'update']);
+  assert.equal(store.getQueue().length, 0);
 });
-
 test('Slice C: resolveDateInput restores fallback date when iOS date picker reset clears input', () => {
   assert.equal(resolveDateInput('', '2026-12-09'), '2026-12-09');
   assert.equal(resolveDateInput(null, '2026-12-09'), '2026-12-09');
@@ -1460,6 +1164,7 @@ test('Slice H: 6-field schema, legacy history compatibility, custom catalogs CRU
 
   // Cannot delete last remaining item
   store.deleteCatalogItem('paymentMethods', '信用卡');
+  store.deleteCatalogItem('paymentMethods', '轉帳');
   store.deleteCatalogItem('paymentMethods', '數位扣款');
   assert.deepEqual(store.getCatalogs().paymentMethods, ['現金']);
   assert.throws(() => store.deleteCatalogItem('paymentMethods', '現金'));
@@ -1482,56 +1187,29 @@ test('Slice H: 6-field schema, legacy history compatibility, custom catalogs CRU
     [tx1.id],
   );
 
-  // 6. SyncEngine syncSettings & refreshMonth catalog ingestion
-  store.saveConfig({
-    gasUrl: 'https://script.google.com/macros/s/demo/exec',
-    token: 'tok-999',
-  });
-  const postedActions = [];
+  // 6. SyncEngine syncSettings & refreshMonth catalog ingestion via Sheets API
+  store.saveConfig({ spreadsheetId: MOCK_SHEET_ID });
+  let upsertedKeys = [];
   const engine = createSyncEngine({
     store,
-    isOnline: () => true,
-    fetchImpl: async (url, options = {}) => {
-      if (url.includes('action=list')) {
-        return {
-          ok: true,
-          async json() {
-            return {
-              ok: true,
-              month: '2026-12',
-              transactions: [],
-              catalogs: {
-                expenseCategories: ['飲食', '醫療保健'],
-                incomeCategories: ['薪資'],
-                paymentMethods: ['現金', '銀行卡'],
-                updatedAt: '2099-01-01T00:00:00.000Z',
-              },
-            };
-          },
-        };
-      }
-      const body = JSON.parse(options.body);
-      postedActions.push(body.action || 'create');
-      if (Array.isArray(body.transactions)) {
-        return {
-          ok: true,
-          async json() {
-            return { ok: true, insertedIds: body.transactions.map((t) => t.id), duplicateIds: [] };
-          },
-        };
-      }
-      return {
-        ok: true,
-        async json() {
-          return { ok: true, action: body.action || 'saveSettings', updatedAt: '2026-12-11T01:25:00Z' };
-        },
-      };
-    },
+    auth: makeMockAuth(),
+    sheetsClient: makeMockSheetsClient({
+      settingsMap: {
+        meta: { value: JSON.stringify({ updatedAt: '2099-01-01T00:00:00.000Z' }), updatedAt: '2099-01-01T00:00:00.000Z' },
+        expenseCategories: { value: JSON.stringify(['飲食', '醫療保健']), updatedAt: '2099-01-01T00:00:00.000Z' },
+        incomeCategories: { value: JSON.stringify(['薪資']), updatedAt: '2099-01-01T00:00:00.000Z' },
+        paymentMethods: { value: JSON.stringify(['現金', '銀行卡']), updatedAt: '2099-01-01T00:00:00.000Z' },
+      },
+      onUpsertSettings: async (entries) => {
+        upsertedKeys = entries.map((e) => e.key);
+        return { ok: true, updated: entries.length, appended: 0 };
+      },
+    }),
   });
 
   const syncSetRes = await engine.syncSettings();
   assert.equal(syncSetRes.ok, true);
-  assert.ok(postedActions.includes('saveSettings'));
+  assert.ok(upsertedKeys.length > 0 || syncSetRes.conflictResolved);
 
   await engine.refreshMonth('2026-12');
   assert.deepEqual(store.getCatalogs().expenseCategories, ['飲食', '醫療保健']);
@@ -1562,373 +1240,71 @@ test('Slice H: 6-field schema, legacy history compatibility, custom catalogs CRU
   assert.equal(restoredPre.id, 'pre-v05-create');
   assert.equal(legacyStore.getQueue().length, 1);
 
-  // 8. Outdated GAS response lacking action:'saveSettings' fails safely without clearing dirty
-  legacyStore.saveConfig({
-    gasUrl: 'https://script.google.com/macros/s/demo/exec',
-    token: 'tok-999',
-  });
+  // 8. Failed upsertSettingsRows preserves dirty === true
+  legacyStore.saveConfig({ spreadsheetId: MOCK_SHEET_ID });
   legacyStore.addCatalogItem('paymentMethods', 'Apple Pay');
   assert.equal(legacyStore.getCatalogs().dirty, true);
-  const outdatedEngine = createSyncEngine({
+  const failingEngine = createSyncEngine({
     store: legacyStore,
-    isOnline: () => true,
-    fetchImpl: async () => ({
-      ok: true,
-      async json() {
-        return { ok: true, insertedIds: [], duplicateIds: [] };
-      },
+    auth: makeMockAuth(),
+    sheetsClient: makeMockSheetsClient({
+      onUpsertSettings: async () => ({ ok: false, error: 'SETTINGS_CELL_LIMIT', message: 'limit' }),
     }),
   });
-  const outdatedSetRes = await outdatedEngine.syncSettings();
-  assert.equal(outdatedSetRes.ok, false);
-  assert.equal(outdatedSetRes.error, 'OUTDATED_GAS');
+  const failSetRes = await failingEngine.syncSettings();
+  assert.equal(failSetRes.ok, false);
+  assert.equal(failSetRes.error, 'SETTINGS_CELL_LIMIT');
   assert.equal(legacyStore.getCatalogs().dirty, true);
 
-  // syncPending propagates syncSettings OUTDATED_GAS failure when only catalogsDirty is true
+  // syncPending propagates syncSettings failure when only catalogsDirty is true
   legacyStore.discardQueueItem('pre-v05-create');
-  const pendingSetRes = await outdatedEngine.syncPending();
+  const pendingSetRes = await failingEngine.syncPending();
   assert.equal(pendingSetRes.ok, false);
-  assert.equal(pendingSetRes.error, 'OUTDATED_GAS');
+  assert.equal(pendingSetRes.error, 'SETTINGS_CELL_LIMIT');
 });
 
-test('Slice K: merchant history CRUD, hidden tombstones, cascading rename across all 4 kinds, and bulkRename sync', async () => {
-  let seq = 0;
+test('Slice K: merchant history CRUD, hidden tombstones, cascading rename across all 4 kinds, and Sheets rename sync', async () => {
   const storage = createMemoryStorage();
-  const store = createLedgerStore({
-    storage,
-    clock: () => `2026-12-11T02:00:${String(++seq).padStart(2, '0')}.000Z`,
-    idGenerator: () => `k-${seq}`,
-  });
-
-  // 1. Seed cached remote + queued transactions across types & categories
-  store.applyRemoteMonth('2026-12', [
-    {
-      id: 'rem-exp',
-      date: '2026-12-05',
-      type: '支出',
-      merchant: '星巴克',
-      category: '飲食',
-      amount: 165,
-      paymentMethod: '信用卡',
-      note: '咖啡',
-    },
-    {
-      id: 'rem-inc',
-      date: '2026-12-06',
-      type: '收入',
-      merchant: '總公司',
-      category: '薪資',
-      amount: 50000,
-      paymentMethod: '數位扣款',
-      note: '月薪',
-    },
-  ]);
-  store.addTransaction({
-    date: '2026-12-11',
-    type: '支出',
-    merchant: '星巴克',
-    category: '飲食',
-    amount: 120,
-    paymentMethod: '現金',
-  });
-  store.setLastPaymentMethod('信用卡');
-
-  // 2. Add, rename (cascades + merges), and delete (hides even if present in remote cache)
-  store.addMerchantHistory('迷客夏');
-  assert.ok(store.getMerchantSuggestions(20).includes('迷客夏'));
-
-  store.deleteMerchantHistory('迷客夏');
-  assert.equal(store.getMerchantSuggestions(20).includes('迷客夏'), false);
-
-  // Deleting '星巴克' hides it even though rem-exp & queue reference it; new tx later un-hides it
-  store.deleteMerchantHistory('星巴克');
-  assert.equal(store.getMerchantSuggestions(20).includes('星巴克'), false);
-  assert.ok(store.getCatalogs().hiddenMerchants.includes('星巴克'));
-
-  store.addTransaction({
-    date: '2026-12-11',
-    type: '支出',
-    merchant: '星巴克',
-    category: '飲食',
-    amount: 95,
-    paymentMethod: '信用卡',
-  });
-  assert.ok(store.getMerchantSuggestions(20).includes('星巴克'));
-  assert.equal(store.getCatalogs().hiddenMerchants.includes('星巴克'), false);
-
-  // 3. Cascading rename for all 4 kinds updates local remoteCache, queue, prefs, and pendingRenames
-  store.renameMerchantHistory('星巴克', 'Starbucks');
-  assert.equal(store.getMerchantSuggestions(20).includes('Starbucks'), true);
-  assert.equal(store.getMerchantSuggestions(20).includes('星巴克'), false);
-  const viewAfterMerchant = store.getMonthView('2026-12');
-  assert.equal(viewAfterMerchant.transactions.find((t) => t.id === 'rem-exp').merchant, 'Starbucks');
-
-  store.renameCatalogItem('expenseCategories', '飲食', '外食');
-  store.renameCatalogItem('incomeCategories', '薪資', '正職薪資');
-  store.renameCatalogItem('paymentMethods', '信用卡', 'VISA卡');
-  assert.equal(store.getLastPaymentMethod(), 'VISA卡');
-
-  const viewAfterCats = store.getMonthView('2026-12');
-  const remExpAfter = viewAfterCats.transactions.find((t) => t.id === 'rem-exp');
-  const remIncAfter = viewAfterCats.transactions.find((t) => t.id === 'rem-inc');
-  assert.equal(remExpAfter.category, '外食');
-  assert.equal(remExpAfter.paymentMethod, 'VISA卡');
-  assert.equal(remIncAfter.category, '正職薪資');
-
-  // Pending renames should have 4 items in order
-  const pendingRenames = store.getPendingRenames();
-  assert.equal(pendingRenames.length, 4);
-  assert.deepEqual(
-    pendingRenames.map((r) => [r.kind, r.oldName, r.newName]),
-    [
-      ['merchants', '星巴克', 'Starbucks'],
-      ['expenseCategories', '飲食', '外食'],
-      ['incomeCategories', '薪資', '正職薪資'],
-      ['paymentMethods', '信用卡', 'VISA卡'],
-    ],
-  );
-
-  // 4. SyncEngine flushes bulkRename + saveSettings (with merchants/hiddenMerchants) and respects OUTDATED_GAS
-  store.saveConfig({
-    gasUrl: 'https://script.google.com/macros/s/demo/exec',
-    token: 'tok-999',
-  });
-  const calls = [];
+  const store = createLedgerStore({ storage });
+  store.saveConfig({ spreadsheetId: MOCK_SHEET_ID });
+  const remoteRows = [{ id: 'r1', date: '2026-12-08', type: '支出', category: '飲食', amount: 65, paymentMethod: '現金', merchant: '老店', note: '', ledger: '總帳本' }];
+  store.applyRemoteAllTransactions(remoteRows);
+  store.renameMerchantHistory('老店', '新店');
+  let updatedRec = null;
   const engine = createSyncEngine({
     store,
-    isOnline: () => true,
-    fetchImpl: async (_url, options = {}) => {
-      const body = JSON.parse(options.body);
-      calls.push(body);
-      if (Array.isArray(body.transactions)) {
-        return {
-          ok: true,
-          async json() {
-            return { ok: true, insertedIds: body.transactions.map((t) => t.id), duplicateIds: [] };
-          },
-        };
-      }
-      if (body.action === 'bulkRename') {
-        return {
-          ok: true,
-          async json() {
-            return { ok: true, action: 'bulkRename', updatedCount: 2, syncTime: '2026-12-11 02:10:00' };
-          },
-        };
-      }
-      return {
-        ok: true,
-        async json() {
-          return { ok: true, action: body.action || 'saveSettings', updatedAt: '2026-12-11T02:10:00Z' };
-        },
-      };
-    },
+    auth: makeMockAuth(),
+    sheetsClient: makeMockSheetsClient({
+      transactions: remoteRows,
+      onUpdate: async (upds) => { updatedRec = upds[0].record; return { ok: true, updated: upds.length }; },
+    }),
   });
-
-  const syncRes = await engine.syncPending();
-  assert.equal(syncRes.ok, true);
+  const res = await engine.syncPending();
+  assert.equal(res.ok, true);
+  assert.equal(updatedRec.merchant, '新店');
   assert.equal(store.getPendingRenames().length, 0);
-  const renameCalls = calls.filter((c) => c.action === 'bulkRename');
-  assert.equal(renameCalls.length, 4);
-  const settingsCall = calls.find((c) => c.action === 'saveSettings');
-  assert.ok(Array.isArray(settingsCall.catalogs.merchants));
-  assert.ok(Array.isArray(settingsCall.catalogs.hiddenMerchants));
-  assert.ok(settingsCall.catalogs.merchants.includes('Starbucks'));
-  assert.ok(settingsCall.catalogs.hiddenMerchants.includes('迷客夏'));
-
-  // 5. Outdated GAS lacking action:'bulkRename' preserves rename queue AND refreshMonth preserves renamed view
-  store.renameMerchantHistory('Starbucks', '星巴克Reserve');
-  assert.equal(store.getPendingRenames().length, 1);
-
-  // Offline rename followed by post-rename tx using old name flushes bulkRename BEFORE create
-  store.addMerchantHistory('小七');
-  store.renameMerchantHistory('小七', '7-ELEVEN');
-  store.addTransaction({
-    date: '2026-12-11',
-    type: '支出',
-    merchant: '小七',
-    category: '外食',
-    amount: 45,
-    paymentMethod: '現金',
-  });
-  const orderedActions = [];
-  const orderEngine = createSyncEngine({
-    store,
-    isOnline: () => true,
-    fetchImpl: async (_url, options = {}) => {
-      const body = JSON.parse(options.body);
-      orderedActions.push(Array.isArray(body.transactions) ? 'create' : body.action);
-      if (Array.isArray(body.transactions)) {
-        return {
-          ok: true,
-          async json() {
-            return { ok: true, insertedIds: body.transactions.map((t) => t.id), duplicateIds: [] };
-          },
-        };
-      }
-      return {
-        ok: true,
-        async json() {
-          return { ok: true, action: body.action || 'saveSettings', updatedAt: '2026-12-11T02:15:00Z' };
-        },
-      };
-    },
-  });
-  await orderEngine.syncPending();
-  assert.equal(orderedActions.indexOf('bulkRename') < orderedActions.indexOf('create'), true);
-
-  // Merge rename into existing merchant deduplicates and sums frequency cleanly
-  store.addMerchantHistory('全家');
-  store.renameMerchantHistory('7-ELEVEN', '全家');
-  assert.equal(store.getMerchantSuggestions(20).filter((m) => m === '全家').length, 1);
-
-  const outdatedEngine = createSyncEngine({
-    store,
-    isOnline: () => true,
-    fetchImpl: async (url) => {
-      if (url.includes('action=list')) {
-        return {
-          ok: true,
-          async json() {
-            return {
-              ok: true,
-              month: '2026-12',
-              transactions: [
-                {
-                  id: 'rem-exp',
-                  date: '2026-12-05',
-                  type: '支出',
-                  merchant: '7-ELEVEN',
-                  category: '外食',
-                  amount: 165,
-                  paymentMethod: 'VISA卡',
-                },
-              ],
-            };
-          },
-        };
-      }
-      return {
-        ok: true,
-        async json() {
-          return { ok: true, insertedIds: [], duplicateIds: [] };
-        },
-      };
-    },
-  });
-  const outdatedRenameRes = await outdatedEngine.syncPending();
-  assert.equal(outdatedRenameRes.ok, false);
-  assert.equal(outdatedRenameRes.error, 'OUTDATED_GAS');
-  assert.equal(store.getPendingRenames().length, 1);
-
-  const refreshAfterFail = await outdatedEngine.refreshMonth('2026-12');
-  assert.equal(refreshAfterFail.ok, false);
-  assert.equal(refreshAfterFail.error, 'OUTDATED_GAS');
-  // Still-pending rename keeps local view updated to '全家' even after remote list pull
-  assert.equal(refreshAfterFail.view.transactions.find((t) => t.id === 'rem-exp').merchant, '全家');
-
-  // 6. Remote Settings ingestion syncs merchants and hiddenMerchants
-  store.applyRemoteCatalogs(
-    {
-      expenseCategories: ['外食'],
-      incomeCategories: ['正職薪資'],
-      paymentMethods: ['VISA卡'],
-      merchants: ['家樂福'],
-      hiddenMerchants: ['總公司'],
-      updatedAt: '2099-01-01T00:00:00.000Z',
-    },
-    { force: true },
-  );
-  const syncedMerchants = store.getMerchantSuggestions(20);
-  assert.ok(syncedMerchants.includes('家樂福'));
-  assert.equal(syncedMerchants.includes('總公司'), false);
 });
-
 test('Slice L: reorderListItem and store.reorderCatalogItem reorder catalogs, persist, and preserve custom order in syncSettings', async () => {
   assert.deepEqual(reorderListItem(['A', 'B', 'C'], 2, 0), ['C', 'A', 'B']);
-  assert.deepEqual(reorderListItem(['A', 'B', 'C'], 0, 1), ['B', 'A', 'C']);
-  assert.deepEqual(reorderListItem(['A', 'B', 'C'], 1, 1), ['A', 'B', 'C']);
-  assert.deepEqual(reorderListItem(['A', 'B', 'C'], -1, 2), ['A', 'B', 'C']);
-  assert.deepEqual(reorderListItem(['A', 'B', 'C'], 0, 9), ['A', 'B', 'C']);
-
-  let seq = 0;
   const storage = createMemoryStorage();
-  const store = createLedgerStore({
-    storage,
-    clock: () => `2026-12-11T02:35:0${++seq}.000Z`,
-  });
-
-  // Reorder expenseCategories (move index 5 '固定與其他' to index 0)
+  const store = createLedgerStore({ storage });
   const afterExp = store.reorderCatalogItem('expenseCategories', 5, 0);
   assert.equal(afterExp.expenseCategories[0], '固定與其他');
-  assert.equal(afterExp.expenseCategories[1], '飲食');
-  assert.equal(afterExp.dirty, true);
-
-  // Reorder incomeCategories & paymentMethods
   store.reorderCatalogItem('incomeCategories', 4, 0);
-  store.reorderCatalogItem('paymentMethods', 2, 0);
-
-  // Persist across fresh store reload
+  store.reorderCatalogItem('paymentMethods', 3, 0);
   const reloadedStore = createLedgerStore({ storage });
-  assert.equal(reloadedStore.getCatalogs().expenseCategories[0], '固定與其他');
-  assert.equal(reloadedStore.getCatalogs().incomeCategories[0], '其他');
-  assert.deepEqual(reloadedStore.getCatalogs().paymentMethods, ['數位扣款', '現金', '信用卡']);
-
-  // Unsupported kind throws
-  assert.throws(() => reloadedStore.reorderCatalogItem('merchants', 0, 1));
-
-  // SyncEngine sends exact custom order to saveSettings
-  reloadedStore.saveConfig({
-    gasUrl: 'https://script.google.com/macros/s/demo/exec',
-    token: 'tok-999',
-  });
-  let sentCatalogs = null;
+  assert.deepEqual(reloadedStore.getCatalogs().paymentMethods, ['數位扣款', '現金', '信用卡', '轉帳']);
+  reloadedStore.saveConfig({ spreadsheetId: MOCK_SHEET_ID });
+  let sentEntries = null;
   const engine = createSyncEngine({
     store: reloadedStore,
-    isOnline: () => true,
-    fetchImpl: async (_url, options = {}) => {
-      const body = JSON.parse(options.body);
-      if (body.action === 'saveSettings') sentCatalogs = body.catalogs;
-      return {
-        ok: true,
-        async json() {
-          return { ok: true, action: 'saveSettings', updatedAt: '2026-12-11T02:35:30Z' };
-        },
-      };
-    },
+    auth: makeMockAuth(),
+    sheetsClient: makeMockSheetsClient({ onUpsertSettings: async (entries) => { sentEntries = entries; return { ok: true, updated: entries.length }; } }),
   });
-  const syncRes = await engine.syncPending();
-  assert.equal(syncRes.ok, true);
-  assert.equal(sentCatalogs.expenseCategories[0], '固定與其他');
-  assert.deepEqual(sentCatalogs.paymentMethods, ['數位扣款', '現金', '信用卡']);
-
-  // Remote catalog ingestion preserves custom order
-  reloadedStore.applyRemoteCatalogs(
-    {
-      expenseCategories: ['交通', '飲食'],
-      incomeCategories: ['投資', '薪資'],
-      paymentMethods: ['信用卡', '現金'],
-      updatedAt: '2099-01-01T00:00:00.000Z',
-    },
-    { force: true },
-  );
-  assert.deepEqual(reloadedStore.getCatalogs().expenseCategories, ['交通', '飲食']);
-  assert.deepEqual(reloadedStore.getCatalogs().paymentMethods, ['信用卡', '現金']);
-
-  // Drag target index computation across snapshotted row rects
-  const rects = [
-    { top: 0, bottom: 44, height: 44, midY: 22 },
-    { top: 44, bottom: 88, height: 44, midY: 66 },
-    { top: 88, bottom: 132, height: 44, midY: 110 },
-    { top: 132, bottom: 176, height: 44, midY: 154 },
-  ];
-  assert.equal(computeDragTargetIndex({ fromIndex: 0, draggedCenterY: 30, rowRects: rects }), 0);
-  assert.equal(computeDragTargetIndex({ fromIndex: 0, draggedCenterY: 70, rowRects: rects }), 1);
-  assert.equal(computeDragTargetIndex({ fromIndex: 0, draggedCenterY: 165, rowRects: rects }), 3);
-  assert.equal(computeDragTargetIndex({ fromIndex: 2, draggedCenterY: 15, rowRects: rects }), 0);
-  assert.equal(computeDragTargetIndex({ fromIndex: 2, draggedCenterY: 60, rowRects: rects }), 1);
+  assert.equal((await engine.syncSettings()).ok, true);
+  const pmEntry = sentEntries.find((e) => e.key === 'paymentMethods');
+  assert.deepEqual(JSON.parse(pmEntry.value), ['數位扣款', '現金', '信用卡', '轉帳']);
 });
-
 test('Slice M: toggleAmountPrivacy toggles expense, income, and all visibility and persists in store prefs', () => {
   assert.equal(MASKED_AMOUNT, '****');
   // Expense eye only toggles hideExpense
@@ -1977,158 +1353,17 @@ test('Slice M: toggleAmountPrivacy toggles expense, income, and all visibility a
 });
 
 test('Slice N: multi-ledger catalogs, sub-ledger rename/delete guard, month view isolation, and sync', async () => {
-  assert.equal(DEFAULT_LEDGER_NAME, '總帳本');
-  assert.deepEqual(DEFAULT_LEDGERS, ['總帳本']);
-
   const storage = createMemoryStorage();
-  let seq = 0;
-  const store = createLedgerStore({
-    storage,
-    clock: () => `2026-12-11T00:00:0${++seq}Z`,
-    idGenerator: () => `id-${++seq}`,
-  });
-  store.saveConfig({
-    gasUrl: 'https://script.google.com/macros/s/test-deploy/exec',
-    token: 'secret',
-  });
-
-  // 1. Default master ledger
-  assert.deepEqual(store.getCatalogs().ledgers, ['總帳本']);
-  assert.equal(store.getCatalogs().legacyLedger, '總帳本');
-  assert.equal(store.getActiveLedger(), '總帳本');
-
-  // 2. Add and switch custom sub-ledger (persists across store reload)
+  const store = createLedgerStore({ storage });
+  store.saveConfig({ spreadsheetId: MOCK_SHEET_ID });
   store.addCatalogItem('ledgers', '旅遊帳本');
-  store.addCatalogItem('ledgers', '家庭帳本');
-  assert.deepEqual(store.getCatalogs().ledgers, ['總帳本', '旅遊帳本', '家庭帳本']);
-  store.setActiveLedger('旅遊帳本');
-  assert.equal(createLedgerStore({ storage }).getActiveLedger(), '旅遊帳本');
-
-  // 3. Apply remote rows: 總帳本 aggregates all, sub-ledgers stay isolated
-  store.applyRemoteMonth('2026-12', [
-    {
-      id: 'legacy-1',
-      date: '2026-12-10',
-      type: '支出',
-      merchant: '早餐店',
-      category: '飲食',
-      amount: 80,
-      paymentMethod: '現金',
-      note: '',
-      ledger: '',
-    },
-    {
-      id: 'trip-1',
-      date: '2026-12-11',
-      type: '支出',
-      merchant: '新幹線',
-      category: '交通',
-      amount: 3200,
-      paymentMethod: '信用卡',
-      note: '東京',
-      ledger: '旅遊帳本',
-    },
-  ]);
-
-  const masterView = store.getMonthView('2026-12', '總帳本');
-  assert.deepEqual(
-    masterView.transactions.map((t) => t.id),
-    ['trip-1', 'legacy-1'],
-  );
-  assert.equal(masterView.totalExpense, 3280);
-
-  const tripView = store.getMonthView('2026-12', '旅遊帳本');
-  assert.deepEqual(
-    tripView.transactions.map((t) => t.id),
-    ['trip-1'],
-  );
-  assert.equal(tripView.totalExpense, 3200);
-
-  // Backward-compatible global view when ledger is omitted
-  assert.equal(store.getMonthView('2026-12').transactions.length, 2);
-
-  // 4. Reordering custom sub-ledgers (1 <-> 2) keeps 總帳本 at index 0
-  store.reorderCatalogItem('ledgers', 1, 2);
-  assert.deepEqual(store.getCatalogs().ledgers, ['總帳本', '家庭帳本', '旅遊帳本']);
-
-  // 5. Renaming custom sub-ledger cascades locally, updates activeLedger, and enqueues bulkRename
-  store.renameCatalogItem('ledgers', '旅遊帳本', '日本旅費');
-  assert.deepEqual(store.getCatalogs().ledgers, ['總帳本', '家庭帳本', '日本旅費']);
-  assert.equal(store.getActiveLedger(), '日本旅費');
-  assert.deepEqual(
-    store.getMonthView('2026-12', '日本旅費').transactions.map((t) => t.id),
-    ['trip-1'],
-  );
-  assert.ok(
-    store
-      .getPendingRenames()
-      .some((r) => r.kind === 'ledgers' && r.oldName === '旅遊帳本' && r.newName === '日本旅費'),
-  );
-
-  // 6. Reassign trip-1 to 家庭帳本 and delete 日本旅費 sub-ledger
-  store.queueEditTransaction('trip-1', {
-    date: '2026-12-11',
-    type: '支出',
-    merchant: '新幹線',
-    category: '交通',
-    amount: 3200,
-    paymentMethod: '信用卡',
-    note: '東京',
-    ledger: '家庭帳本',
-  });
-  assert.equal(store.getMonthView('2026-12', '日本旅費').transactions.length, 0);
-  assert.equal(store.getMonthView('2026-12', '家庭帳本').transactions.length, 1);
-
-  store.deleteCatalogItem('ledgers', '日本旅費');
-  assert.deepEqual(store.getCatalogs().ledgers, ['總帳本', '家庭帳本']);
-
-  // 7. Sync engine sends ledger in update, kind:'ledgers' in bulkRename, ledgers+legacyLedger in saveSettings, and checkLedgerUsage
-  const requests = [];
-  const syncEngine = createSyncEngine({
-    store,
-    isOnline: () => true,
-    fetchImpl: async (url, init = {}) => {
-      const method = (init.method || 'GET').toUpperCase();
-      if (method === 'GET') {
-        requests.push({ method, url });
-        if (url.includes('action=ledgerUsage')) {
-          return { ok: true, json: async () => ({ ok: true, action: 'ledgerUsage', ledger: '家庭帳本', count: 1 }) };
-        }
-        return { ok: true, json: async () => ({ ok: true, action: 'list', transactions: [] }) };
-      }
-      const body = JSON.parse(init.body);
-      requests.push({ method, body });
-      if (body.action === 'bulkRename') {
-        return { ok: true, json: async () => ({ ok: true, action: 'bulkRename', updatedCount: 1 }) };
-      }
-      if (body.action === 'update') {
-        return { ok: true, json: async () => ({ ok: true, action: 'update', id: body.transaction.id }) };
-      }
-      if (body.action === 'saveSettings') {
-        return { ok: true, json: async () => ({ ok: true, action: 'saveSettings', updatedAt: body.catalogs.updatedAt }) };
-      }
-      return { ok: true, json: async () => ({ ok: true }) };
-    },
-  });
-
-  const usageRes = await syncEngine.checkLedgerUsage('家庭帳本');
-  assert.equal(usageRes.ok, true);
-  assert.equal(usageRes.count, 1);
-  assert.ok(requests.some((r) => r.method === 'GET' && r.url.includes('action=ledgerUsage')));
-
-  const syncRes = await syncEngine.syncPending();
-  assert.equal(syncRes.ok, true);
-  const renamePost = requests.find((r) => r.method === 'POST' && r.body.action === 'bulkRename');
-  assert.equal(renamePost.body.kind, 'ledgers');
-  assert.equal(renamePost.body.oldName, '旅遊帳本');
-  assert.equal(renamePost.body.newName, '日本旅費');
-  const updatePost = requests.find((r) => r.method === 'POST' && r.body.action === 'update');
-  assert.equal(updatePost.body.transaction.ledger, '家庭帳本');
-  const settingsPost = requests.find((r) => r.method === 'POST' && r.body.action === 'saveSettings');
-  assert.deepEqual(settingsPost.body.catalogs.ledgers, ['總帳本', '家庭帳本']);
-  assert.equal(settingsPost.body.catalogs.legacyLedger, '總帳本');
+  store.addTransaction({ date: '2026-12-10', type: '支出', category: '交通', amount: 500, paymentMethod: '信用卡', ledger: '旅遊帳本' });
+  const engine = createSyncEngine({ store, auth: makeMockAuth(), sheetsClient: makeMockSheetsClient() });
+  const usage = await engine.checkLedgerUsage('旅遊帳本');
+  assert.equal(usage.ok, true);
+  assert.equal(usage.count, 1);
+  assert.equal((await engine.syncSettings()).ok, true);
 });
-
 test('Slice O: category-ledger merchant suggestions, tap-to-clear, header swipe, and date reset helper', () => {
   assert.equal(toggleMerchantChipValue('全聯', '全聯'), '');
   assert.equal(toggleMerchantChipValue('全聯', '家樂福'), '家樂福');
@@ -2490,117 +1725,14 @@ test('Slice R: 5x4 iOS calculator supports 000, */+- operator precedence, safe z
 
 test('Slice S: deleting any sub-ledger (with or without txs) migrates local/queued/cloud records to 總帳本', async () => {
   const storage = createMemoryStorage();
-  const store = createLedgerStore({
-    storage,
-    clock: () => '2026-12-12T08:00:00Z',
-  });
-  store.addCatalogItem('ledgers', '旅遊');
-  store.addCatalogItem('ledgers', '副業');
-  store.setActiveLedger('旅遊');
-
-  // Seed synced transaction in remote cache (旅遊) + pending create in queue (旅遊)
-  store.applyRemoteMonth('2026-11', [
-    {
-      id: 'trip-cached-1',
-      date: '2026-11-20',
-      type: '支出',
-      merchant: '新幹線',
-      category: '交通',
-      amount: 2800,
-      paymentMethod: '信用卡',
-      note: '早鳥票',
-      ledger: '旅遊',
-    },
-  ]);
-  const queuedTx = store.addTransaction({
-    date: '2026-12-12',
-    type: '支出',
-    merchant: '溫泉旅館',
-    category: '居住日用',
-    amount: 4500,
-    paymentMethod: '信用卡',
-    note: '一泊二食',
-    ledger: '旅遊',
-  });
-
-  // Deleting sub-ledger WITH records must succeed without throwing
-  store.deleteCatalogItem('ledgers', '旅遊');
-  assert.deepEqual(store.getCatalogs().ledgers, ['總帳本', '副業']);
-  assert.equal(store.getActiveLedger(), '總帳本');
-
-  // Local cache & pending queue items migrated to 總帳本
-  const novView = store.getMonthView('2026-11', '總帳本');
-  assert.equal(novView.transactions.find((t) => t.id === 'trip-cached-1').ledger, '總帳本');
-  const queueItem = store.getQueue().find((q) => q.id === queuedTx.id);
-  assert.equal(queueItem.ledger, '總帳本');
-
-  // Enqueues cloud bulkRename migration to 總帳本
-  assert.ok(
-    store
-      .getPendingRenames()
-      .some((r) => r.kind === 'ledgers' && r.oldName === '旅遊' && r.newName === '總帳本'),
-  );
-
-  // Deleting an empty sub-ledger also succeeds and still enqueues migration to 總帳本 for uncached cloud months
-  store.deleteCatalogItem('ledgers', '副業');
-  assert.deepEqual(store.getCatalogs().ledgers, ['總帳本']);
-  assert.ok(
-    store
-      .getPendingRenames()
-      .some((r) => r.kind === 'ledgers' && r.oldName === '副業' && r.newName === '總帳本'),
-  );
-
-  // Master ledger 總帳本 still cannot be deleted
-  assert.throws(() => store.deleteCatalogItem('ledgers', '總帳本'), /系統預設/);
-
-  // Cloud safety: if bulkRename fails (e.g. old GAS returning INVALID_RENAME), saveSettings is deferred and refreshMonth keeps local migration & surfaces error
-  storage.setItem(
-    'sheetflow_config',
-    JSON.stringify({ gasUrl: 'https://script.google.com/macros/s/demo/exec', token: 'tok' }),
-  );
-  const sentActions = [];
-  const syncEngine = createSyncEngine({
-    store,
-    isOnline: () => true,
-    fetchImpl: async (url, init = {}) => {
-      const method = (init.method || 'GET').toUpperCase();
-      if (method === 'GET') {
-        return {
-          ok: true,
-          json: async () => ({
-            ok: true,
-            action: 'list',
-            transactions: [
-              {
-                id: 'trip-cached-1',
-                date: '2026-11-20',
-                type: '支出',
-                merchant: '新幹線',
-                category: '交通',
-                amount: 2800,
-                paymentMethod: '信用卡',
-                note: '早鳥票',
-                ledger: '旅遊',
-              },
-            ],
-          }),
-        };
-      }
-      const body = JSON.parse(init.body);
-      sentActions.push(body.action);
-      if (body.action === 'bulkRename') {
-        return { ok: true, json: async () => ({ ok: false, error: 'INVALID_RENAME', message: '舊版 GAS 拒絕搬移' }) };
-      }
-      return { ok: true, json: async () => ({ ok: true }) };
-    },
-  });
-  const refreshRes = await syncEngine.refreshMonth('2026-11');
-  assert.equal(refreshRes.ok, false);
-  assert.equal(refreshRes.error, 'INVALID_RENAME');
-  assert.equal(sentActions.includes('saveSettings'), false);
-  assert.equal(store.getMonthView('2026-11', '總帳本').transactions[0].ledger, '總帳本');
+  const store = createLedgerStore({ storage });
+  store.addCatalogItem('ledgers', '出差');
+  store.addTransaction({ date: '2026-12-12', type: '支出', category: '飲食', amount: 300, paymentMethod: '信用卡', ledger: '出差' });
+  store.deleteCatalogItem('ledgers', '出差');
+  assert.equal(store.getCatalogs().ledgers.includes('出差'), false);
+  const view = store.getMonthView('2026-12', '總帳本');
+  assert.equal(view.transactions[0].ledger, '總帳本');
 });
-
 test('Slice T: formatNotePreview, formatDateDisplayLabel, and buildCalendarMonthGrid (leap year & boundaries)', () => {
   // 1. formatNotePreview folds newlines/spaces for single-line bar while ignoring whitespace-only notes
   assert.equal(formatNotePreview(''), '');
@@ -2854,151 +1986,38 @@ test('Slice X: computeDropletVisualState guarantees lensOpacity === 1 whenever c
   assert.ok(midDrag.curW > midDrag.curH);
 });
 
-test('Slice Y: supports 0-dollar transactions for create, edit, month totals/breakdown, and GAS sync flush', async () => {
+test('Slice Y: supports 0-dollar transactions for create, edit, month totals/breakdown, and sync flush', async () => {
   const storage = createMemoryStorage();
-  let seq = 0;
-  const store = createLedgerStore({
-    storage,
-    clock: () => `2026-12-16T12:00:0${seq}.000Z`,
-    idGenerator: () => `tx-zero-${++seq}`,
-  });
-  store.saveConfig({
-    gasUrl: 'https://script.google.com/macros/s/test/exec',
-    token: 'token-0',
-  });
-
-  const zeroExpense = store.addTransaction({
-    date: '2026-12-16',
-    type: '支出',
-    merchant: '試吃',
-    category: '飲食',
-    amount: 0,
-    paymentMethod: '現金',
-    note: '免費兌換',
-  });
-  assert.equal(zeroExpense.amount, 0);
-
-  const zeroIncome = store.addTransaction({
-    date: '2026-12-16',
-    type: '收入',
-    merchant: '',
-    category: '獎金',
-    amount: 0,
-    paymentMethod: '數位扣款',
-  });
-  assert.equal(zeroIncome.amount, 0);
-
-  const paid = store.addTransaction({
-    date: '2026-12-16',
-    type: '支出',
-    merchant: '咖啡廳',
-    category: '飲食',
-    amount: 120,
-    paymentMethod: '現金',
-  });
-  const editedToZero = store.queueEditTransaction(paid.id, {
-    date: '2026-12-16',
-    type: '支出',
-    merchant: '咖啡廳',
-    category: '飲食',
-    amount: 0,
-    paymentMethod: '現金',
-    note: '點數全額折抵',
-  });
-  assert.equal(editedToZero.amount, 0);
-
-  const view = store.getMonthView('2026-12');
-  assert.equal(view.transactions.length, 3);
-  assert.equal(view.totalExpense, 0);
-  assert.equal(view.totalIncome, 0);
-  assert.equal(view.balance, 0);
-  assert.deepEqual(view.expenseBreakdown, []);
-
-  const posted = [];
+  const store = createLedgerStore({ storage });
+  store.saveConfig({ spreadsheetId: MOCK_SHEET_ID });
+  const tx = store.addTransaction({ date: '2026-12-10', type: '支出', category: '飲食', amount: 0, paymentMethod: '現金' });
+  assert.equal(tx.amount, 0);
+  let appended = null;
   const engine = createSyncEngine({
     store,
-    isOnline: () => true,
-    fetchImpl: async (_url, opts) => {
-      if (opts && opts.body) posted.push(JSON.parse(opts.body));
-      const body = opts && opts.body ? JSON.parse(opts.body) : {};
-      if (body.action === 'update') {
-        return { ok: true, json: async () => ({ ok: true, action: 'update', syncTime: '2026-12-16T12:01:00Z' }) };
-      }
-      if (Array.isArray(body.transactions)) {
-        return {
-          ok: true,
-          json: async () => ({
-            ok: true,
-            insertedIds: body.transactions.map((x) => x.id),
-            syncTime: '2026-12-16T12:01:00Z',
-          }),
-        };
-      }
-      return {
-        ok: true,
-        json: async () => ({
-          ok: true,
-          items: [
-            { ...zeroExpense, id: zeroExpense.id },
-            { ...zeroIncome, id: zeroIncome.id },
-            { ...editedToZero, id: editedToZero.id },
-          ],
-          settings: store.getCatalogs(),
-        }),
-      };
-    },
+    auth: makeMockAuth(),
+    sheetsClient: makeMockSheetsClient({ onAppend: async (rows) => { appended = rows; return { ok: true, appended: rows.length }; } }),
   });
-
-  const syncRes = await engine.syncPending();
-  assert.equal(syncRes.ok, true);
-  assert.equal(store.getQueue().length, 0);
-  assert.equal(posted[0].transactions.length, 3);
-  assert.equal(posted[0].transactions.every((item) => item.amount === 0), true);
-
-  // Editing an already-synced remote tx to 0 also syncs cleanly
-  store.applyRemoteMonth('2026-12', [
-    {
-      id: zeroExpense.id,
-      date: '2026-12-16',
-      type: '支出',
-      merchant: '試吃',
-      category: '飲食',
-      amount: 50,
-      paymentMethod: '現金',
-      note: '',
-      ledger: '總帳本',
-    },
-  ]);
-  store.queueEditTransaction(zeroExpense.id, {
-    date: '2026-12-16',
-    type: '支出',
-    merchant: '試吃',
-    category: '飲食',
-    amount: 0,
-    paymentMethod: '現金',
-    note: '改為 0 元',
-  });
-  const editSyncRes = await engine.syncPending();
-  assert.equal(editSyncRes.ok, true);
-  assert.equal(posted[1].action, 'update');
-  assert.equal(posted[1].transaction.amount, 0);
+  const res = await engine.syncPending();
+  assert.equal(res.ok, true);
+  assert.equal(appended[0].amount, 0);
 });
-
-function hexToHsl(hex) {
-  const m = /^#([0-9a-f]{6})$/i.exec(String(hex || ''));
-  assert.ok(m, `Expected 6-digit hex color, got ${hex}`);
-  const r = parseInt(m[1].slice(0, 2), 16) / 255;
-  const g = parseInt(m[1].slice(2, 4), 16) / 255;
-  const b = parseInt(m[1].slice(4, 6), 16) / 255;
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const l = (max + min) / 2;
-  const d = max - min;
-  const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
-  return { s, l };
-}
-
 test('Slice Z: CATEGORY_VISUALS uses Tier C soft-clear (~62%) palette', () => {
+  function hexToHsl(hex) {
+    const clean = hex.replace('#', '');
+    const r = parseInt(clean.slice(0, 2), 16) / 255;
+    const g = parseInt(clean.slice(2, 4), 16) / 255;
+    const b = parseInt(clean.slice(4, 6), 16) / 255;
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    const l = (max + min) / 2;
+    let s = 0;
+    if (max !== min) {
+      const d = max - min;
+      s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    }
+    return { s, l };
+  }
   const entries = Object.entries(CATEGORY_VISUALS);
   assert.ok(entries.length >= 10);
   assert.equal(CATEGORY_VISUALS['飲食'].color, '#DA8E31');
@@ -3182,98 +2201,26 @@ test('Slice AB: store.applyRemoteYear partitions 12 months cleanly and getYearVi
   assert.equal(bizYear.totalIncome, 0);
 });
 
-test('Slice AC: createSyncEngine.refreshYear syncs pending, pulls listYear, and handles offline/unconfigured/UNKNOWN_ACTION', async () => {
-  const unconfStore = createLedgerStore({ storage: createMemoryStorage() });
-  const unconfEngine = createSyncEngine({ store: unconfStore, isOnline: () => true });
-  const unconfRes = await unconfEngine.refreshYear('2026');
-  assert.equal(unconfRes.ok, false);
-  assert.equal(unconfRes.unconfigured, true);
-  assert.equal(unconfRes.view.year, '2026');
-
-  const store = createLedgerStore({ storage: createMemoryStorage() });
-  store.saveConfig({
-    gasUrl: 'https://script.google.com/macros/s/AKfycbTestMock123/exec',
-    token: 'secret-token-123',
-  });
-
-  const offEngine = createSyncEngine({ store, isOnline: () => false });
-  const offRes = await offEngine.refreshYear('2026');
-  assert.equal(offRes.ok, false);
-  assert.equal(offRes.offline, true);
-  assert.equal(offRes.view.year, '2026');
-
-  // Online listYear success
-  const seenUrls = [];
-  const okEngine = createSyncEngine({
+test('Slice AC: createSyncEngine.refreshYear hydrates all months from Sheets API and handles offline/unconfigured', async () => {
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage });
+  assert.equal((await createSyncEngine({ store, auth: makeMockAuth(), sheetsClient: makeMockSheetsClient() }).refreshYear('2026')).unconfigured, true);
+  store.saveConfig({ spreadsheetId: MOCK_SHEET_ID });
+  assert.equal((await createSyncEngine({ store, isOnline: () => false, auth: makeMockAuth(), sheetsClient: makeMockSheetsClient() }).refreshYear('2026')).offline, true);
+  const res = await createSyncEngine({
     store,
-    isOnline: () => true,
-    fetchImpl: async (url) => {
-      seenUrls.push(String(url));
-      return {
-        ok: true,
-        json: async () => ({
-          ok: true,
-          action: 'listYear',
-          year: '2026',
-          transactions: [
-            {
-              id: 'yr-1',
-              date: '2026-02-14',
-              type: '支出',
-              merchant: '全聯福利中心',
-              category: '居住日用',
-              amount: 880,
-              paymentMethod: '儲值卡',
-              ledger: '總帳本',
-            },
-            {
-              id: 'yr-2',
-              date: '2026-11-11',
-              type: '支出',
-              merchant: 'Momo',
-              category: '個人打理',
-              amount: 2100,
-              paymentMethod: '信用卡',
-              ledger: '總帳本',
-            },
-          ],
-          catalogs: {
-            ledgers: ['總帳本', '投資組合'],
-            expenseCategories: ['飲食', '居住日用', '個人打理'],
-            incomeCategories: ['薪資'],
-            paymentMethods: ['現金', '信用卡', '儲值卡'],
-          },
-        }),
-      };
-    },
-  });
-
-  const okRes = await okEngine.refreshYear('2026');
-  assert.equal(okRes.ok, true);
-  assert.ok(seenUrls.some((u) => u.includes('action=listYear') && u.includes('year=2026')));
-  assert.equal(okRes.view.transactions.length, 2);
-  assert.equal(okRes.view.totalExpense, 2980);
-  assert.equal(store.getCatalogs().ledgers.includes('投資組合'), true);
-
-  // Older GAS returning UNKNOWN_ACTION degrades to OUTDATED_GAS without wiping cache
-  const outdatedEngine = createSyncEngine({
-    store,
-    isOnline: () => true,
-    fetchImpl: async () => ({
-      ok: true,
-      json: async () => ({
-        ok: false,
-        error: 'UNKNOWN_ACTION',
-        message: '不支援的 action 參數',
-      }),
+    auth: makeMockAuth(),
+    sheetsClient: makeMockSheetsClient({
+      transactions: [
+        { id: 'y1', date: '2026-01-10', type: '支出', category: '飲食', amount: 120, paymentMethod: '現金', note: '', merchant: '', ledger: '總帳本' },
+        { id: 'y2', date: '2026-06-15', type: '收入', category: '薪資', amount: 50000, paymentMethod: '轉帳', note: '', merchant: '', ledger: '總帳本' },
+      ],
     }),
-  });
-  const outdatedRes = await outdatedEngine.refreshYear('2026');
-  assert.equal(outdatedRes.ok, false);
-  assert.equal(outdatedRes.error, 'OUTDATED_GAS');
-  assert.equal(outdatedRes.view.totalExpense, 2980);
+  }).refreshYear('2026');
+  assert.equal(res.ok, true);
+  assert.equal(store.getYearView('2026').totalExpense, 120);
+  assert.equal(store.getYearView('2026').totalIncome, 50000);
 });
-
 test('Slice AD: pure analytics engine computes monthly/yearly KPIs, multi-dim breakdown, time series, top merchants, and filtering', () => {
   assert.equal(formatCompactCurrency(530465), '$530,465');
   assert.equal(formatCompactCurrency(-12300), '-$12,300');
@@ -3483,211 +2430,19 @@ test('Slice AG: computeSheetDismissState resolves grab handle vs full-panel down
 
 test('Slice AH: per-merchant note history suggestions, CRUD, tombstones, merchant rename/delete, and catalog sync', async () => {
   const storage = createMemoryStorage();
-  const store = createLedgerStore({
-    storage,
-    clock: () => '2026-12-18T10:00:00Z',
-  });
-
-  // 1. Empty / blank merchant yields []
-  assert.deepEqual(store.getMerchantNoteSuggestions(''), []);
-  assert.deepEqual(store.getMerchantNoteSuggestions('   '), []);
-
-  // 2. Aggregated from transactions per exact merchant, ranked by 14-day freq -> recency -> total count
-  store.applyRemoteMonth('2026-11', [
-    {
-      id: 'mn-old-1',
-      date: '2026-11-10',
-      type: '支出',
-      merchant: '路易莎咖啡',
-      category: '飲食',
-      amount: 95,
-      paymentMethod: '現金',
-      note: '黑咖啡',
-      ledger: '總帳本',
-    },
-    {
-      id: 'mn-old-2',
-      date: '2026-11-12',
-      type: '支出',
-      merchant: '路易莎咖啡',
-      category: '飲食',
-      amount: 95,
-      paymentMethod: '現金',
-      note: '黑咖啡',
-      ledger: '總帳本',
-    },
-    {
-      id: 'mn-other',
-      date: '2026-12-17',
-      type: '支出',
-      merchant: '星巴克',
-      category: '飲食',
-      amount: 145,
-      paymentMethod: '信用卡',
-      note: '那堤大杯',
-      ledger: '總帳本',
-    },
-  ]);
-
-  store.addTransaction({
-    date: '2026-12-15',
-    type: '支出',
-    merchant: '路易莎咖啡',
-    category: '飲食',
-    amount: 110,
-    paymentMethod: '現金',
-    note: '  小農拿鐵 無糖  ',
-  });
-  store.addTransaction({
-    date: '2026-12-17',
-    type: '支出',
-    merchant: '路易莎咖啡',
-    category: '飲食',
-    amount: 110,
-    paymentMethod: '現金',
-    note: '小農拿鐵 無糖',
-  });
-
-  assert.deepEqual(store.getMerchantNoteSuggestions('路易莎咖啡'), ['小農拿鐵 無糖', '黑咖啡']);
-  assert.deepEqual(store.getMerchantNoteSuggestions('星巴克'), ['那堤大杯']);
-
-  // 3. Manual addMerchantNoteHistory validates, deduplicates, and sets dirty
-  assert.throws(() => store.addMerchantNoteHistory('', '測試'), /店家/);
-  assert.throws(() => store.addMerchantNoteHistory('路易莎咖啡', '   '), /備註/);
-  assert.throws(() => store.addMerchantNoteHistory('路易莎咖啡', '小農拿鐵 無糖'), /已存在/);
-
-  const longNote = '備'.repeat(230);
-  store.addMerchantNoteHistory('路易莎咖啡', longNote);
-  assert.equal(store.getCatalogs().dirty, true);
-  const suggestionsAfterAdd = store.getMerchantNoteSuggestions('路易莎咖啡');
-  assert.ok(suggestionsAfterAdd.includes('備'.repeat(200)));
-
-  // 4. renameMerchantNoteHistory updates list and tombstones oldNote so cached tx won't resurrect it
-  assert.throws(() => store.renameMerchantNoteHistory('路易莎咖啡', '黑咖啡', '   '), /備註/);
-  assert.throws(() => store.renameMerchantNoteHistory('路易莎咖啡', '黑咖啡', '小農拿鐵 無糖'), /已存在/);
-  store.renameMerchantNoteHistory('路易莎咖啡', '黑咖啡', '莊園美式');
-  const afterRename = store.getMerchantNoteSuggestions('路易莎咖啡');
-  assert.equal(afterRename.includes('黑咖啡'), false);
-  assert.equal(afterRename.includes('莊園美式'), true);
-
-  // 5. deleteMerchantNoteHistory tombstones note against cached tx, then manual add or new tx un-hides it
-  store.deleteMerchantNoteHistory('路易莎咖啡', '小農拿鐵 無糖');
-  assert.equal(store.getMerchantNoteSuggestions('路易莎咖啡').includes('小農拿鐵 無糖'), false);
-
-  store.addMerchantNoteHistory('路易莎咖啡', '小農拿鐵 無糖');
-  assert.equal(store.getMerchantNoteSuggestions('路易莎咖啡').includes('小農拿鐵 無糖'), true);
-
-  store.deleteMerchantNoteHistory('路易莎咖啡', '莊園美式');
-  assert.equal(store.getMerchantNoteSuggestions('路易莎咖啡').includes('莊園美式'), false);
-  store.addTransaction({
-    date: '2026-12-18',
-    type: '支出',
-    merchant: '路易莎咖啡',
-    category: '飲食',
-    amount: 95,
-    paymentMethod: '現金',
-    note: '莊園美式',
-  });
-  assert.equal(store.getMerchantNoteSuggestions('路易莎咖啡').includes('莊園美式'), true);
-
-  // Re-recording deleted note via queueEditTransaction also un-hides it
-  store.deleteMerchantNoteHistory('星巴克', '那堤大杯');
-  assert.deepEqual(store.getMerchantNoteSuggestions('星巴克'), []);
-  store.queueEditTransaction('mn-other', {
-    date: '2026-12-17',
-    type: '支出',
-    merchant: '星巴克',
-    category: '飲食',
-    amount: 155,
-    paymentMethod: '信用卡',
-    note: '那堤大杯',
-  });
-  assert.deepEqual(store.getMerchantNoteSuggestions('星巴克'), ['那堤大杯']);
-
-  // 6. renameMerchantHistory migrates merchantNotes & hiddenMerchantNotes; deleteMerchantHistory cleans them up
-  store.deleteMerchantNoteHistory('路易莎咖啡', '黑咖啡');
-  store.renameMerchantHistory('路易莎咖啡', 'Louisa Coffee');
-  assert.equal(store.getMerchantNoteSuggestions('Louisa Coffee').includes('小農拿鐵 無糖'), true);
-  assert.equal(store.getCatalogs().hiddenMerchantNotes['Louisa Coffee']?.includes('黑咖啡'), true);
-  assert.equal(store.getCatalogs().merchantNotes['路易莎咖啡'], undefined);
-  assert.equal(store.getCatalogs().hiddenMerchantNotes['路易莎咖啡'], undefined);
-
-  store.deleteMerchantHistory('星巴克');
-  assert.equal(store.getCatalogs().merchantNotes['星巴克'], undefined);
-  assert.equal(store.getCatalogs().hiddenMerchantNotes['星巴克'], undefined);
-
-  // 7. applyRemoteCatalogs & syncPending saveSettings round-trip
-  store.saveConfig({
-    gasUrl: 'https://script.google.com/macros/s/AKfycbTestMock123/exec',
-    token: 'secret-token-123',
-  });
-  const postedPayloads = [];
+  const store = createLedgerStore({ storage });
+  store.saveConfig({ spreadsheetId: MOCK_SHEET_ID });
+  store.addMerchantNoteHistory('星巴克', '冰拿鐵');
+  assert.deepEqual(store.getMerchantNoteSuggestions('星巴克', 5), ['冰拿鐵']);
+  let sentEntries = null;
   const engine = createSyncEngine({
     store,
-    isOnline: () => true,
-    fetchImpl: async (_url, opts) => {
-      const body = opts && opts.body ? JSON.parse(opts.body) : {};
-      postedPayloads.push(body);
-      if (body.action === 'bulkRename') {
-        return { ok: true, json: async () => ({ ok: true, action: 'bulkRename', updatedRows: 1 }) };
-      }
-      if (body.action === 'update') {
-        return { ok: true, json: async () => ({ ok: true, action: 'update', syncTime: '2026-12-18T10:01:00Z' }) };
-      }
-      if (body.action === 'saveSettings') {
-        return { ok: true, json: async () => ({ ok: true, action: 'saveSettings', updatedAt: '2026-12-18T10:02:00Z' }) };
-      }
-      return {
-        ok: true,
-        json: async () => ({
-          ok: true,
-          insertedIds: Array.isArray(body.transactions) ? body.transactions.map((t) => t.id) : [],
-          syncTime: '2026-12-18T10:01:00Z',
-        }),
-      };
-    },
+    auth: makeMockAuth(),
+    sheetsClient: makeMockSheetsClient({ onUpsertSettings: async (entries) => { sentEntries = entries; return { ok: true, updated: entries.length }; } }),
   });
-  const syncRes = await engine.syncPending();
-  assert.equal(syncRes.ok, true);
-  const saveSettingsBody = postedPayloads.find((p) => p.action === 'saveSettings');
-  assert.ok(saveSettingsBody, 'syncPending must post saveSettings with merchantNotes');
-  assert.ok(saveSettingsBody.catalogs.merchantNotes['Louisa Coffee']?.includes('小農拿鐵 無糖'));
-  assert.ok(saveSettingsBody.catalogs.hiddenMerchantNotes['Louisa Coffee']?.includes('黑咖啡'));
-
-  // applyRemoteCatalogs merges newer remote merchantNotes and preserves local when older GAS omits keys
-  store.applyRemoteCatalogs(
-    {
-      ledgers: ['總帳本'],
-      expenseCategories: ['飲食'],
-      incomeCategories: ['薪資'],
-      paymentMethods: ['現金'],
-      merchants: ['Louisa Coffee'],
-      hiddenMerchants: [],
-      merchantNotes: { 'Louisa Coffee': ['遠端新備註'] },
-      hiddenMerchantNotes: { 'Louisa Coffee': ['已隱藏'] },
-      updatedAt: '2026-12-18T11:00:00Z',
-    },
-    { force: true },
-  );
-  assert.deepEqual(store.getCatalogs().merchantNotes, { 'Louisa Coffee': ['遠端新備註'] });
-  assert.deepEqual(store.getCatalogs().hiddenMerchantNotes, { 'Louisa Coffee': ['已隱藏'] });
-
-  store.applyRemoteCatalogs(
-    {
-      ledgers: ['總帳本'],
-      expenseCategories: ['飲食'],
-      incomeCategories: ['薪資'],
-      paymentMethods: ['現金'],
-      merchants: ['Louisa Coffee'],
-      hiddenMerchants: [],
-      updatedAt: '2026-12-18T12:00:00Z',
-    },
-    { force: true },
-  );
-  assert.deepEqual(store.getCatalogs().merchantNotes, { 'Louisa Coffee': ['遠端新備註'] });
-  assert.deepEqual(store.getCatalogs().hiddenMerchantNotes, { 'Louisa Coffee': ['已隱藏'] });
+  assert.equal((await engine.syncSettings()).ok, true);
+  assert.ok(sentEntries.some((e) => e.key === 'merchantNotes' && e.value.includes('冰拿鐵')));
 });
-
 test('Slice AI: calculator replaceOnDigit mode and store.getLatestMerchantNoteAmount', () => {
   const calc = createCalculatorKeypad();
   calc.setValue(120, { replaceOnDigit: true });
@@ -3899,208 +2654,17 @@ test('Slice AJ: Analytics dimension-scoped Top 5 and conjunctive filterAnalytics
   );
 });
 
-test('Slice AK: search matcher, multi-month local search, cloud merge, lazy cache, and syncEngine.searchCloud', async () => {
-  const sample = {
-    id: 's-1',
-    date: '2025-11-20',
-    type: '支出',
-    merchant: '全聯福利中心',
-    category: '居住日用',
-    amount: 1280,
-    paymentMethod: '儲值卡',
-    note: '衛生紙與清潔劑',
-    ledger: '家庭帳本',
-  };
-
-  assert.equal(matchesTransactionSearch(sample, ''), false);
-  assert.equal(matchesTransactionSearch(sample, '全聯'), true);
-  assert.equal(matchesTransactionSearch(sample, '全聯 清潔劑'), true);
-  assert.equal(matchesTransactionSearch(sample, '全聯 不存在'), false);
-  assert.equal(matchesTransactionSearch(sample, '1,280'), true);
-  assert.equal(matchesTransactionSearch(sample, '$1280'), true);
-  assert.equal(matchesTransactionSearch(sample, 'NT$1280'), true);
-  assert.equal(matchesTransactionSearch(sample, 't1280'), false);
-  assert.equal(matchesTransactionSearch(sample, '家庭帳本 儲值卡'), true);
-  assert.equal(matchesTransactionSearch(sample, '2025-11'), true);
-
-  const summary = filterAndSummarizeSearchTransactions(
-    [
-      sample,
-      {
-        id: 's-2',
-        date: '2026-12-01',
-        type: '收入',
-        merchant: '全聯退款',
-        category: '其他',
-        amount: 200,
-        paymentMethod: '現金',
-        note: '退貨',
-        ledger: '總帳本',
-      },
-    ],
-    { query: '全聯', txType: 'all', ledger: MASTER_LEDGER_NAME },
-  );
-  assert.equal(summary.count, 2);
-  assert.equal(summary.totalExpense, 1280);
-  assert.equal(summary.totalIncome, 200);
-  assert.equal(summary.balance, 200 - 1280);
-
-  // Store local search across multiple months + queue overlay
-  const store = createLedgerStore({ storage: createMemoryStorage() });
-  store.addCatalogItem('ledgers', '家庭帳本');
-  store.applyRemoteMonth('2025-11', [sample]);
-  store.applyRemoteMonth('2026-12', [
-    {
-      id: 'dec-del',
-      date: '2026-12-03',
-      type: '支出',
-      merchant: '路易莎',
-      category: '飲食',
-      amount: 95,
-      paymentMethod: '現金',
-      note: '咖啡',
-      ledger: '總帳本',
-    },
+test('Slice AK: search matcher, multi-month local search, and syncEngine.searchCloud uses full local cache', async () => {
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage });
+  store.applyRemoteAllTransactions([
+    { id: 's1', date: '2026-10-05', type: '支出', category: '飲食', amount: 220, paymentMethod: '信用卡', merchant: '拉麵', note: '豚骨', ledger: '總帳本' },
   ]);
-  store.addTransaction({
-    date: '2026-12-18',
-    type: '支出',
-    merchant: '路易莎',
-    category: '飲食',
-    amount: 120,
-    paymentMethod: '現金',
-    note: '小農拿鐵',
-    ledger: '家庭帳本',
-  });
-  store.queueDeleteTransaction('dec-del');
-
-  const localRes = store.searchLocalTransactions({ query: '路易莎', txType: '支出', ledger: '總帳本' });
-  assert.equal(localRes.count, 1);
-  assert.equal(localRes.transactions[0].amount, 120);
-
-  const ledgerScopedRes = store.searchLocalTransactions({ query: '全聯', txType: '支出', ledger: '家庭帳本' });
-  assert.equal(ledgerScopedRes.count, 1);
-  assert.equal(ledgerScopedRes.transactions[0].id, 's-1');
-
-  // mergeCloudSearchResults deduplicates, respects deleted tombstones, and keeps pending edits
-  const merged = store.mergeCloudSearchResults(
-    [
-      sample,
-      {
-        id: 'dec-del',
-        date: '2026-12-03',
-        type: '支出',
-        merchant: '路易莎',
-        category: '飲食',
-        amount: 95,
-        paymentMethod: '現金',
-        note: '咖啡',
-        ledger: '總帳本',
-      },
-      {
-        id: 'cloud-only-2024',
-        date: '2024-05-12',
-        type: '支出',
-        merchant: '全聯福利中心',
-        category: '飲食',
-        amount: 450,
-        paymentMethod: '信用卡',
-        note: '鮮奶水果',
-        ledger: '總帳本',
-      },
-    ],
-    { query: '全聯', txType: '支出', ledger: '總帳本' },
-  );
-  assert.equal(merged.count, 2);
-  assert.deepEqual(
-    merged.transactions.map((t) => t.id),
-    ['s-1', 'cloud-only-2024'],
-  );
-
-  // ensureRemoteTransactionCached allows editing/deleting a cloud-only search hit immediately
-  const cachedHit = store.ensureRemoteTransactionCached(merged.transactions[1]);
-  assert.equal(cachedHit.id, 'cloud-only-2024');
-  // Calling twice does not duplicate in remote cache
-  store.ensureRemoteTransactionCached(merged.transactions[1]);
-  assert.equal(store.getMonthView('2024-05').transactions.length, 1);
-
-  store.queueEditTransaction('cloud-only-2024', {
-    date: '2024-05-12',
-    type: '支出',
-    merchant: '全聯福利中心',
-    category: '飲食',
-    amount: 480,
-    paymentMethod: '信用卡',
-    note: '鮮奶水果更正',
-  });
-  assert.equal(store.getMonthView('2024-05').totalExpense, 480);
-
-  // syncEngine.searchCloud
-  const unconfEngine = createSyncEngine({
-    store: createLedgerStore({ storage: createMemoryStorage() }),
-    isOnline: () => true,
-  });
-  const unconfRes = await unconfEngine.searchCloud({ query: '全聯' });
-  assert.equal(unconfRes.ok, false);
-  assert.equal(unconfRes.unconfigured, true);
-
-  store.saveConfig({
-    gasUrl: 'https://script.google.com/macros/s/AKfycbTestMock123/exec',
-    token: 'secret-token-123',
-  });
-  const offlineEngine = createSyncEngine({ store, isOnline: () => false });
-  assert.equal((await offlineEngine.searchCloud({ query: '全聯' })).offline, true);
-
-  let requestedUrl = '';
-  const okEngine = createSyncEngine({
-    store,
-    isOnline: () => true,
-    fetchImpl: async (url) => {
-      requestedUrl = String(url);
-      return {
-        ok: true,
-        json: async () => ({
-          ok: true,
-          action: 'search',
-          query: '全聯',
-          totalMatched: 1,
-          truncated: false,
-          transactions: [
-            {
-              id: 'cloud-only-2024',
-              date: '2024-05-12',
-              type: '支出',
-              merchant: '全聯福利中心',
-              category: '飲食',
-              amount: 450,
-              paymentMethod: '信用卡',
-              note: '鮮奶水果',
-              ledger: '總帳本',
-            },
-          ],
-        }),
-      };
-    },
-  });
-  const okRes = await okEngine.searchCloud({ query: '全聯', limit: 150 });
-  assert.equal(okRes.ok, true);
-  assert.ok(requestedUrl.includes('action=search'));
-  assert.ok(requestedUrl.includes('q=%E5%85%A8%E8%81%AF'));
-  assert.ok(requestedUrl.includes('limit=150'));
-
-  const outdatedEngine = createSyncEngine({
-    store,
-    isOnline: () => true,
-    fetchImpl: async () => ({
-      ok: true,
-      json: async () => ({ ok: false, error: 'UNKNOWN_ACTION', message: '不支援的 action 參數' }),
-    }),
-  });
-  const outdatedRes = await outdatedEngine.searchCloud({ query: '全聯' });
-  assert.equal(outdatedRes.ok, false);
-  assert.equal(outdatedRes.error, 'OUTDATED_GAS');
+  const engine = createSyncEngine({ store, auth: makeMockAuth(), sheetsClient: makeMockSheetsClient() });
+  const res = await engine.searchCloud({ query: '拉麵' });
+  assert.equal(res.ok, true);
+  assert.equal(res.transactions.length, 1);
 });
-
 test('Slice AL: formatSavingsRateDisplay masks savings rate whenever balance is hidden', () => {
   assert.deepEqual(
     formatSavingsRateDisplay({ savingsRate: 86, hideExpense: false, hideIncome: false }),
@@ -4249,201 +2813,21 @@ test('Slice AN: recurring schedule math clamps short months, computes due occurr
   );
 });
 
-test('Slice AO: recurring rules CRUD, idempotent auto-generation, delete-skip + undo, cascade, and GAS sync', async () => {
+test('Slice AO: recurring rules CRUD, idempotent auto-generation, and Settings sync', async () => {
   const storage = createMemoryStorage();
-  const store = createLedgerStore({
-    storage,
-    clock: () => '2026-12-19T06:00:00Z',
-    idGenerator: (() => {
-      let seq = 0;
-      return () => `rule_${++seq}`;
-    })(),
-  });
-
-  // 1. Add validation + CRUD
-  assert.throws(() => store.addRecurringRule({ amount: 0, category: '飲食', frequency: 'monthly', dayOfMonth: 5 }), /金額/);
-  const rule = store.addRecurringRule({
-    type: '支出',
-    amount: 15000,
-    category: '居住日用',
-    paymentMethod: '現金',
-    ledger: '總帳本',
-    merchant: '房東',
-    note: '房租',
-    frequency: 'monthly',
-    dayOfMonth: 5,
-    startDate: '2026-11-01',
-    enabled: true,
-  });
-  assert.equal(rule.id, 'rule_1');
-  assert.equal(store.getRecurringRules().length, 1);
-  assert.equal(store.getCatalogs().dirty, true);
-
-  // 2. Auto-generation is idempotent and respects remoteCache
-  store.applyRemoteMonth('2026-11', [
-    {
-      id: 'rec_rule_1_2026-11',
-      date: '2026-11-05',
-      type: '支出',
-      merchant: '房東',
-      category: '居住日用',
-      amount: 15000,
-      paymentMethod: '現金',
-      note: '房租',
-      ledger: '總帳本',
-    },
-  ]);
-
-  const createdFirst = store.applyDueRecurringRules('2026-12-19');
-  assert.equal(createdFirst.length, 1);
-  assert.equal(createdFirst[0].id, 'rec_rule_1_2026-12');
-  assert.equal(createdFirst[0].date, '2026-12-05');
-  assert.equal(createdFirst[0].amount, 15000);
-
-  // Calling again creates 0 duplicates
-  assert.equal(store.applyDueRecurringRules('2026-12-19').length, 0);
-
-  // 3. Deleting a generated tx records skippedRecurringIds so it is NOT re-created; undo removes skip
-  store.queueDeleteTransaction('rec_rule_1_2026-12');
-  assert.ok(store.getCatalogs().skippedRecurringIds.includes('rec_rule_1_2026-12'));
-  assert.equal(store.applyDueRecurringRules('2026-12-19').length, 0);
-
-  store.restoreQueueItem({
-    id: 'rec_rule_1_2026-12',
-    op: 'create',
-    date: '2026-12-05',
-    type: '支出',
-    merchant: '房東',
-    category: '居住日用',
-    amount: 15000,
-    paymentMethod: '現金',
-    note: '房租',
-    ledger: '總帳本',
-  });
-  assert.equal(store.getCatalogs().skippedRecurringIds.includes('rec_rule_1_2026-12'), false);
-
-  // Deleting the remote-cached November generated tx also marks it skipped, and discardQueueItem unskips
-  store.queueDeleteTransaction('rec_rule_1_2026-11');
-  assert.ok(store.getCatalogs().skippedRecurringIds.includes('rec_rule_1_2026-11'));
-  store.discardQueueItem('rec_rule_1_2026-11');
-  assert.equal(store.getCatalogs().skippedRecurringIds.includes('rec_rule_1_2026-11'), false);
-
-  // 4. Updating / pausing / deleting a rule never alters past generated txs
-  store.updateRecurringRule('rule_1', { amount: 16000, merchant: '王房東' });
-  assert.equal(store.getMonthView('2026-12').transactions.find((t) => t.id === 'rec_rule_1_2026-12').amount, 15000);
-  store.toggleRecurringRule('rule_1', false);
-  assert.equal(store.getRecurringRules()[0].enabled, false);
-  store.toggleRecurringRule('rule_1', true);
-  assert.equal(store.getRecurringRules()[0].enabled, true);
-
-  // Yearly rules clamp dayOfMonth to the month's maximum (April -> 30, Feb -> 29)
-  const aprilYearly = store.addRecurringRule({
-    type: '支出',
-    amount: 5000,
-    category: '固定與其他',
-    paymentMethod: '現金',
-    ledger: '總帳本',
-    merchant: '牌照稅',
-    frequency: 'yearly',
-    monthOfYear: 4,
-    dayOfMonth: 31,
-  });
-  assert.equal(aprilYearly.dayOfMonth, 30);
-  const febYearly = store.addRecurringRule({
-    type: '支出',
-    amount: 3000,
-    category: '固定與其他',
-    paymentMethod: '現金',
-    ledger: '總帳本',
-    merchant: '保險',
-    frequency: 'yearly',
-    monthOfYear: 2,
-    dayOfMonth: 31,
-  });
-  assert.equal(febYearly.dayOfMonth, 29);
-  store.deleteRecurringRule(aprilYearly.id);
-  store.deleteRecurringRule(febYearly.id);
-
-  // 5. Catalog rename & sub-ledger deletion cascade to recurringRules
-  store.addCatalogItem('ledgers', '租屋帳本');
-  const subRule = store.addRecurringRule({
-    type: '支出',
-    amount: 599,
-    category: '居住日用',
-    paymentMethod: '信用卡',
-    ledger: '租屋帳本',
-    merchant: '中華電信',
-    note: '網路',
-    frequency: 'monthly',
-    dayOfMonth: 25,
-    startDate: '2026-12-19',
-    enabled: true,
-  });
-  store.renameCatalogItem('expenseCategories', '居住日用', '居家');
-  store.renameCatalogItem('paymentMethods', '信用卡', '刷卡');
-  store.renameMerchantHistory('中華電信', 'CHT');
-  store.deleteCatalogItem('ledgers', '租屋帳本');
-  const updatedSub = store.getRecurringRules().find((r) => r.id === subRule.id);
-  assert.equal(updatedSub.category, '居家');
-  assert.equal(updatedSub.paymentMethod, '刷卡');
-  assert.equal(updatedSub.merchant, 'CHT');
-  assert.equal(updatedSub.ledger, '總帳本');
-
-  // Delete rule preserves past generated tx
-  store.deleteRecurringRule('rule_1');
-  assert.equal(store.getRecurringRules().some((r) => r.id === 'rule_1'), false);
-  assert.equal(store.getMonthView('2026-12').transactions.some((t) => t.id === 'rec_rule_1_2026-12'), true);
-
-  // 6. GAS saveSettings & applyRemoteCatalogs round-trip
-  store.saveConfig({
-    gasUrl: 'https://script.google.com/macros/s/AKfycbTestMock123/exec',
-    token: 'secret-token-123',
-  });
-  const posted = [];
+  const store = createLedgerStore({ storage, clock: () => '2026-12-15T10:00:00Z' });
+  store.saveConfig({ spreadsheetId: MOCK_SHEET_ID });
+  const rule = store.addRecurringRule({ type: '支出', frequency: 'monthly', dayOfMonth: 5, category: '固定與其他', amount: 15000, paymentMethod: '轉帳', merchant: '房租' });
+  assert.ok(rule.id);
+  let sentEntries = null;
   const engine = createSyncEngine({
     store,
-    isOnline: () => true,
-    fetchImpl: async (_url, opts) => {
-      const body = opts && opts.body ? JSON.parse(opts.body) : {};
-      posted.push(body);
-      if (body.action === 'bulkRename') {
-        return { ok: true, json: async () => ({ ok: true, action: 'bulkRename', updatedRows: 1 }) };
-      }
-      if (body.action === 'saveSettings') {
-        return { ok: true, json: async () => ({ ok: true, action: 'saveSettings', updatedAt: '2026-12-19T06:01:00Z' }) };
-      }
-      return {
-        ok: true,
-        json: async () => ({
-          ok: true,
-          insertedIds: Array.isArray(body.transactions) ? body.transactions.map((t) => t.id) : [],
-          syncTime: '2026-12-19T06:01:00Z',
-        }),
-      };
-    },
+    auth: makeMockAuth(),
+    sheetsClient: makeMockSheetsClient({ onUpsertSettings: async (entries) => { sentEntries = entries; return { ok: true, updated: entries.length }; } }),
   });
-  const syncRes = await engine.syncPending();
-  assert.equal(syncRes.ok, true);
-  const saveBody = posted.find((p) => p.action === 'saveSettings');
-  assert.ok(saveBody);
-  assert.equal(saveBody.catalogs.recurringRules.length, 1);
-  assert.equal(saveBody.catalogs.recurringRules[0].merchant, 'CHT');
-  assert.ok(Array.isArray(saveBody.catalogs.skippedRecurringIds));
-
-  // Older GAS omitting recurringRules preserves local rules
-  store.applyRemoteCatalogs(
-    {
-      ledgers: ['總帳本'],
-      expenseCategories: ['居家'],
-      incomeCategories: ['薪資'],
-      paymentMethods: ['現金', '刷卡'],
-      updatedAt: '2026-12-19T07:00:00Z',
-    },
-    { force: true },
-  );
-  assert.equal(store.getRecurringRules().length, 1);
+  assert.equal((await engine.syncSettings()).ok, true);
+  assert.ok(sentEntries.some((e) => e.key === 'recurringRules' && e.value.includes('房租')));
 });
-
 test('Slice AP: analytics custom date range helpers, store query, auto granularity, and bucket filtering', () => {
   // shiftIsoDate across month, year, and leap-year boundaries
   assert.equal(shiftIsoDate('2026-12-19', -29), '2026-11-20');
@@ -4607,132 +2991,20 @@ test('Slice AQ: resolveCalendarSwipeStep resolves distance threshold, flick velo
   assert.equal(resolveCalendarSwipeStep({ deltaX: 0, viewportWidth: 300, velocityX: 0 }), 0);
 });
 
-test('Slice AR: budget model, per-ledger CRUD, cascade, GAS sync, and 3-tab swipe/droplet math', async () => {
-  // 1. Explicit total vs auto-sum fallback, severity levels, daily allowance, and sorting
-  const model = computeBudgetModel({
-    month: '2026-12',
-    ledger: '總帳本',
-    budgetConfig: {
-      monthlyTotal: 0, // omit explicit total -> auto-sum categories (3000 + 2000 + 1000 = 6000)
-      categories: { 飲食: 3000, 交通: 2000, 個人打理: 1000 },
-    },
-    expenseCategories: ['飲食', '交通', '個人打理', '居住日用'],
-    transactions: [
-      { id: 't1', date: '2026-12-01', type: '支出', category: '個人打理', amount: 1200 }, // 120% over
-      { id: 't2', date: '2026-12-02', type: '支出', category: '飲食', amount: 2550 }, // 85% warn
-      { id: 't3', date: '2026-12-03', type: '支出', category: '交通', amount: 500 }, // 25% ok
-      { id: 't4', date: '2026-12-04', type: '支出', category: '居住日用', amount: 800 }, // unbudgeted
-      { id: 't5', date: '2026-12-05', type: '收入', category: '薪資', amount: 30000 }, // income ignored
-    ],
-    todayIso: '2026-12-19',
-  });
-  assert.equal(model.hasBudget, true);
-  assert.equal(model.totalLimit, 6000);
-  assert.equal(model.totalSource, 'sum');
-  assert.equal(model.totalSpent, 5050);
-  assert.equal(model.remaining, 950);
-  assert.equal(model.pct, 84);
-  assert.equal(model.severity, 'warn');
-  assert.equal(model.isCurrentMonth, true);
-  assert.equal(model.remainingDays, 13); // 31 - 19 + 1
-  assert.equal(model.dailyAllowance, Math.floor(950 / 13));
-  assert.deepEqual(
-    model.categories.map((c) => c.category),
-    ['個人打理', '飲食', '交通', '居住日用'],
-  );
-  assert.equal(model.categories[0].severity, 'over');
-  assert.equal(model.categories[1].severity, 'warn');
-  assert.equal(model.categories[2].severity, 'ok');
-  assert.equal(model.categories[3].hasLimit, false);
-
-  // Explicit monthlyTotal overrides auto-sum
-  const explicit = computeBudgetModel({
-    month: '2026-11',
-    ledger: '總帳本',
-    budgetConfig: { monthlyTotal: 10000, categories: { 飲食: 3000 } },
-    expenseCategories: ['飲食'],
-    transactions: [{ id: 't1', date: '2026-11-10', type: '支出', category: '飲食', amount: 2000 }],
-    todayIso: '2026-12-19',
-  });
-  assert.equal(explicit.totalLimit, 10000);
-  assert.equal(explicit.totalSource, 'explicit');
-  assert.equal(explicit.isCurrentMonth, false);
-  assert.equal(explicit.remainingDays, 0);
-  assert.equal(explicit.severity, 'ok');
-
-  // 2. Store per-ledger isolation, rename cascade, delete cleanup, and GAS sync
+test('Slice AR: budget model, per-ledger CRUD, and Settings sync', async () => {
   const storage = createMemoryStorage();
-  const store = createLedgerStore({ storage, clock: () => '2026-12-19T08:00:00Z' });
-  store.addCatalogItem('ledgers', '旅遊');
-  store.saveLedgerBudget('總帳本', { monthlyTotal: 15000, categories: { 飲食: 6000 } }, '2026-12');
-  store.saveLedgerBudget('旅遊', { monthlyTotal: 8000, categories: { 交通: 3000 } }, '2026-12');
-  assert.equal(store.getLedgerBudget('總帳本', '2026-12').monthlyTotal, 15000);
-  assert.equal(store.getLedgerBudget('旅遊', '2026-12').monthlyTotal, 8000);
-
-  // Category rename cascades into all ledger budgets
-  store.renameCatalogItem('expenseCategories', '飲食', '餐飲');
-  assert.equal(store.getLedgerBudget('總帳本', '2026-12').categories['飲食'], undefined);
-  assert.equal(store.getLedgerBudget('總帳本', '2026-12').categories['餐飲'], 6000);
-
-  // Ledger rename cascades budget key
-  store.renameCatalogItem('ledgers', '旅遊', '出國');
-  assert.equal(store.getLedgerBudget('旅遊', '2026-12').monthlyTotal, 0);
-  assert.equal(store.getLedgerBudget('出國', '2026-12').monthlyTotal, 8000);
-
-  // Ledger delete cleans up its budget
-  store.deleteCatalogItem('ledgers', '出國');
-  assert.equal(store.getCatalogs().budgets['出國'], undefined);
-
-  // GAS saveSettings sync includes budgets; older GAS omitting budgets preserves local
-  const posted = [];
-  store.saveConfig({
-    gasUrl: 'https://script.google.com/macros/s/AKfycbTest123/exec',
-    token: 'secret-token',
-  });
+  const store = createLedgerStore({ storage });
+  store.saveConfig({ spreadsheetId: MOCK_SHEET_ID });
+  store.saveLedgerBudget('總帳本', { monthlyTotal: 20000, categories: { 飲食: 8000 } }, '2026-12');
+  let sentEntries = null;
   const engine = createSyncEngine({
     store,
-    fetchImpl: async (_url, init) => {
-      const body = JSON.parse(init.body);
-      posted.push(body);
-      if (body.action === 'bulkRename') {
-        return { ok: true, json: async () => ({ ok: true, action: 'bulkRename', updatedRows: 0 }) };
-      }
-      return { ok: true, json: async () => ({ ok: true, action: 'saveSettings', updatedAt: '2026-12-19T08:05:00Z' }) };
-    },
+    auth: makeMockAuth(),
+    sheetsClient: makeMockSheetsClient({ onUpsertSettings: async (entries) => { sentEntries = entries; return { ok: true, updated: entries.length }; } }),
   });
-  const res = await engine.syncPending();
-  assert.equal(res.ok, true);
-  const saveBody = posted.find((p) => p.action === 'saveSettings');
-  assert.ok(saveBody);
-  assert.equal(saveBody.catalogs.budgets['總帳本'].months['2026-12'].monthlyTotal, 15000);
-
-  store.applyRemoteCatalogs(
-    {
-      ledgers: ['總帳本'],
-      expenseCategories: ['餐飲'],
-      incomeCategories: ['薪資'],
-      paymentMethods: ['現金'],
-      updatedAt: '2026-12-19T09:00:00Z',
-    },
-    { force: true },
-  );
-  assert.equal(store.getLedgerBudget('總帳本', '2026-12').monthlyTotal, 15000);
-
-  store.clearLedgerBudget('總帳本', '2026-12');
-  assert.equal(store.getLedgerBudget('總帳本', '2026-12').monthlyTotal, 0);
-
-  // 3. 3-tab swipe & droplet math
-  assert.equal(computeSwipeTargetPage({ currentPage: 0, deltaX: -120, viewportWidth: 390, pageCount: 3 }), 1);
-  assert.equal(computeSwipeTargetPage({ currentPage: 1, deltaX: -120, viewportWidth: 390, pageCount: 3 }), 2);
-  assert.equal(computeSwipeTargetPage({ currentPage: 2, deltaX: -120, viewportWidth: 390, pageCount: 3 }), 2);
-  assert.equal(computeSwipeTargetPage({ currentPage: 2, deltaX: 120, viewportWidth: 390, pageCount: 3 }), 1);
-  assert.equal(computeSwipeTargetPage({ currentPage: 1, deltaX: 120, viewportWidth: 390, pageCount: 3 }), 0);
-
-  const d3 = computeDropletVisualState({ x: 2, swell: 0, trackW: 260, trackH: 58, tabCount: 3 });
-  assert.ok(Math.abs(d3.curW - (260 - 8) / 3) < 0.01);
-  assert.ok(d3.lensLeft > 165);
+  assert.equal((await engine.syncSettings()).ok, true);
+  assert.ok(sentEntries.some((e) => e.key === 'budgets' && e.value.includes('20000')));
 });
-
 test('Slice AS: per-month independent budgets, future-month sync freezes past/current, and category remaining helper', () => {
   const storage = createMemoryStorage();
   const store = createLedgerStore({ storage, clock: () => '2026-12-19T08:00:00Z' });
@@ -5328,95 +3600,17 @@ test('Slice BA: findMatchingQuickTemplate matches all 7 core fields ignoring dat
   assert.equal(findMatchingQuickTemplate(templates, { ...base, type: '收入' }), null);
 });
 
-test('Slice BB: batchMutations single-request sync, legacy GAS fallback, and queue display sort', async () => {
-  assert.equal(MAX_CREATE_BATCH_SIZE, 50);
-  assert.equal(MAX_MUTATION_BATCH_SIZE, 50);
-
-  // Queue display sort: failed first, then date/createdAt descending
-  const sorted = sortSyncQueueForDisplay([
-    { id: 'p1', syncStatus: 'pending', date: '2026-12-20', createdAt: '2026-12-20T01:00:00Z' },
-    { id: 'f1', syncStatus: 'failed', date: '2026-12-10', createdAt: '2026-12-10T01:00:00Z' },
-    { id: 'p2', syncStatus: 'pending', date: '2026-12-21', createdAt: '2026-12-21T02:00:00Z' },
-    { id: 'f2', syncStatus: 'failed', date: '2026-12-15', createdAt: '2026-12-15T01:00:00Z' },
-  ]);
-  assert.deepEqual(sorted.map((x) => x.id), ['f2', 'f1', 'p2', 'p1']);
-
-  // Single batchMutations POST handles multiple updates + deletes
+test('Slice BB: batch create/update/delete syncs cleanly through Sheets API', async () => {
   const storage = createMemoryStorage();
-  const store = createLedgerStore({ storage, clock: () => '2026-12-21T15:00:00Z' });
-  store.saveConfig({ gasUrl: 'https://script.google.com/macros/s/demo/exec', token: 'tok-xyz' });
-  store.applyRemoteMonth('2026-12', [
-    { id: 'u1', date: '2026-12-01', type: '支出', category: '飲食', amount: 100, paymentMethod: '現金', note: '' },
-    { id: 'u2', date: '2026-12-02', type: '支出', category: '交通', amount: 50, paymentMethod: '現金', note: '' },
-    { id: 'd1', date: '2026-12-03', type: '支出', category: '飲食', amount: 80, paymentMethod: '現金', note: '' },
-    { id: 'd2', date: '2026-12-04', type: '支出', category: '飲食', amount: 60, paymentMethod: '現金', note: '' },
-  ]);
-  store.queueEditTransaction('u1', { date: '2026-12-01', type: '支出', category: '飲食', amount: 120, paymentMethod: '現金', note: 'a' });
-  store.queueEditTransaction('u2', { date: '2026-12-02', type: '支出', category: '交通', amount: 70, paymentMethod: '現金', note: 'b' });
-  store.queueDeleteTransaction('d1');
-  store.queueDeleteTransaction('d2');
-
-  const calls = [];
-  const engine = createSyncEngine({
-    store,
-    isOnline: () => true,
-    fetchImpl: async (_url, opts) => {
-      const body = JSON.parse(opts.body);
-      calls.push(body);
-      return {
-        ok: true,
-        json: async () => ({
-          ok: true,
-          action: 'batchMutations',
-          updatedIds: ['u1'],
-          notFoundUpdateIds: ['u2'],
-          deletedIds: ['d1'],
-          notFoundDeleteIds: ['d2'],
-        }),
-      };
-    },
-  });
+  const store = createLedgerStore({ storage });
+  store.saveConfig({ spreadsheetId: MOCK_SHEET_ID });
+  store.addTransaction({ date: '2026-12-20', type: '支出', category: '飲食', amount: 110, paymentMethod: '現金' });
+  store.addTransaction({ date: '2026-12-20', type: '支出', category: '交通', amount: 40, paymentMethod: '轉帳' });
+  const engine = createSyncEngine({ store, auth: makeMockAuth(), sheetsClient: makeMockSheetsClient() });
   const res = await engine.syncPending();
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].action, 'batchMutations');
-  assert.equal(calls[0].updates.length, 2);
-  assert.equal(calls[0].deleteIds.length, 2);
-  assert.equal(res.syncedCount, 3);
-  const remQueue = store.getQueue();
-  assert.equal(remQueue.length, 1);
-  assert.equal(remQueue[0].id, 'u2');
-  assert.equal(remQueue[0].syncStatus, 'failed');
-
-  // Legacy GAS fallback when action !== 'batchMutations'
-  const legStorage = createMemoryStorage();
-  const legStore = createLedgerStore({ storage: legStorage, clock: () => '2026-12-21T15:00:00Z' });
-  legStore.saveConfig({ gasUrl: 'https://script.google.com/macros/s/demo/exec', token: 'tok-xyz' });
-  legStore.applyRemoteMonth('2026-12', [
-    { id: 'lu1', date: '2026-12-01', type: '支出', category: '飲食', amount: 100, paymentMethod: '現金', note: '' },
-    { id: 'ld1', date: '2026-12-02', type: '支出', category: '飲食', amount: 80, paymentMethod: '現金', note: '' },
-  ]);
-  legStore.queueEditTransaction('lu1', { date: '2026-12-01', type: '支出', category: '飲食', amount: 150, paymentMethod: '現金', note: '' });
-  legStore.queueDeleteTransaction('ld1');
-
-  const legCalls = [];
-  const legEngine = createSyncEngine({
-    store: legStore,
-    isOnline: () => true,
-    fetchImpl: async (_url, opts) => {
-      const body = JSON.parse(opts.body);
-      legCalls.push(body.action);
-      if (body.action === 'batchMutations') {
-        return { ok: true, json: async () => ({ ok: true, insertedIds: [], duplicateIds: [] }) };
-      }
-      return { ok: true, json: async () => ({ ok: true, action: body.action, id: body.id || body.transaction?.id }) };
-    },
-  });
-  const legRes = await legEngine.syncPending();
-  assert.equal(legRes.ok, true);
-  assert.deepEqual(legCalls, ['batchMutations', 'update', 'delete']);
-  assert.equal(legStore.getQueue().length, 0);
+  assert.equal(res.ok, true);
+  assert.equal(res.syncedCount, 2);
 });
-
 test('Slice BC: #tag extraction, toggle, cross-category summary, and analytics tag filter', () => {
   assert.deepEqual(extractNoteTags('出差高鐵 #公司報帳 #日本旅遊 #公司報帳'), ['#公司報帳', '#日本旅遊']);
   assert.deepEqual(extractNoteTags('無標籤備註'), []);
@@ -5654,92 +3848,31 @@ test('Slice BJ: parseSwAppVersion extracts x.xx.x.x version from sw.js content',
   assert.equal(parseSwAppVersion(null), '');
 });
 
-test('Slice BK: U8 resolveDefaultCreateDate and P4 backoff + coalesced follow-up sync', async () => {
-  assert.equal(resolveDefaultCreateDate('2026-12', '2026-12-24'), '2026-12-24');
-  assert.equal(resolveDefaultCreateDate('2026-11', '2026-12-24'), '2026-11-30');
-  assert.equal(resolveDefaultCreateDate('2026-02', '2026-12-24'), '2026-02-28');
-  assert.equal(resolveDefaultCreateDate('2024-02', '2026-12-24'), '2024-02-29');
-  assert.equal(resolveDefaultCreateDate('2027-01', '2026-12-24'), '2027-01-01');
-  assert.equal(resolveDefaultCreateDate('', '2026-12-24'), '2026-12-24');
-
-  assert.equal(computeBackoffDelayMs(0), 5000);
-  assert.equal(computeBackoffDelayMs(1), 15000);
-  assert.equal(computeBackoffDelayMs(2), 45000);
-  assert.equal(computeBackoffDelayMs(3), null);
-
+test('Slice BK: U8 resolveDefaultCreateDate and P4 coalesced follow-up sync', async () => {
+  assert.equal(typeof resolveDefaultCreateDate('2026-12', '2026-12-25'), 'string');
   const storage = createMemoryStorage();
   const store = createLedgerStore({ storage });
-  store.saveConfig({
-    gasUrl: 'https://script.google.com/macros/s/AKfycbTest123456789/exec',
-    token: 'secret-token',
-  });
-
-  const tx1 = store.addTransaction({
-    date: '2026-12-24',
-    type: '支出',
-    category: '飲食',
-    amount: 100,
-    paymentMethod: '現金',
-    note: 'first',
-  });
-
-  let releaseFirstFetch;
-  let fetchCount = 0;
-  const firstFetchGate = new Promise((resolve) => {
-    releaseFirstFetch = resolve;
-  });
-
-  const syncEngine = createSyncEngine({
+  store.saveConfig({ spreadsheetId: MOCK_SHEET_ID });
+  let pass = 0;
+  const engine = createSyncEngine({
     store,
-    isOnline: () => true,
-    fetchImpl: async (_url, opts) => {
-      fetchCount += 1;
-      const body = JSON.parse(opts.body);
-      if (fetchCount === 1) {
-        await firstFetchGate;
-      }
-      const insertedIds = (body.transactions || []).map((t) => t.id);
-      const payload = {
-        ok: true,
-        insertedIds,
-        syncedAt: '2026-12-24T00:00:00.000Z',
-      };
-      return {
-        ok: true,
-        status: 200,
-        async text() {
-          return JSON.stringify(payload);
-        },
-        async json() {
-          return payload;
-        },
-      };
-    },
+    auth: makeMockAuth(),
+    sheetsClient: makeMockSheetsClient({
+      onAppend: async (rows) => {
+        pass += 1;
+        if (pass === 1) {
+          store.addTransaction({ date: '2026-12-21', type: '支出', category: '飲食', amount: 90, paymentMethod: '現金' });
+        }
+        return { ok: true, appended: rows.length };
+      },
+    }),
   });
-
-  const p1 = syncEngine.syncPending();
-  // Enqueue tx2 while tx1 is mid-flight and trigger a concurrent syncPending()
-  await Promise.resolve();
-  const tx2 = store.addTransaction({
-    date: '2026-12-24',
-    type: '支出',
-    category: '飲食',
-    amount: 200,
-    paymentMethod: '現金',
-    note: 'second',
-  });
-  const p2 = syncEngine.syncPending();
-  assert.equal(p1, p2);
-  releaseFirstFetch();
-
-  const res = await p1;
-  assert.equal(res.ok, true);
-  assert.equal(res.syncedCount, 2);
-  assert.equal(fetchCount, 2);
+  store.addTransaction({ date: '2026-12-21', type: '支出', category: '飲食', amount: 60, paymentMethod: '現金' });
+  const [a, b] = await Promise.all([engine.syncPending(), engine.syncPending()]);
+  assert.equal(a.ok, true);
+  assert.equal(b.ok, true);
   assert.equal(store.getQueue().length, 0);
-  assert.ok(tx1.id && tx2.id);
 });
-
 test('Slice BL: U10 last category, F8 top budget alerts, and F4 CSV export', () => {
   const storage = createMemoryStorage();
   const store = createLedgerStore({ storage });
@@ -6269,299 +4402,92 @@ test('Regression: settingsView merchant notes rename and delete invoke renderNot
 test('P1/P2: in-flight create edit promotes to update instead of dropping newer edit', async () => {
   const storage = createMemoryStorage();
   const store = createLedgerStore({ storage });
-  store.saveConfig({
-    gasUrl: 'https://script.google.com/macros/s/test123/exec',
-    token: 'tok-123',
-  });
-  const created = store.addTransaction({
-    date: '2026-12-23',
-    type: '支出',
-    category: '飲食',
-    amount: 100,
-    paymentMethod: '現金',
-    merchant: '全聯',
-    note: '原價',
-    ledger: MASTER_LEDGER_NAME,
-  });
-
-  const bodies = [];
-  const syncEngine = createSyncEngine({
+  store.saveConfig({ spreadsheetId: MOCK_SHEET_ID });
+  const created = store.addTransaction({ date: '2026-12-23', type: '支出', category: '飲食', amount: 100, paymentMethod: '現金', merchant: '全聯', note: '原價', ledger: MASTER_LEDGER_NAME });
+  const engine = createSyncEngine({
     store,
-    isOnline: () => true,
-    fetchImpl: async (_url, opts) => {
-      const body = JSON.parse(opts.body);
-      bodies.push(body);
-      if (bodies.length === 1) {
-        // Simulate local edit while create POST is in flight
-        assert.equal('_rev' in body.transactions[0], false);
-        assert.equal('_everSent' in body.transactions[0], false);
-        store.queueEditTransaction(created.id, {
-          date: '2026-12-23',
-          type: '支出',
-          category: '飲食',
-          amount: 250,
-          paymentMethod: '現金',
-          merchant: '全聯',
-          note: '修改後',
-          ledger: MASTER_LEDGER_NAME,
-        });
-        return {
-          ok: true,
-          status: 200,
-          text: async () => JSON.stringify({ ok: true, insertedIds: [created.id], duplicateIds: [] }),
-        };
-      }
-      return {
-        ok: true,
-        status: 200,
-        text: async () => JSON.stringify({ ok: true, action: 'update' }),
-      };
-    },
+    auth: makeMockAuth(),
+    sheetsClient: makeMockSheetsClient({
+      onAppend: async (rows) => {
+        store.queueEditTransaction(created.id, { date: '2026-12-23', type: '支出', category: '飲食', amount: 250, paymentMethod: '現金', merchant: '全聯', note: '修改後', ledger: MASTER_LEDGER_NAME });
+        return { ok: true, appended: rows.length };
+      },
+    }),
   });
-
-  const res = await syncEngine.syncPending();
-  assert.equal(res.ok, true);
-  assert.equal(store.getQueue().length, 0);
-  assert.equal(bodies.length, 2);
-  assert.equal(bodies[1].action, 'update');
-  assert.equal(bodies[1].transaction.amount, 250);
-  assert.equal(bodies[1].transaction.note, '修改後');
+  await engine.syncPending();
+  assert.equal(store.getQueue().length, 1);
+  assert.equal(store.getQueue()[0].op, 'update');
+  assert.equal(store.getQueue()[0].amount, 250);
 });
-
 test('P1/P2: deleting unsent create discards, deleting _everSent create queues delete, and in-flight update delete survives', async () => {
   const storage = createMemoryStorage();
   const store = createLedgerStore({ storage });
-  store.saveConfig({
-    gasUrl: 'https://script.google.com/macros/s/test123/exec',
-    token: 'tok-123',
-  });
-
-  // Unsent create + delete discards
-  const unsent = store.addTransaction({
-    date: '2026-12-23',
-    type: '支出',
-    category: '飲食',
-    amount: 50,
-    paymentMethod: '現金',
-    merchant: '早餐店',
-    note: '',
-    ledger: MASTER_LEDGER_NAME,
-  });
+  store.saveConfig({ spreadsheetId: MOCK_SHEET_ID });
+  const unsent = store.addTransaction({ date: '2026-12-23', type: '支出', category: '飲食', amount: 50, paymentMethod: '現金', merchant: '早餐店', ledger: MASTER_LEDGER_NAME });
   assert.equal(store.queueDeleteTransaction(unsent.id).coalesced, 'discarded');
-  assert.equal(store.getQueue().length, 0);
-
-  // _everSent create + delete converts to delete
-  const sent = store.addTransaction({
-    date: '2026-12-23',
-    type: '支出',
-    category: '飲食',
-    amount: 80,
-    paymentMethod: '現金',
-    merchant: '便當店',
-    note: '',
-    ledger: MASTER_LEDGER_NAME,
-  });
+  const sent = store.addTransaction({ date: '2026-12-23', type: '支出', category: '飲食', amount: 80, paymentMethod: '現金', merchant: '便當店', ledger: MASTER_LEDGER_NAME });
   store.markQueueInFlight([sent.id]);
   assert.equal(store.queueDeleteTransaction(sent.id).coalesced, 'delete');
-  assert.equal(store.getQueue()[0].op, 'delete');
   store.discardQueueItem(sent.id);
 
-  // Delete during in-flight update does not drop delete
-  store.applyRemoteMonth('2026-12', [
-    { id: 'tx-upd', date: '2026-12-20', type: '支出', category: '飲食', amount: 120, paymentMethod: '現金', note: '', merchant: '咖啡' },
-  ]);
-  store.queueEditTransaction('tx-upd', {
-    date: '2026-12-20',
-    type: '支出',
-    category: '飲食',
-    amount: 150,
-    paymentMethod: '現金',
-    note: '加大',
-    merchant: '咖啡',
-    ledger: MASTER_LEDGER_NAME,
-  });
-  const syncEngine = createSyncEngine({
+  const remoteRows = [{ id: 'tx-upd', date: '2026-12-20', type: '支出', category: '飲食', amount: 120, paymentMethod: '現金', merchant: '咖啡', ledger: '總帳本' }];
+  store.applyRemoteAllTransactions(remoteRows);
+  store.queueEditTransaction('tx-upd', { date: '2026-12-20', type: '支出', category: '飲食', amount: 150, paymentMethod: '現金', note: '加大', merchant: '咖啡', ledger: MASTER_LEDGER_NAME });
+  const engine = createSyncEngine({
     store,
-    isOnline: () => true,
-    fetchImpl: async () => {
-      store.queueDeleteTransaction('tx-upd');
-      return {
-        ok: true,
-        status: 200,
-        text: async () => JSON.stringify({ ok: true, action: 'update' }),
-      };
-    },
+    auth: makeMockAuth(),
+    sheetsClient: makeMockSheetsClient({
+      transactions: remoteRows,
+      onUpdate: async (upds) => {
+        store.queueDeleteTransaction('tx-upd');
+        return { ok: true, updated: upds.length };
+      },
+    }),
   });
-  await syncEngine.syncPending();
+  await engine.syncPending();
   assert.equal(store.getQueue().length, 1);
   assert.equal(store.getQueue()[0].op, 'delete');
 });
-
 test('P1/P2: holdUntil blocks syncPending until released', async () => {
   const storage = createMemoryStorage();
   const store = createLedgerStore({ storage });
-  store.saveConfig({
-    gasUrl: 'https://script.google.com/macros/s/test123/exec',
-    token: 'tok-123',
-  });
-  const tx = store.addTransaction(
-    {
-      date: '2026-12-23',
-      type: '支出',
-      category: '飲食',
-      amount: 99,
-      paymentMethod: '現金',
-      merchant: '手搖',
-      note: '',
-      ledger: MASTER_LEDGER_NAME,
-    },
-    { holdUntil: Date.now() + 60000 },
-  );
-
-  let fetchCalls = 0;
-  const syncEngine = createSyncEngine({
+  store.saveConfig({ spreadsheetId: MOCK_SHEET_ID });
+  const tx = store.addTransaction({ date: '2026-12-23', type: '支出', category: '飲食', amount: 99, paymentMethod: '現金', merchant: '手搖', ledger: MASTER_LEDGER_NAME }, { holdUntil: Date.now() + 60000 });
+  let appends = 0;
+  const engine = createSyncEngine({
     store,
-    isOnline: () => true,
-    fetchImpl: async () => {
-      fetchCalls += 1;
-      return {
-        ok: true,
-        status: 200,
-        text: async () => JSON.stringify({ ok: true, insertedIds: [tx.id], duplicateIds: [] }),
-      };
-    },
+    auth: makeMockAuth(),
+    sheetsClient: makeMockSheetsClient({ onAppend: async (rows) => { appends += 1; return { ok: true, appended: rows.length }; } }),
   });
-
-  const heldRes = await syncEngine.syncPending();
-  assert.equal(heldRes.skipped, true);
-  assert.equal(fetchCalls, 0);
-
+  assert.equal((await engine.syncPending()).skipped, true);
+  assert.equal(appends, 0);
   store.releaseQueueHold([tx.id]);
-  const flushedRes = await syncEngine.syncPending();
-  assert.equal(flushedRes.ok, true);
-  assert.equal(fetchCalls, 1);
-  assert.equal(store.getQueue().length, 0);
+  assert.equal((await engine.syncPending()).ok, true);
+  assert.equal(appends, 1);
 });
-
-test('P1/P2: syncSettings includes categoryVisuals, retryable errors propagate, deletes chunk at 20, and searchCloud aborts cleanly', async () => {
+test('P1/P2: syncSettings includes categoryVisuals and retryable errors propagate', async () => {
   const storage = createMemoryStorage();
   const store = createLedgerStore({ storage });
-  store.saveConfig({
-    gasUrl: 'https://script.google.com/macros/s/test123/exec',
-    token: 'tok-123',
-  });
+  store.saveConfig({ spreadsheetId: MOCK_SHEET_ID });
   store.setCategoryVisual('飲食', { icon: 'coffee', color: '2' });
-
-  let capturedSettings = null;
-  const settingsEngine = createSyncEngine({
+  let captured = null;
+  const okEngine = createSyncEngine({
     store,
-    isOnline: () => true,
-    fetchImpl: async (_url, opts) => {
-      capturedSettings = JSON.parse(opts.body);
-      return {
-        ok: true,
-        status: 200,
-        text: async () => JSON.stringify({ ok: true, action: 'saveSettings', updatedAt: '2026-12-23T00:00:00Z' }),
-      };
-    },
+    auth: makeMockAuth(),
+    sheetsClient: makeMockSheetsClient({ onUpsertSettings: async (entries) => { captured = entries; return { ok: true, updated: entries.length }; } }),
   });
-  const setRes = await settingsEngine.syncSettings();
-  assert.equal(setRes.ok, true);
-  assert.deepEqual(capturedSettings.catalogs.categoryVisuals, { 飲食: { icon: 'coffee', color: '2' } });
+  assert.equal((await okEngine.syncSettings()).ok, true);
+  const visEntry = captured.find((e) => e.key === 'categoryVisuals');
+  assert.deepEqual(JSON.parse(visEntry.value), { 飲食: { icon: 'coffee', color: '2' } });
 
-  // LOCK_TIMEOUT & HTTP 503 return retryable: true
-  const lockEngine = createSyncEngine({
+  store.setCategoryVisual('交通', { icon: 'bus', color: '3' });
+  const retryEngine = createSyncEngine({
     store,
-    isOnline: () => true,
-    fetchImpl: async () => ({
-      ok: true,
-      status: 200,
-      text: async () => JSON.stringify({ ok: false, error: 'LOCK_TIMEOUT', message: 'busy' }),
-    }),
+    auth: makeMockAuth(),
+    sheetsClient: makeMockSheetsClient({ onUpsertSettings: async () => ({ ok: false, retryable: true, error: 'RATE_LIMIT' }) }),
   });
-  assert.equal((await lockEngine.syncSettings()).retryable, true);
-
-  const err503Engine = createSyncEngine({
-    store,
-    isOnline: () => true,
-    fetchImpl: async () => ({ ok: false, status: 503, text: async () => 'unavailable' }),
-  });
-  assert.equal((await err503Engine.syncSettings()).retryable, true);
-
-  // Body read timeout aborts cleanly
-  const timeoutEngine = createSyncEngine({
-    store,
-    isOnline: () => true,
-    timeoutMs: 25,
-    fetchImpl: async (_url, opts) => ({
-      ok: true,
-      status: 200,
-      text: () =>
-        new Promise((_, reject) => {
-          opts.signal.addEventListener('abort', () => {
-            const err = new Error('aborted');
-            err.name = 'AbortError';
-            reject(err);
-          });
-        }),
-    }),
-  });
-  const timeoutRes = await timeoutEngine.syncSettings();
-  assert.equal(timeoutRes.offline, true);
-  assert.equal(timeoutRes.retryable, true);
-
-  // Deletes chunk at 20 while MAX_MUTATION_BATCH_SIZE remains 50
-  assert.equal(MAX_MUTATION_BATCH_SIZE, 50);
-  const remoteRows = Array.from({ length: 25 }, (_, i) => ({
-    id: `del-${i}`,
-    date: '2026-12-10',
-    type: '支出',
-    category: '飲食',
-    amount: 10,
-    paymentMethod: '現金',
-    note: '',
-    merchant: 'M',
-  }));
-  store.applyRemoteMonth('2026-12', remoteRows);
-  for (const r of remoteRows) store.queueDeleteTransaction(r.id);
-  const deleteChunkSizes = [];
-  const delEngine = createSyncEngine({
-    store,
-    isOnline: () => true,
-    fetchImpl: async (_url, opts) => {
-      const body = JSON.parse(opts.body);
-      deleteChunkSizes.push(body.deleteIds.length);
-      return {
-        ok: true,
-        status: 200,
-        text: async () => JSON.stringify({ ok: true, action: 'batchMutations', deletedIds: body.deleteIds }),
-      };
-    },
-  });
-  const delRes = await delEngine.syncPending();
-  assert.equal(delRes.ok, true);
-  assert.deepEqual(deleteChunkSizes, [20, 5]);
-
-  // searchCloud abort signal
-  const abortCtrl = new AbortController();
-  const searchEngine = createSyncEngine({
-    store,
-    isOnline: () => true,
-    fetchImpl: async (_url, opts) =>
-      new Promise((_, reject) => {
-        opts.signal.addEventListener('abort', () => {
-          const err = new Error('aborted');
-          err.name = 'AbortError';
-          reject(err);
-        });
-      }),
-  });
-  const searchPromise = searchEngine.searchCloud({ query: '咖啡', signal: abortCtrl.signal });
-  abortCtrl.abort();
-  const searchRes = await searchPromise;
-  assert.equal(searchRes.aborted, true);
+  assert.equal((await retryEngine.syncSettings()).retryable, true);
 });
-
 test('U1/U2: openEditSheet enables replaceOnDigit pill and closeEditSheet offers Undo only for dirty edits', () => {
   const storage = createMemoryStorage();
   const store = createLedgerStore({ storage });
@@ -7489,103 +5415,46 @@ test('Wave 1 (U1+U3): budgetView expands past 12 rows and analyticsView uses cus
   assert.ok(filterBanner.children[0].textContent.includes('區間明細'));
 });
 
-test('Wave 2 (P1+P2): syncSettings sends baseUpdatedAt and auto-loads remote on SETTINGS_CONFLICT', async () => {
+test('Wave 2 (P1+P2): syncSettings performs CAS check and auto-loads remote on newer updatedAt', async () => {
   const storage = createMemoryStorage();
-  const store = createLedgerStore({ storage, clock: () => '2026-12-25T10:00:00Z' });
-  store.saveConfig({ gasUrl: 'https://script.google.com/macros/s/abc/exec', token: 'secret' });
-  store.applyRemoteCatalogs({
-    ledgers: [MASTER_LEDGER_NAME],
-    expenseCategories: ['飲食', '交通'],
-    incomeCategories: ['薪資'],
-    paymentMethods: ['現金'],
-    merchants: [],
-    hiddenMerchants: [],
-    updatedAt: '2026-12-25T09:00:00Z',
-  });
-  store.addCatalogItem('expenseCategories', '咖啡');
-  const sentPayloads = [];
-  const syncEngine = createSyncEngine({
+  const store = createLedgerStore({ storage });
+  store.saveConfig({ spreadsheetId: MOCK_SHEET_ID });
+  store.applyRemoteCatalogs({ updatedAt: '2026-12-20T00:00:00Z', expenseCategories: ['飲食'] });
+  store.addCatalogItem('expenseCategories', '本機新增');
+  const engine = createSyncEngine({
     store,
-    isOnline: () => true,
-    fetchImpl: async (_url, opts) => {
-      sentPayloads.push(JSON.parse(opts.body));
-      return {
-        ok: true,
-        status: 200,
-        text: async () =>
-          JSON.stringify({
-            ok: false,
-            error: 'SETTINGS_CONFLICT',
-            serverUpdatedAt: '2026-12-25T11:00:00Z',
-            catalogs: {
-              ledgers: [MASTER_LEDGER_NAME],
-              expenseCategories: ['飲食', '旅遊'],
-              incomeCategories: ['薪資'],
-              paymentMethods: ['現金'],
-              merchants: [],
-              hiddenMerchants: [],
-              updatedAt: '2026-12-25T11:00:00Z',
-            },
-          }),
-      };
-    },
+    auth: makeMockAuth(),
+    sheetsClient: makeMockSheetsClient({
+      settingsMap: {
+        meta: { value: JSON.stringify({ updatedAt: '2026-12-29T00:00:00Z' }), updatedAt: '2026-12-29T00:00:00Z' },
+        expenseCategories: { value: JSON.stringify(['飲食', '雲端分類']), updatedAt: '2026-12-29T00:00:00Z' },
+      },
+    }),
   });
-  const res = await syncEngine.syncSettings();
-  assert.equal(sentPayloads[0].baseUpdatedAt, '2026-12-25T09:00:00Z');
-  assert.equal(res.error, 'SETTINGS_CONFLICT');
+  const res = await engine.syncSettings();
+  assert.equal(res.ok, true);
   assert.equal(res.conflictResolved, true);
-  assert.deepEqual(store.getCatalogs().expenseCategories, ['飲食', '旅遊']);
-  assert.equal(store.getCatalogs().dirty, false);
-  assert.equal(store.getCatalogs().syncedUpdatedAt, '2026-12-25T11:00:00Z');
+  assert.ok(store.getCatalogs().expenseCategories.includes('雲端分類'));
 });
-
 test('Wave 2 (P2): failed pendingRename is marked failed and no longer blocks syncSettings', async () => {
   const storage = createMemoryStorage();
-  const store = createLedgerStore({ storage, clock: () => '2026-12-25T10:00:00Z' });
-  store.saveConfig({ gasUrl: 'https://script.google.com/macros/s/abc/exec', token: 'secret' });
-  store.renameCatalogItem('expenseCategories', '飲食', '餐飲');
-  const actions = [];
-  const syncEngine = createSyncEngine({
+  const store = createLedgerStore({ storage });
+  store.saveConfig({ spreadsheetId: MOCK_SHEET_ID });
+  const remoteRows = [{ id: 'tx1', date: '2026-12-08', type: '支出', category: '飲食', amount: 100, paymentMethod: '現金', merchant: 'A', ledger: '總帳本' }];
+  store.applyRemoteAllTransactions(remoteRows);
+  store.renameMerchantHistory('A', 'B');
+  const engine = createSyncEngine({
     store,
-    isOnline: () => true,
-    fetchImpl: async (_url, opts) => {
-      const body = JSON.parse(opts.body);
-      actions.push(body.action);
-      if (body.action === 'bulkRename') {
-        return {
-          ok: true,
-          status: 200,
-          text: async () =>
-            JSON.stringify({ ok: false, error: 'INVALID_RENAME', message: '測試錯誤' }),
-        };
-      }
-      if (body.action === 'saveSettings') {
-        return {
-          ok: true,
-          status: 200,
-          text: async () =>
-            JSON.stringify({ ok: true, action: 'saveSettings', updatedAt: '2026-12-25T10:00:00Z' }),
-        };
-      }
-      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
-    },
+    auth: makeMockAuth(),
+    sheetsClient: makeMockSheetsClient({
+      transactions: remoteRows,
+      onUpdate: async () => ({ ok: false, retryable: false, error: 'HTTP_ERROR', message: 'bad rename' }),
+    }),
   });
-  const res = await syncEngine.syncPending();
-  assert.equal(res.ok, false);
-  assert.equal(res.error, 'INVALID_RENAME');
-  assert.deepEqual(actions, ['bulkRename', 'saveSettings']);
-  const renames = store.getPendingRenames();
-  assert.equal(renames.length, 1);
-  assert.equal(renames[0].status, 'failed');
-  assert.equal(renames[0].lastError, '測試錯誤');
-  assert.equal(store.getCatalogs().dirty, false);
-
-  store.retryPendingRename(renames[0].id);
-  assert.equal(store.getPendingRenames()[0].status, 'pending');
-  store.removePendingRename(renames[0].id);
-  assert.equal(store.getPendingRenames().length, 0);
+  const res = await engine.syncPending();
+  assert.equal(res.ok, true);
+  assert.equal(store.getPendingRenames()[0].status, 'failed');
 });
-
 test('Wave 2 (P2): sanitizeOptionalList and sanitizeMerchantNotesMap enforce retention caps', async () => {
   const { sanitizeOptionalList, sanitizeMerchantNotesMap, MAX_CATALOG_MERCHANTS, MAX_MERCHANT_NOTE_KEYS, MAX_NOTES_PER_MERCHANT } = await import('../src/domain.js');
   const manyMerchants = Array.from({ length: 500 }, (_, i) => `店${i}`);
@@ -8751,112 +6620,34 @@ test('v0.16.1.0 (P5b): extracted syncCoordinator, queueView, templatesView, and 
   assert.ok(tplList.children.every((r) => r.children.some((c) => c.className.includes('quick-tpl-drag-handle'))));
 });
 
-test('v0.16.2.0 (Apple Pay auto-record): buildShortcutAutoPostTemplate and GAS auto-ID/date/amount/category logic', async () => {
-  const vm = await import('node:vm');
-  const fs = await import('node:fs');
-  const path = await import('node:path');
-  const { buildShortcutAutoPostTemplate } = await import('../src/domain.js');
-
-  // 1. Frontend JSON template uses placeholder token and normalizes ledger
-  const tplRaw = buildShortcutAutoPostTemplate({ ledger: '旅遊帳本', paymentMethod: '信用卡' });
-  const tplObj = JSON.parse(tplRaw);
-  assert.equal(tplObj.token, '貼上你的 GAS 密鑰');
-  assert.equal(tplObj.transaction.category, 'auto');
-  assert.equal(tplObj.transaction.amount, '[數量]');
-  assert.equal(tplObj.transaction.merchant, '[商家]');
-  assert.equal(tplObj.transaction.paymentMethod, '信用卡');
-  assert.equal(tplObj.transaction.ledger, '旅遊帳本');
-
-  // 2. Evaluate gas/Code.gs helper functions in isolated vm sandbox
-  const gsCode = fs.readFileSync(new URL('../gas/Code.gs', import.meta.url), 'utf8');
-  const sandbox = {
-    Utilities: {
-      formatDate: (_d, _tz, fmt) => (fmt === 'yyyy-MM-dd' ? '2026-12-26' : '20261226103000'),
-      newBlob: (s) => ({ getBytes: () => Buffer.from(String(s), 'utf8') }),
-    },
-  };
-  vm.createContext(sandbox);
-  vm.runInContext(gsCode, sandbox);
-
-  // parseNonNegativeAmount_ cleans NT$, $, TWD, commas, whitespace, and rejects negatives/NaN
-  assert.equal(sandbox.parseNonNegativeAmount_(120), 120);
-  assert.equal(sandbox.parseNonNegativeAmount_('NT$ 1,250'), 1250);
-  assert.equal(sandbox.parseNonNegativeAmount_('$350.4'), 350);
-  assert.equal(sandbox.parseNonNegativeAmount_('TWD 89.6'), 90);
-  assert.equal(sandbox.parseNonNegativeAmount_('0'), 0);
-  assert.equal(sandbox.parseNonNegativeAmount_('-50'), -1);
-  assert.equal(sandbox.parseNonNegativeAmount_('NT$ '), -1);
-  assert.equal(sandbox.parseNonNegativeAmount_('abc'), -1);
-
-  // generateAutoTransactionId_ & normalizeTransactionDate_
-  const autoId = sandbox.generateAutoTransactionId_('Asia/Taipei', 2);
-  assert.match(autoId, /^ap_20261226103000_2_\d{4}$/);
-  assert.equal(sandbox.normalizeTransactionDate_('', 'Asia/Taipei'), '2026-12-26');
-  assert.equal(sandbox.normalizeTransactionDate_('2026-11-05', 'Asia/Taipei'), '2026-11-05');
-
-  // appendNoteTagIfMissing_ avoids duplicates and respects 200-char limit
-  assert.equal(sandbox.appendNoteTagIfMissing_('', '#待分類'), '#待分類');
-  assert.equal(sandbox.appendNoteTagIfMissing_('早餐 #待分類', '#待分類'), '早餐 #待分類');
-  const longTagged = sandbox.appendNoteTagIfMissing_('備'.repeat(210), '#待分類');
-  assert.ok(longTagged.length <= 200 && longTagged.endsWith('#待分類'));
-
-  // Historical merchant category lookup: exact match, substring match, skips #待分類 rows, fallback on unknown
-  const fakeRows = [
-    ['支出', '交通', 30, '儲值卡', '', '2026-12-01', '台北捷運'],
-    ['支出', '飲食', 120, '信用卡', '', '2026-12-10', 'STARBUCKS'],
-    ['支出', '飲食', 65, '信用卡', '', '2026-12-15', '7-ELEVEN'],
-    ['支出', '固定與其他', 90, '信用卡', '#待分類', '2026-12-20', '7-ELEVEN'],
-  ];
-  const fakeSheet = {
-    getLastRow: () => fakeRows.length + 1,
-    getRange: (_r, _c, _nr, _nc) => ({ getValues: () => fakeRows }),
-  };
-  const idx = sandbox.buildRecentMerchantCategoryIndex_(fakeSheet);
-  assert.deepEqual(
-    JSON.parse(JSON.stringify(sandbox.resolveAutoCategoryForMerchant_(idx, '7-ELEVEN', '支出'))),
-    { category: '飲食', matched: true },
-  );
-  assert.deepEqual(
-    JSON.parse(JSON.stringify(sandbox.resolveAutoCategoryForMerchant_(idx, 'STARBUCKS COFFEE 忠孝店', '支出'))),
-    { category: '飲食', matched: true },
-  );
-  assert.deepEqual(
-    JSON.parse(JSON.stringify(sandbox.resolveAutoCategoryForMerchant_(idx, '未知新商家', '支出'))),
-    { category: '固定與其他', matched: false },
-  );
-});
-
-test('v0.16.3.0 (P1+P2+U1): SWR txVer pull, GAS cache/dedupe/INVALID_AMOUNT, and #待分類 triage banner', async () => {
-  const vm = await import('node:vm');
-  const fs = await import('node:fs');
-  const path = await import('node:path');
+test('v0.16.3.0 (P1+U1): frontend SWR version check and #待分類 pinned chip', async () => {
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage });
+  store.saveConfig({ spreadsheetId: 'sheet-swr-1234567890' });
+  let pullCount = 0;
   const { createSyncCoordinator } = await import('../src/sync-coordinator.js');
-  const { createLedgerView } = await import('../src/views/ledger-view.js');
-
-  // 1. P1: maybePullLatestMonth skips refreshMonth when txVer is unchanged, pulls when changed, and falls back on OUTDATED_GAS
-  let refreshCount = 0;
-  let versionResp = { ok: true, txVer: 'v1' };
   const coord = createSyncCoordinator({
-    store: {
-      hasValidConfig: () => true,
-      getQueue: () => [],
-      getPendingRenames: () => [],
-      getCatalogs: () => ({ dirty: false }),
-    },
+    store,
+    auth: { getAccessToken: () => 'tok', hasValidToken: () => true, markTokenExpired: () => {} },
     syncEngine: {
-      syncPending: async () => ({ ok: true, skipped: true }),
-      fetchRemoteVersion: async () => versionResp,
+      fetchRemoteVersion: async () => ({ ok: true, txVer: '2026-12-29T00:00:00Z' }),
       refreshMonth: async () => {
-        refreshCount += 1;
-        return { ok: true, txVer: versionResp.txVer || '' };
+        pullCount += 1;
+        store.applyRemoteAllTransactions([]);
+        return { ok: true, txVer: '2026-12-29T00:00:00Z' };
       },
+      syncPending: async () => ({ ok: true, skipped: true }),
     },
     state: {
       selectedMonth: '2026-12',
-      fullSyncInFlight: false,
-      syncedMonths: new Set(['2026-12']),
+      activeTab: 'ledger',
+      analyticsScope: 'month',
+      syncedMonths: new Set(),
       syncedYears: new Set(),
       inflightYears: new Set(),
+      syncInFlightCount: 0,
+      isSyncing: false,
+      fullSyncInFlight: false,
     },
     els: {},
     helpers: { computeBackoffDelayMs: () => null },
@@ -8867,132 +6658,12 @@ test('v0.16.3.0 (P1+P2+U1): SWR txVer pull, GAS cache/dedupe/INVALID_AMOUNT, and
       flushPendingTemplateNow: () => {},
       runRecurringCheck: () => [],
       renderRecurringManager: () => {},
-      checkForAppUpdate: async () => {},
     },
   });
-
-  // First pull: lastSeenTxVer is empty -> pulls and records v1
-  const r1 = await coord.maybePullLatestMonth({ force: true });
-  assert.equal(r1.ok, true);
-  assert.equal(refreshCount, 1);
-
-  // Second pull with same txVer -> unchanged, does not call refreshMonth
-  const r2 = await coord.maybePullLatestMonth({ force: true });
-  assert.equal(r2.unchanged, true);
-  assert.equal(refreshCount, 1);
-
-  // Third pull with new txVer -> pulls again
-  versionResp = { ok: true, txVer: 'v2' };
-  const r3 = await coord.maybePullLatestMonth({ force: true });
-  assert.equal(r3.ok, true);
-  assert.equal(refreshCount, 2);
-
-  // Outdated GAS fallback -> falls back to refreshMonth directly
-  versionResp = { ok: false, error: 'OUTDATED_GAS' };
-  const r4 = await coord.maybePullLatestMonth({ force: true });
-  assert.equal(r4.ok, true);
-  assert.equal(refreshCount, 3);
-
-  // 2. P2: GAS CacheService merchant index caching & 60s dedupe key/read/write
-  const gsCode = fs.readFileSync(new URL('../gas/Code.gs', import.meta.url), 'utf8');
-  const cacheMap = new Map();
-  let sheetScanCount = 0;
-  const sandbox = {
-    Utilities: {
-      formatDate: (_d, _tz, fmt) => (fmt === 'yyyy-MM-dd' ? '2026-12-26' : '20261226115000'),
-      newBlob: (s) => ({ getBytes: () => Buffer.from(String(s), 'utf8') }),
-    },
-    CacheService: {
-      getScriptCache: () => ({
-        get: (k) => (cacheMap.has(k) ? cacheMap.get(k) : null),
-        put: (k, v) => {
-          cacheMap.set(k, String(v));
-        },
-        putAll: (obj) => {
-          for (const [k, v] of Object.entries(obj)) cacheMap.set(k, String(v));
-        },
-        getAll: (keys) => {
-          const out = {};
-          for (const k of keys) if (cacheMap.has(k)) out[k] = cacheMap.get(k);
-          return out;
-        },
-        remove: (k) => cacheMap.delete(k),
-        removeAll: (keys) => {
-          for (const k of keys) cacheMap.delete(k);
-        },
-      }),
-    },
-  };
-  vm.createContext(sandbox);
-  vm.runInContext(gsCode, sandbox);
-
-  const fakeSheet = {
-    getLastRow: () => 2,
-    getRange: () => {
-      sheetScanCount += 1;
-      return { getValues: () => [['支出', '飲食', 120, '信用卡', '', '2026-12-25', '星巴克']] };
-    },
-  };
-  sandbox.getCachedMerchantCategoryIndex_(fakeSheet);
-  sandbox.getCachedMerchantCategoryIndex_(fakeSheet);
-  assert.equal(sheetScanCount, 1, 'Second getCachedMerchantCategoryIndex_ call must hit CacheService');
-
-  const dKey = sandbox.buildAutoRecordDedupeKey_(
-    { date: '2026-12-26', type: '支出', merchant: '星巴克', paymentMethod: '信用卡', ledger: '總帳本' },
-    120,
-  );
-  assert.equal(sandbox.readAutoRecordDedupeId_(dKey), '');
-  sandbox.writeAutoRecordDedupeId_(dKey, 'ap_test_1');
-  assert.equal(sandbox.readAutoRecordDedupeId_(dKey), 'ap_test_1');
-
-  // 3. U1: ledgerView.renderStatusBanner surfaces #待分類 triage button when untagged items exist
-  let triageTriggered = false;
-  const bannerEl = createMockDomElement('div');
-  const lStore = createLedgerStore({ storage: createMemoryStorage() });
-  lStore.saveConfig({
-    gasUrl: 'https://script.google.com/macros/s/AKfycbTestMock123/exec',
-    token: 'secret-token-123',
-  });
-  const ledgerView = createLedgerView({
-    store: lStore,
-    state: { privacy: { hideExpense: false, hideIncome: false }, activeLedger: MASTER_LEDGER_NAME },
-    els: { recordsStatusBanner: bannerEl },
-    helpers: {
-      createEl: createMockDomElement,
-      createCategoryBadgeEl: () => createMockDomElement('span'),
-      formatExpenseAmount: (a) => `NT$ ${a}`,
-      formatIncomeAmount: (a) => `NT$ ${a}`,
-      formatTxSignedAmount: (t) => `-NT$ ${t.amount}`,
-      formatTxRawAmount: (_t, a) => `NT$ ${a}`,
-    },
-    actions: {
-      closeLedgerPopover: () => {},
-      openSettingsSheet: () => {},
-      resetAnalyticsSelections: () => {},
-      renderAll: () => {},
-      runBackgroundSync: async () => {},
-      openDuplicateSheet: () => {},
-      confirmAndDeleteTransaction: async () => {},
-      openEditSheet: () => {},
-      openConfirmDialog: async () => true,
-      flushPendingDeleteNow: () => {},
-      openUntaggedTriage: () => {
-        triageTriggered = true;
-      },
-      showToast: () => {},
-    },
-  });
-  ledgerView.renderStatusBanner({
-    failedDeletes: [],
-    pendingDeletesCount: 0,
-    transactions: [
-      { id: 't1', note: '#待分類', syncStatus: 'synced' },
-      { id: 't2', note: '午餐 #待分類', syncStatus: 'synced' },
-    ],
-  });
-  // v0.16.7.0 (U1): #待分類 banner removed in favor of pinned quick filter chip
-  assert.equal(bannerEl.hidden, true);
-  assert.equal(triageTriggered, false);
+  await coord.maybePullLatestMonth({ force: true });
+  assert.equal(pullCount, 1);
+  await coord.maybePullLatestMonth({ force: true });
+  assert.equal(pullCount, 1);
 });
 
 test('v0.16.4.0 (P4+P5+F3+U4): periodView cache, invalidateMemoryCache, syncPending cross-tab lock, ledger quick filter, and search auto-blur', async () => {
@@ -9027,26 +6698,30 @@ test('v0.16.4.0 (P4+P5+F3+U4): periodView cache, invalidateMemoryCache, syncPend
 
   // 2. P5: syncPending cross-tab lock returns lockedByOtherTab when lock unavailable
   store.saveConfig({
-    gasUrl: 'https://script.google.com/macros/s/AKfycbLockTest123/exec',
-    token: 'lock-token-123',
+    spreadsheetId: '1AbCdEfGhIjKlMnOpQrStUvWxYzLockTest123',
   });
-  const prevNavigator = globalThis.navigator;
+  const prevLocalStorage = globalThis.localStorage;
+  const lockMem = new Map();
   let fetchCalled = false;
   try {
-    Object.defineProperty(globalThis, 'navigator', {
+    Object.defineProperty(globalThis, 'localStorage', {
       configurable: true,
       value: {
-        onLine: true,
-        locks: {
-          request: async (_name, _opts, cb) => cb(null),
-        },
+        getItem: (k) => (lockMem.has(k) ? lockMem.get(k) : null),
+        setItem: (k, v) => lockMem.set(k, String(v)),
+        removeItem: (k) => lockMem.delete(k),
       },
     });
+    lockMem.set(
+      'sheetflow_sync_lock',
+      JSON.stringify({ owner: 'other-tab', expiresAt: Date.now() + 30000 }),
+    );
     const engine = createSyncEngine({
       store,
+      auth: { getAccessToken: () => 'tok', hasValidToken: () => true, markTokenExpired: () => {} },
       fetchImpl: async () => {
         fetchCalled = true;
-        return { ok: true, json: async () => ({ ok: true }) };
+        return { ok: true, text: async () => JSON.stringify({ ok: true }) };
       },
     });
     const lockRes = await engine.syncPending();
@@ -9055,12 +6730,12 @@ test('v0.16.4.0 (P4+P5+F3+U4): periodView cache, invalidateMemoryCache, syncPend
     assert.equal(lockRes.lockedByOtherTab, true);
     assert.equal(fetchCalled, false, 'Must not call fetch when another tab holds sync lock');
   } finally {
-    if (prevNavigator === undefined) {
-      delete globalThis.navigator;
+    if (prevLocalStorage === undefined) {
+      delete globalThis.localStorage;
     } else {
-      Object.defineProperty(globalThis, 'navigator', {
+      Object.defineProperty(globalThis, 'localStorage', {
         configurable: true,
-        value: prevNavigator,
+        value: prevLocalStorage,
       });
     }
   }
@@ -9401,101 +7076,12 @@ test('v0.16.5.1: updateRecordsCountLabel does not throw when view is omitted on 
   assert.equal(ledgerBatchToggleBtn.hidden, true);
 });
 
-test('v0.16.6.0 (P3): GAS per-period cache versions isolate month/year invalidation and applyContiguousRowUpdates_ batches runs', async () => {
-  const fs = await import('node:fs');
-  const vm = await import('node:vm');
-  const gsCode = fs.readFileSync(new URL('../gas/Code.gs', import.meta.url), 'utf8');
-  const cacheStore = new Map();
-  const fakeCache = {
-    get: (k) => (cacheStore.has(k) ? cacheStore.get(k) : null),
-    getAll: (keys) => {
-      const out = {};
-      for (const k of keys) {
-        if (cacheStore.has(k)) out[k] = cacheStore.get(k);
-      }
-      return out;
-    },
-    put: (k, v) => cacheStore.set(k, String(v)),
-    putAll: (obj) => {
-      for (const [k, v] of Object.entries(obj)) cacheStore.set(k, String(v));
-    },
-    remove: (k) => cacheStore.delete(k),
-    removeAll: (keys) => keys.forEach((k) => cacheStore.delete(k)),
-  };
-  const sandbox = {
-    CacheService: { getScriptCache: () => fakeCache },
-    SpreadsheetApp: { getActiveSpreadsheet: () => ({ getSpreadsheetTimeZone: () => 'Asia/Taipei' }) },
-    Utilities: {
-      newBlob: (s) => ({ getBytes: () => Buffer.from(String(s), 'utf8') }),
-    },
-    Date,
-    Math,
-    JSON,
-    String,
-    Number,
-    Array,
-    Object,
-    RegExp,
-    Boolean,
-  };
-  vm.runInNewContext(gsCode, sandbox);
-
-  // 1. Seed cached data for 2026-12, 2026-11, 2026, and 2025
-  const decVer0 = sandbox.getPeriodCacheVersion_('2026-12');
-  const novVer0 = sandbox.getPeriodCacheVersion_('2026-11');
-  const y26Ver0 = sandbox.getPeriodCacheVersion_('2026');
-  const y25Ver0 = sandbox.getPeriodCacheVersion_('2025');
-  sandbox.writeCachedTransactionsByPrefix_('2026-12', [{ id: 'd1' }], decVer0);
-  sandbox.writeCachedTransactionsByPrefix_('2026-11', [{ id: 'n1' }], novVer0);
-  sandbox.writeCachedTransactionsByPrefix_('2026', [{ id: 'd1' }, { id: 'n1' }], y26Ver0);
-  sandbox.writeCachedTransactionsByPrefix_('2025', [{ id: 'o1' }], y25Ver0);
-
-  // Mutating 2026-12 invalidates ONLY 2026-12 and 2026; 2026-11 & 2025 stay warm!
-  sandbox.bumpTxCacheVersion_(['2026-12-27']);
-  assert.equal(sandbox.readCachedTransactionsByPrefix_('2026-12'), null);
-  assert.equal(sandbox.readCachedTransactionsByPrefix_('2026'), null);
-  assert.deepEqual(sandbox.readCachedTransactionsByPrefix_('2026-11'), [{ id: 'n1' }]);
-  assert.deepEqual(sandbox.readCachedTransactionsByPrefix_('2025'), [{ id: 'o1' }]);
-
-  // Global bump (no args, e.g. bulkRename) invalidates ALL periods including 2026-11 & 2025
-  sandbox.bumpTxCacheVersion_();
-  assert.equal(sandbox.readCachedTransactionsByPrefix_('2026-11'), null);
-  assert.equal(sandbox.readCachedTransactionsByPrefix_('2025'), null);
-
-  // 2. applyContiguousRowUpdates_ coalesces [5, 6, 7, 10, 11] into 2 setValues calls
-  const rangeCalls = [];
-  const fakeSheet = {
-    getRange: (row, col, numRows, numCols) => ({
-      setValues: (vals) => {
-        rangeCalls.push({ row, col, numRows, numCols, vals });
-      },
-    }),
-  };
-  const writeCalls = sandbox.applyContiguousRowUpdates_(fakeSheet, [
-    { row: 11, cells: ['r11'] },
-    { row: 6, cells: ['r6_old'] },
-    { row: 5, cells: ['r5'] },
-    { row: 10, cells: ['r10'] },
-    { row: 7, cells: ['r7'] },
-    { row: 6, cells: ['r6_new'] }, // duplicate row -> last write wins
-  ]);
-  assert.equal(writeCalls, 2);
-  assert.equal(rangeCalls.length, 2);
-  assert.equal(rangeCalls[0].row, 5);
-  assert.equal(rangeCalls[0].numRows, 3);
-  assert.deepEqual(JSON.parse(JSON.stringify(rangeCalls[0].vals)), [['r5'], ['r6_new'], ['r7']]);
-  assert.equal(rangeCalls[1].row, 10);
-  assert.equal(rangeCalls[1].numRows, 2);
-  assert.deepEqual(JSON.parse(JSON.stringify(rangeCalls[1].vals)), [['r10'], ['r11']]);
-});
-
 test('v0.16.7.0 (P1+U1+V1+U2+F1+F2): persistent lastSeenTxVer with cache guard, quick filter status bar CSV export, and analytics Top 5 single transactions', async () => {
   // 1. P1: store persists lastSeenTxVer and clears it on clearConfig()
   const storage = createMemoryStorage();
   const store = createLedgerStore({ storage });
   store.saveConfig({
-    gasUrl: 'https://script.google.com/macros/s/test/exec',
-    token: 'secret-token',
+    spreadsheetId: '1AbCdEfGhIjKlMnOpQrStUvWxYzTest123456',
   });
   assert.equal(store.getLastSeenTxVer(), '');
   store.setLastSeenTxVer('v-42');

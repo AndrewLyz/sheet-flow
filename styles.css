@@ -7755,6 +7755,131 @@ html[data-theme="glass-flat"] .k-btn.is-submit.is-long-press {
   white-space: nowrap;
 }
 
+/* ===== Google OAuth 2.0 & Direct Sheets API UI ===== */
+.sync-pill.is-reauth {
+  color: var(--color-warning, #B7791F);
+  border-color: rgba(183, 121, 31, 0.36);
+  background: var(--orange-tint, rgba(183, 121, 31, 0.14));
+}
+
+.sync-pill.is-reauth .sync-dot {
+  background: var(--color-warning, #C47B2B);
+}
+
+.google-connection-card .settings-row + .settings-row {
+  border-top: 0.8px solid var(--border-subtle, var(--glass-border));
+}
+
+.google-auth-status-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+}
+
+.google-auth-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--text-muted, #8E8E93);
+}
+
+.google-auth-dot.is-ok {
+  background: var(--color-income, #34C759);
+  box-shadow: 0 0 0 4px rgba(52, 199, 89, 0.16);
+}
+
+.google-auth-dot.is-warn {
+  background: var(--color-warning, #D98A2B);
+  box-shadow: 0 0 0 4px rgba(217, 138, 43, 0.18);
+}
+
+.google-auth-dot.is-danger {
+  background: var(--color-expense, #E05A47);
+  box-shadow: 0 0 0 4px rgba(224, 90, 71, 0.18);
+}
+
+.google-auth-status-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.google-auth-status-title {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.google-auth-account-meta {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.google-connect-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.google-oauth-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-muted, var(--text-secondary));
+}
+
+.google-sheet-actions[hidden] {
+  display: none;
+}
+
+.google-sheet-link-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  box-sizing: border-box;
+}
+
+.google-advanced-details {
+  padding: 0;
+  overflow: hidden;
+}
+
+.settings-advanced-summary {
+  padding: 13px 16px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.settings-advanced-summary::-webkit-details-marker {
+  display: none;
+}
+
+.settings-advanced-summary::after {
+  content: '▾';
+  float: right;
+  opacity: 0.7;
+  transition: transform 150ms ease;
+}
+
+.google-advanced-details[open] .settings-advanced-summary::after {
+  transform: rotate(180deg);
+}
+
+.google-advanced-details[open] .settings-advanced-summary {
+  border-bottom: 0.8px solid var(--border-subtle, var(--glass-border));
+}
+
 .tag-settle-field {
   min-width: 0;
 }

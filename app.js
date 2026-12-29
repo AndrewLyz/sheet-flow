@@ -108,7 +108,7 @@ export {
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.16.7.0';
+export const APP_VERSION = '0.17.0.0';
 import {
   MASKED_AMOUNT,
   EXPENSE_CATEGORIES,
@@ -133,7 +133,6 @@ import {
   resolveBatchSelectionMeta,
   parseDeepLinkParams,
   buildInstallmentPayloads,
-  buildShortcutAutoPostTemplate,
   formatCurrency,
   resolveYearMonth,
   shiftYearMonth,
@@ -159,7 +158,6 @@ import {
   SYNC_STATUS,
   QUEUE_OP,
   toggleAmountPrivacy,
-  validateGasUrl,
   STORAGE_KEYS,
   matchesTransactionSearch,
   filterAndSummarizeSearchTransactions,
@@ -170,6 +168,8 @@ import {
 
 import { createLedgerStore } from './src/store.js';
 import { createSyncEngine } from './src/sync.js';
+import { createGoogleAuth } from './src/google-auth.js';
+import { buildSpreadsheetUrl } from './src/config/sheetSchema.js';
 
 export {
   MASKED_AMOUNT,
@@ -194,7 +194,6 @@ export {
   resolveBatchSelectionMeta,
   parseDeepLinkParams,
   buildInstallmentPayloads,
-  buildShortcutAutoPostTemplate,
   formatCurrency,
   resolveYearMonth,
   shiftYearMonth,
@@ -220,7 +219,6 @@ export {
   SYNC_STATUS,
   QUEUE_OP,
   toggleAmountPrivacy,
-  validateGasUrl,
   matchesTransactionSearch,
   filterAndSummarizeSearchTransactions,
   normalizeLedgerName,
@@ -577,7 +575,8 @@ function initBrowserApp() {
   }
   const store = createLedgerStore({ storage: window.localStorage });
   storeRefForUi = store;
-  const syncEngine = createSyncEngine({ store });
+  const googleAuth = createGoogleAuth({ store });
+  const syncEngine = createSyncEngine({ store, auth: googleAuth });
   const calc = createCalculatorKeypad();
   const CATALOG_TAB_ORDER = [
     'ledgers',
@@ -923,11 +922,17 @@ function initBrowserApp() {
     settingsPagerViewport: document.getElementById('settings-pager-viewport'),
     settingsPagerTrack: document.getElementById('settings-pager-track'),
     onboardingBanner: document.getElementById('onboarding-banner'),
-    settingsForm: document.getElementById('settings-form'),
-    gasUrlInput: document.getElementById('gas-url-input'),
-    gasTokenInput: document.getElementById('gas-token-input'),
-    toggleTokenBtn: document.getElementById('toggle-token-btn'),
-    testConnectionBtn: document.getElementById('test-connection-btn'),
+    googleAuthDot: document.getElementById('google-auth-dot'),
+    googleAuthStatusTitle: document.getElementById('google-auth-status-title'),
+    googleAuthAccountMeta: document.getElementById('google-auth-account-meta'),
+    googleConnectBtn: document.getElementById('google-connect-btn'),
+    recreateSheetBtn: document.getElementById('recreate-sheet-btn'),
+    googleSheetActions: document.getElementById('google-sheet-actions'),
+    syncSchemaBtn: document.getElementById('sync-schema-btn'),
+    openSheetLink: document.getElementById('open-sheet-link'),
+    googleClientIdInput: document.getElementById('google-client-id-input'),
+    googleSpreadsheetIdInput: document.getElementById('google-spreadsheet-id-input'),
+    saveAdvancedConfigBtn: document.getElementById('save-advanced-config-btn'),
     connectionResult: document.getElementById('connection-result'),
     clearConfigBtn: document.getElementById('clear-config-btn'),
     catalogSeg: document.getElementById('catalog-seg'),
@@ -988,8 +993,6 @@ function initBrowserApp() {
     installmentError: document.getElementById('installment-error'),
     installmentCancelBtn: document.getElementById('installment-cancel-btn'),
     installmentApplyBtn: document.getElementById('installment-apply-btn'),
-    shortcutJsonPreview: document.getElementById('shortcut-json-preview'),
-    copyShortcutJsonBtn: document.getElementById('copy-shortcut-json-btn'),
     shortcutUrlPreview: document.getElementById('shortcut-url-preview'),
     copyShortcutUrlBtn: document.getElementById('copy-shortcut-url-btn'),
     exportCsvMonthBtn: document.getElementById('export-csv-month-btn'),
@@ -2153,6 +2156,7 @@ function initBrowserApp() {
 
   const settingsView = createSettingsView({
     store,
+    auth: googleAuth,
     state,
     els,
     constants: { CATALOG_TAB_ORDER, SETTINGS_TAB_ORDER },
@@ -2192,6 +2196,7 @@ function initBrowserApp() {
   const syncCoordinator = createSyncCoordinator({
     store,
     syncEngine,
+    auth: googleAuth,
     state,
     els,
     helpers: { computeBackoffDelayMs },
@@ -2218,6 +2223,7 @@ function initBrowserApp() {
 
   const ledgerView = createLedgerView({
     store,
+    auth: googleAuth,
     state,
     els,
     helpers: {
@@ -2244,6 +2250,12 @@ function initBrowserApp() {
         renderAll();
       },
       onExportFilteredCsv: (opts) => handleExportFilteredCsv(opts),
+      reconnectGoogle: () => {
+        void handleConnectGoogle({ prompt: '' });
+      },
+      recreateSpreadsheet: () => {
+        void handleConnectGoogle({ prompt: '', forceCreate: true });
+      },
       showToast,
     },
   });
@@ -2938,6 +2950,18 @@ function initBrowserApp() {
     els.monthPill.addEventListener('click', openPeriodModal);
   }
   els.syncNowBtn.addEventListener('click', () => {
+    if (!store.hasValidConfig()) {
+      openSettingsSheet(0);
+      return;
+    }
+    if (state.sheetMissing) {
+      openSettingsSheet(0);
+      return;
+    }
+    if (!googleAuth.hasValidToken()) {
+      void handleConnectGoogle({ prompt: '' });
+      return;
+    }
     const unsyncedCount = store.getQueue().length + store.getPendingRenames().length;
     if (unsyncedCount > 0) {
       openQueueSheet();
@@ -3416,76 +3440,159 @@ function initBrowserApp() {
     }
   });
 
-  els.toggleTokenBtn.addEventListener('click', () => {
-    const isPwd = els.gasTokenInput.type === 'password';
-    els.gasTokenInput.type = isPwd ? 'text' : 'password';
-    els.toggleTokenBtn.textContent = isPwd ? '隱藏' : '顯示';
-  });
-
-  els.settingsForm.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    els.connectionResult.hidden = true;
-    try {
-      store.saveConfig({ gasUrl: els.gasUrlInput.value, token: els.gasTokenInput.value });
-    } catch (err) {
-      els.connectionResult.hidden = false;
-      els.connectionResult.className = 'connection-result is-error';
-      els.connectionResult.textContent = err.message;
-      return;
+  async function handleConnectGoogle({ prompt = '', forceCreate = false } = {}) {
+    if (els.googleConnectBtn) {
+      els.googleConnectBtn.disabled = true;
+      els.googleConnectBtn.textContent = '連結中…';
     }
-    renderSettingsSheet();
-    renderAll();
-    showToast('設定已儲存');
-    const syncRes = await runBackgroundSync();
-    if (syncRes.ok && syncRes.syncedCount > 0) {
-      showToast(`設定已儲存並補傳 ${syncRes.syncedCount} 筆紀錄`);
-    }
-  });
-
-  els.testConnectionBtn.addEventListener('click', async () => {
-    els.testConnectionBtn.disabled = true;
-    els.testConnectionBtn.textContent = '測試中…';
-    els.connectionResult.hidden = true;
+    if (els.recreateSheetBtn) els.recreateSheetBtn.disabled = true;
+    if (els.connectionResult) els.connectionResult.hidden = true;
     try {
-      const res = await syncEngine.testConnection({
-        gasUrl: els.gasUrlInput.value,
-        token: els.gasTokenInput.value,
-      });
-      els.connectionResult.hidden = false;
+      const res = await syncEngine.connectAndInit({ prompt, forceCreate });
+      if (els.connectionResult) els.connectionResult.hidden = false;
       if (res.ok) {
-        store.saveConfig({ gasUrl: els.gasUrlInput.value, token: els.gasTokenInput.value });
+        state.needsReauth = false;
+        state.sheetMissing = false;
+        if (els.connectionResult) {
+          els.connectionResult.className = 'connection-result is-ok';
+          els.connectionResult.textContent = res.created
+            ? `已自動建立試算表「${res.title}」並完成欄位初始化`
+            : `已連結「${res.title}」並完成欄位結構確認`;
+        }
         renderSettingsSheet();
         renderAll();
-        els.connectionResult.className = 'connection-result is-ok';
-        els.connectionResult.textContent = `連線成功並已儲存設定（工作表：${res.sheetName}）`;
-        const syncRes = await runBackgroundSync();
-        if (syncRes.ok && syncRes.syncedCount > 0) {
-          showToast(`連線成功，已補傳 ${syncRes.syncedCount} 筆待同步紀錄`);
-        }
+        showToast(res.created ? '已自動建立專屬 Google Sheet' : '已連結 Google 帳號');
+        await triggerFullSync();
       } else {
-        els.connectionResult.className = 'connection-result is-error';
-        els.connectionResult.textContent = res.message || '連線驗證失敗';
+        if (res.sheetMissing) state.sheetMissing = true;
+        if (res.needsReauth) state.needsReauth = true;
+        if (els.connectionResult) {
+          els.connectionResult.className = 'connection-result is-error';
+          els.connectionResult.textContent = res.message || 'Google 授權或建表失敗';
+        }
+        renderSettingsSheet();
+        renderAll();
       }
     } finally {
-      els.testConnectionBtn.disabled = false;
-      els.testConnectionBtn.textContent = '測試連線';
+      if (els.googleConnectBtn) els.googleConnectBtn.disabled = false;
+      if (els.recreateSheetBtn) els.recreateSheetBtn.disabled = false;
+      renderSettingsSheet();
     }
-  });
+  }
 
-  els.clearConfigBtn.addEventListener('click', async () => {
-    const confirmed = await openConfirmDialog({
-      title: '清除本機連線設定？',
-      message: '確定要清除此裝置的 GAS 網址與密鑰嗎？（本機待同步佇列將會保留）',
-      confirmLabel: '清除',
-      danger: true,
+  if (els.googleConnectBtn) {
+    els.googleConnectBtn.addEventListener('click', () => {
+      const shouldPromptAccount = !store.getConfig().accountEmail;
+      void handleConnectGoogle({ prompt: shouldPromptAccount ? 'select_account' : '' });
     });
-    if (!confirmed) return;
-    store.clearConfig();
-    els.connectionResult.hidden = true;
-    renderSettingsSheet();
-    renderAll();
-    showToast('已清除本機連線設定');
-  });
+  }
+
+  if (els.recreateSheetBtn) {
+    els.recreateSheetBtn.addEventListener('click', async () => {
+      const confirmed = await openConfirmDialog({
+        title: '重新建立新試算表？',
+        message: '系統將在你的 Google Drive 建立一份新的「SheetFlow 記帳本」，並將目前本機快取與佇列同步上去。',
+        confirmLabel: '建立新試算表',
+        danger: false,
+      });
+      if (!confirmed) return;
+      void handleConnectGoogle({ prompt: '', forceCreate: true });
+    });
+  }
+
+  if (els.syncSchemaBtn) {
+    els.syncSchemaBtn.addEventListener('click', async () => {
+      els.syncSchemaBtn.disabled = true;
+      els.syncSchemaBtn.textContent = '檢查中…';
+      if (els.connectionResult) els.connectionResult.hidden = true;
+      try {
+        if (!googleAuth.hasValidToken()) {
+          await handleConnectGoogle({ prompt: '' });
+          return;
+        }
+        const res = await syncEngine.syncSchema();
+        if (els.connectionResult) els.connectionResult.hidden = false;
+        if (res.ok) {
+          state.sheetMissing = false;
+          state.needsReauth = false;
+          const addedCols = [
+            ...(res.addedColumns?.Transactions || []),
+            ...(res.addedColumns?.Settings || []),
+          ];
+          const addedSheets = res.addedSheets || [];
+          if (els.connectionResult) {
+            els.connectionResult.className = 'connection-result is-ok';
+            els.connectionResult.textContent =
+              addedCols.length > 0 || addedSheets.length > 0
+                ? `已補齊結構（新增分頁：${addedSheets.join('、') || '無'}；新增欄位：${addedCols.join('、') || '無'}）`
+                : '欄位結構已是最新狀態';
+          }
+          showToast('欄位結構已同步');
+        } else {
+          if (res.needsReauth) state.needsReauth = true;
+          if (res.sheetMissing) state.sheetMissing = true;
+          if (els.connectionResult) {
+            els.connectionResult.className = 'connection-result is-error';
+            els.connectionResult.textContent = res.message || '同步欄位結構失敗';
+          }
+        }
+        renderSettingsSheet();
+        renderAll();
+      } finally {
+        els.syncSchemaBtn.disabled = false;
+        els.syncSchemaBtn.textContent = '一鍵同步欄位結構';
+      }
+    });
+  }
+
+  if (els.saveAdvancedConfigBtn) {
+    els.saveAdvancedConfigBtn.addEventListener('click', () => {
+      if (els.connectionResult) els.connectionResult.hidden = true;
+      try {
+        const nextCfg = store.saveConfig({
+          clientIdOverride: els.googleClientIdInput ? els.googleClientIdInput.value : '',
+          spreadsheetId: els.googleSpreadsheetIdInput ? els.googleSpreadsheetIdInput.value : '',
+        });
+        state.sheetMissing = false;
+        if (els.connectionResult) {
+          els.connectionResult.hidden = false;
+          els.connectionResult.className = 'connection-result is-ok';
+          els.connectionResult.textContent = nextCfg.spreadsheetId
+            ? '已套用進階設定，請點擊「連結 Google 帳號」驗證與同步欄位結構'
+            : '已套用進階設定';
+        }
+        renderSettingsSheet();
+        renderAll();
+        showToast('已更新進階設定');
+      } catch (err) {
+        if (els.connectionResult) {
+          els.connectionResult.hidden = false;
+          els.connectionResult.className = 'connection-result is-error';
+          els.connectionResult.textContent = err.message || '進階設定格式錯誤';
+        }
+      }
+    });
+  }
+
+  if (els.clearConfigBtn) {
+    els.clearConfigBtn.addEventListener('click', async () => {
+      const confirmed = await openConfirmDialog({
+        title: '登出並清除本機連線設定？',
+        message: '確定要登出 Google 帳號並清除此裝置的試算表連結嗎？（本機待同步佇列將會保留）',
+        confirmLabel: '登出並清除',
+        danger: true,
+      });
+      if (!confirmed) return;
+      googleAuth.signOut();
+      store.clearConfig();
+      state.needsReauth = false;
+      state.sheetMissing = false;
+      if (els.connectionResult) els.connectionResult.hidden = true;
+      renderSettingsSheet();
+      renderAll();
+      showToast('已登出並清除本機連線設定');
+    });
+  }
 
   for (const btn of els.settingsTabBtns) {
     btn.addEventListener('click', () => {
@@ -4142,36 +4249,6 @@ function initBrowserApp() {
     }
     const base = `${window.location.origin}${window.location.pathname}`;
     return `${base}?action=add&amount=[數量]&merchant=[商家]&payment=信用卡`;
-  }
-
-  function syncShortcutJsonPreview() {
-    if (!els.shortcutJsonPreview) return;
-    els.shortcutJsonPreview.textContent = buildShortcutAutoPostTemplate({
-      ledger: state.activeLedger,
-      paymentMethod: '信用卡',
-    });
-  }
-
-  syncShortcutJsonPreview();
-  if (els.copyShortcutJsonBtn) {
-    els.copyShortcutJsonBtn.addEventListener('click', async () => {
-      syncShortcutJsonPreview();
-      const tplJson = buildShortcutAutoPostTemplate({
-        ledger: state.activeLedger,
-        paymentMethod: '信用卡',
-      });
-      try {
-        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-          await navigator.clipboard.writeText(tplJson);
-        } else {
-          throw new Error('no clipboard');
-        }
-        triggerHaptic('success');
-        showToast('已複製自動記帳 JSON 範本');
-      } catch {
-        showToast('請長按上方 JSON 範本手動複製');
-      }
-    });
   }
 
   if (els.shortcutUrlPreview) {

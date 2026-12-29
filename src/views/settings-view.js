@@ -8,6 +8,7 @@ import {
   EXPENSE_CATEGORIES,
   INCOME_CATEGORIES,
   PAYMENT_METHODS,
+  buildSpreadsheetUrl,
   formatLocalDate,
   shiftIsoDays,
   formatCurrency,
@@ -22,7 +23,7 @@ import {
 } from '../gestures-and-motion.js';
 import { closeAllOpenSwipeRows, attachVerticalListReorder } from './optics-and-gestures.js';
 
-export function createSettingsView({ store, state, els, helpers, actions, constants }) {
+export function createSettingsView({ store, auth = null, state, els, helpers, actions, constants }) {
   let activeCatalogDragCancel = null;
   function cancelActiveCatalogDrag() {
     if (typeof activeCatalogDragCancel === 'function') {
@@ -1198,9 +1199,78 @@ export function createSettingsView({ store, state, els, helpers, actions, consta
 
   function renderSettingsSheet() {
     const cfg = store.getConfig();
-    els.gasUrlInput.value = cfg.gasUrl;
-    els.gasTokenInput.value = cfg.token;
-    els.onboardingBanner.hidden = store.hasValidConfig();
+    const hasSheet = Boolean(cfg.spreadsheetId);
+    const hasToken = auth && typeof auth.hasValidToken === 'function' ? auth.hasValidToken() : false;
+    const isExpired = hasSheet && (!hasToken || state.needsReauth);
+    const isMissing = Boolean(state.sheetMissing);
+
+    if (els.onboardingBanner) {
+      els.onboardingBanner.hidden = hasSheet;
+    }
+    if (els.googleAuthDot) {
+      els.googleAuthDot.classList.remove('is-ok', 'is-warn', 'is-danger');
+      if (isMissing) {
+        els.googleAuthDot.classList.add('is-danger');
+      } else if (hasSheet && hasToken && !state.needsReauth) {
+        els.googleAuthDot.classList.add('is-ok');
+      } else if (isExpired) {
+        els.googleAuthDot.classList.add('is-warn');
+      }
+    }
+    if (els.googleAuthStatusTitle) {
+      if (isMissing) {
+        els.googleAuthStatusTitle.textContent = '找不到原本的 Google 試算表';
+      } else if (hasSheet && hasToken && !state.needsReauth) {
+        els.googleAuthStatusTitle.textContent = '已連結 Google 帳號';
+      } else if (isExpired) {
+        els.googleAuthStatusTitle.textContent = 'Google 授權已過期';
+      } else {
+        els.googleAuthStatusTitle.textContent = '尚未連結 Google 帳號';
+      }
+    }
+    if (els.googleAuthAccountMeta) {
+      if (isMissing) {
+        els.googleAuthAccountMeta.textContent = '試算表可能已被刪除，可點下方按鈕重新建立新試算表';
+      } else if (hasSheet) {
+        const sheetLabel = cfg.spreadsheetTitle || 'SheetFlow 記帳本';
+        const parts = [];
+        if (cfg.accountEmail) parts.push(cfg.accountEmail);
+        parts.push(sheetLabel);
+        els.googleAuthAccountMeta.textContent = parts.join(' · ');
+      } else {
+        els.googleAuthAccountMeta.textContent = '資料僅同步至你自己的 Google Sheet';
+      }
+    }
+    if (els.googleConnectBtn) {
+      if (isMissing) {
+        els.googleConnectBtn.textContent = '重新連結 Google 帳號';
+      } else if (isExpired) {
+        els.googleConnectBtn.textContent = '一鍵重新連結 Google 帳號';
+      } else if (hasSheet && hasToken) {
+        els.googleConnectBtn.textContent = '切換 / 重新授權 Google 帳號';
+      } else {
+        els.googleConnectBtn.textContent = '連結 Google 帳號';
+      }
+    }
+    if (els.recreateSheetBtn) {
+      els.recreateSheetBtn.hidden = !isMissing;
+    }
+    if (els.googleSheetActions) {
+      els.googleSheetActions.hidden = !hasSheet;
+    }
+    if (els.openSheetLink) {
+      const sheetUrl = hasSheet ? buildSpreadsheetUrl(cfg.spreadsheetId) : '#';
+      els.openSheetLink.href = sheetUrl;
+      if (els.openSheetLink.setAttribute) {
+        els.openSheetLink.setAttribute('href', sheetUrl);
+      }
+    }
+    if (els.googleClientIdInput) {
+      els.googleClientIdInput.value = cfg.clientIdOverride || '';
+    }
+    if (els.googleSpreadsheetIdInput) {
+      els.googleSpreadsheetIdInput.value = cfg.spreadsheetId || '';
+    }
     renderCatalogManager();
     renderRecurringManager();
   }

@@ -1,953 +1,801 @@
 /**
- * SheetFlow — Google Apps Script 同步引擎（批次新增、批次修改刪除、設定同步與雲端查詢）
+ * SheetFlow — Google Sheets API v4 同步引擎（取代舊版 GAS Web App 同步）
+ *
+ * - 透過 google-auth.js（GIS OAuth 2.0 access_token）與 sheets-client.js 直接讀寫使用者的 Google Sheet
+ * - 維持 ADR-0005 跨分頁互斥鎖、create → update → delete 順序、_rev 版本保護與 Settings CAS 樂觀鎖
+ * - 所有欄位讀寫嚴格走 sheetSchema.js 的標題名稱對應，絕不寫死欄索引
  */
 
 import {
   SYNC_STATUS,
   QUEUE_OP,
-  validateConfigInput,
+  MASTER_LEDGER_NAME,
+  normalizeLedgerName,
   isPlainObject,
 } from './domain.js';
-
+import {
+  SHEET_SCHEMA,
+} from './config/sheetSchema.js';
 import {
   MAX_CREATE_BATCH_SIZE,
   MAX_MUTATION_BATCH_SIZE,
 } from './tags-and-templates.js';
+import { createSheetsClient, MAX_SETTINGS_CELL_CHARS } from './sheets-client.js';
 
-const NON_RETRYABLE_ERRORS = new Set([
-  'UNAUTHORIZED',
-  'SERVER_TOKEN_UNCONFIGURED',
-  'INVALID_JSON',
-]);
+const CROSS_TAB_LOCK_KEY = 'sheetflow_sync_lock';
+const CROSS_TAB_LOCK_TTL_MS = 35 * 1000;
+const SETTINGS_CATALOG_KEYS = [
+  'ledgers',
+  'legacyLedger',
+  'expenseCategories',
+  'incomeCategories',
+  'paymentMethods',
+  'merchants',
+  'hiddenMerchants',
+  'merchantNotes',
+  'hiddenMerchantNotes',
+  'recurringRules',
+  'skippedRecurringIds',
+  'budgets',
+  'quickTemplates',
+  'categoryVisuals',
+];
+
+function parseJsonSetting(raw, fallback) {
+  if (raw === null || raw === undefined || raw === '') return fallback;
+  try {
+    const parsed = JSON.parse(String(raw));
+    return parsed === undefined ? fallback : parsed;
+  } catch {
+    return fallback;
+  }
+}
+
+function parseSettingsMapToCatalogs(settingsMap = {}) {
+  const getVal = (key) => settingsMap[key]?.value;
+  const metaObj = parseJsonSetting(getVal('meta'), {});
+  const updatedAt =
+    typeof metaObj?.updatedAt === 'string' && metaObj.updatedAt
+      ? metaObj.updatedAt
+      : settingsMap.meta?.updatedAt || '';
+
+  const catalogs = {
+    ledgers: parseJsonSetting(getVal('ledgers'), undefined),
+    legacyLedger:
+      typeof getVal('legacyLedger') === 'string' && getVal('legacyLedger').trim()
+        ? getVal('legacyLedger').trim()
+        : MASTER_LEDGER_NAME,
+    expenseCategories: parseJsonSetting(getVal('expenseCategories'), undefined),
+    incomeCategories: parseJsonSetting(getVal('incomeCategories'), undefined),
+    paymentMethods: parseJsonSetting(getVal('paymentMethods'), undefined),
+    merchants: parseJsonSetting(getVal('merchants'), []),
+    hiddenMerchants: parseJsonSetting(getVal('hiddenMerchants'), []),
+    merchantNotes: parseJsonSetting(getVal('merchantNotes'), {}),
+    hiddenMerchantNotes: parseJsonSetting(getVal('hiddenMerchantNotes'), {}),
+    recurringRules: parseJsonSetting(getVal('recurringRules'), []),
+    skippedRecurringIds: parseJsonSetting(getVal('skippedRecurringIds'), []),
+    budgets: parseJsonSetting(getVal('budgets'), {}),
+    quickTemplates: parseJsonSetting(getVal('quickTemplates'), []),
+    categoryVisuals: parseJsonSetting(getVal('categoryVisuals'), {}),
+    updatedAt,
+  };
+  return catalogs;
+}
+
+function buildSettingsEntries(catalogs, updatedAt) {
+  const entries = [];
+  for (const key of SETTINGS_CATALOG_KEYS) {
+    const value =
+      key === 'legacyLedger'
+        ? String(catalogs[key] || MASTER_LEDGER_NAME)
+        : JSON.stringify(catalogs[key] ?? null);
+    entries.push({ key, value, updatedAt });
+  }
+  entries.push({
+    key: 'meta',
+    value: JSON.stringify({ updatedAt }),
+    updatedAt,
+  });
+  return entries;
+}
+
+function applyRenameToTxRecord(tx, rename) {
+  if (!tx || !rename) return null;
+  const fromVal = String(rename.oldName ?? rename.from ?? '').trim();
+  const toVal = String(rename.newName ?? rename.to ?? '').trim();
+  if (!fromVal || !toVal || fromVal === toVal) return null;
+
+  if (rename.kind === 'ledgers' || rename.kind === 'ledger') {
+    const cur = normalizeLedgerName(tx.ledger);
+    if (cur === fromVal) {
+      return { ...tx, ledger: toVal };
+    }
+    return null;
+  }
+  if (rename.kind === 'expenseCategories') {
+    if (tx.type === '支出' && tx.category === fromVal) {
+      return { ...tx, category: toVal };
+    }
+    return null;
+  }
+  if (rename.kind === 'incomeCategories') {
+    if (tx.type === '收入' && tx.category === fromVal) {
+      return { ...tx, category: toVal };
+    }
+    return null;
+  }
+  if (rename.kind === 'category') {
+    if (tx.type === rename.txType && tx.category === fromVal) {
+      return { ...tx, category: toVal };
+    }
+    return null;
+  }
+  if (rename.kind === 'paymentMethods' || rename.kind === 'paymentMethod') {
+    if (tx.paymentMethod === fromVal) {
+      return { ...tx, paymentMethod: toVal };
+    }
+    return null;
+  }
+  if (rename.kind === 'merchants' || rename.kind === 'merchant') {
+    if (tx.merchant === fromVal) {
+      return { ...tx, merchant: toVal };
+    }
+    return null;
+  }
+  return null;
+}
 
 /**
- * 同步引擎：負責 GAS 連線測試、背景佇列補傳與月度帳本拉取。
+ * 同步引擎：直接以 GIS access_token 呼叫 Google Drive v3 / Sheets v4 API。
  */
 export function createSyncEngine({
   store,
+  auth = null,
+  sheetsClient = null,
   fetchImpl = (...args) => globalThis.fetch(...args),
   isOnline = () => (typeof navigator === 'undefined' ? true : navigator.onLine !== false),
   timeoutMs = 15000,
+  clock = () => Date.now(),
 }) {
+  const client =
+    sheetsClient ||
+    createSheetsClient({
+      getAccessToken: () => (auth && typeof auth.getAccessToken === 'function' ? auth.getAccessToken() : ''),
+      onUnauthorized: () => {
+        if (auth && typeof auth.markTokenExpired === 'function') {
+          auth.markTokenExpired();
+        }
+      },
+      fetchImpl,
+      timeoutMs,
+      writeTimeoutMs: timeoutMs === 15000 ? 25000 : timeoutMs,
+    });
+
   let inflightSync = null;
   let followUpRequested = false;
   const MAX_FOLLOWUP_PASSES = 4;
   const MAX_DELETE_BATCH_SIZE = 20;
-  const effectiveWriteTimeoutMs = timeoutMs === 15000 ? 25000 : timeoutMs;
+  const tabOwnerId = `tab_${Math.random().toString(36).slice(2, 10)}`;
 
-  function toCleanTxPayload(item, { includeCreatedAt = false } = {}) {
-    const payload = {
+  function isReadyPending(item) {
+    return item.syncStatus === SYNC_STATUS.pending && !(Number(item.holdUntil) > clock());
+  }
+
+  function hasValidToken() {
+    if (!auth || typeof auth.hasValidToken !== 'function') return true;
+    return auth.hasValidToken();
+  }
+
+  function getSpreadsheetId() {
+    return String(store.getConfig()?.spreadsheetId || '').trim();
+  }
+
+  function acquireCrossTabLock() {
+    try {
+      if (typeof localStorage === 'undefined') return true;
+      const now = clock();
+      const raw = localStorage.getItem(CROSS_TAB_LOCK_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.owner && parsed.owner !== tabOwnerId && Number(parsed.expiresAt) > now) {
+          return false;
+        }
+      }
+      localStorage.setItem(
+        CROSS_TAB_LOCK_KEY,
+        JSON.stringify({ owner: tabOwnerId, expiresAt: now + CROSS_TAB_LOCK_TTL_MS }),
+      );
+      return true;
+    } catch {
+      return true;
+    }
+  }
+
+  function releaseCrossTabLock() {
+    try {
+      if (typeof localStorage === 'undefined') return;
+      const raw = localStorage.getItem(CROSS_TAB_LOCK_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.owner === tabOwnerId) {
+        localStorage.removeItem(CROSS_TAB_LOCK_KEY);
+      }
+    } catch {}
+  }
+
+  function toCleanSheetRecord(item, syncedAtIso) {
+    return {
       id: item.id,
       date: item.date,
       type: item.type,
-      merchant: item.merchant || '',
       category: item.category,
       amount: item.amount,
       paymentMethod: item.paymentMethod,
-      note: item.note,
+      note: item.note || '',
+      syncedAt: syncedAtIso,
+      merchant: item.merchant || '',
       ledger: item.ledger || '',
     };
-    if (includeCreatedAt && item.createdAt !== undefined) {
-      payload.createdAt = item.createdAt;
-    }
-    return payload;
   }
 
-  function isReadyPending(item) {
-    return item.syncStatus === SYNC_STATUS.pending && !(Number(item.holdUntil) > Date.now());
-  }
-
-  function isRetryableServerError(errorCode, status) {
-    return errorCode === 'LOCK_TIMEOUT' || status === 429 || (Number(status) >= 500 && Number(status) < 600);
-  }
-
-  async function fetchJsonWithTimeout(
-    url,
-    options,
-    { timeoutMs: reqTimeoutMs = timeoutMs, signal: externalSignal = null } = {},
-  ) {
-    if (externalSignal?.aborted) {
-      return { ok: false, aborted: true };
-    }
-    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    let timedOut = false;
-    let abortedByCaller = false;
-    let timer = null;
-
-    const onExternalAbort = () => {
-      abortedByCaller = true;
-      if (controller) controller.abort();
-    };
-    if (externalSignal && controller) {
-      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
-    }
-    if (controller && reqTimeoutMs && reqTimeoutMs > 0) {
-      timer = setTimeout(() => {
-        timedOut = true;
-        controller.abort();
-      }, reqTimeoutMs);
-    }
-
-    try {
-      const fetchOpts = controller ? { ...options, signal: controller.signal } : options;
-      const res = await fetchImpl(url, fetchOpts);
-      if (!res || !res.ok) {
-        const status = Number(res?.status) || 0;
-        return {
-          ok: false,
-          error: 'HTTP_ERROR',
-          status,
-          retryable: isRetryableServerError('HTTP_ERROR', status),
-          message: `伺服器回應異常 (${status || '未知'})`,
-        };
-      }
-      const rawText = typeof res.text === 'function' ? await res.text() : null;
-      let data;
-      if (rawText !== null) {
-        try {
-          data = JSON.parse(rawText);
-        } catch {
-          return { ok: false, error: 'INVALID_JSON', message: '伺服器回傳格式錯誤' };
-        }
-      } else {
-        try {
-          data = await res.json();
-        } catch {
-          return { ok: false, error: 'INVALID_JSON', message: '伺服器回傳格式錯誤' };
-        }
-      }
-      if (!isPlainObject(data)) {
-        return { ok: false, error: 'INVALID_JSON', message: '伺服器回傳格式錯誤' };
-      }
-      return data;
-    } catch (err) {
-      if (abortedByCaller || (externalSignal?.aborted && !timedOut)) {
-        return { ok: false, aborted: true };
-      }
-      if (timedOut || err?.name === 'AbortError') {
-        return {
-          ok: false,
-          offline: true,
-          retryable: true,
-          timedOut: true,
-          message: '連線逾時，將於連線恢復後自動補傳',
-        };
-      }
-      return {
-        ok: false,
-        offline: true,
-        retryable: true,
-        message: '目前離線或網路不穩，將於連線恢復後自動補傳',
-      };
-    } finally {
-      if (timer !== null) clearTimeout(timer);
-      if (externalSignal && controller) {
-        externalSignal.removeEventListener('abort', onExternalAbort);
-      }
-    }
-  }
-
-  function buildGetUrl(gasUrl, params) {
-    const url = new URL(gasUrl);
-    for (const [k, v] of Object.entries(params)) {
-      url.searchParams.set(k, String(v));
-    }
-    return url.toString();
-  }
-
-  async function testConnection(overrideConfig) {
-    const rawCfg = overrideConfig || store.getConfig();
-    const validated = validateConfigInput(rawCfg);
-    if (!validated.ok) {
-      return validated;
-    }
+  async function connectAndInit({ prompt = '', forceCreate = false } = {}) {
     if (!isOnline()) {
-      return { ok: false, error: 'OFFLINE', message: '目前處於離線狀態，無法測試連線' };
+      return { ok: false, offline: true, message: '目前處於離線狀態，請連線後再連結 Google 帳號' };
     }
 
-    const url = buildGetUrl(validated.config.gasUrl, {
-      action: 'ping',
-      token: validated.config.token,
-    });
-    const data = await fetchJsonWithTimeout(url, { method: 'GET', redirect: 'follow' });
-    if (!data.ok) {
-      if (data.offline) {
-        return { ok: false, error: 'NETWORK_ERROR', message: '無法連線至 GAS Web App，請檢查網址與部署權限' };
-      }
-      return {
-        ok: false,
-        error: data.error || 'PING_FAILED',
-        message: data.message || '連線驗證失敗',
-      };
+    let email = store.getConfig().accountEmail || '';
+    if (auth && (prompt || !auth.hasValidToken())) {
+      const authRes = await auth.requestAccessToken({
+        prompt,
+        loginHint: email,
+      });
+      if (!authRes.ok) return authRes;
+      if (authRes.email) email = authRes.email;
     }
+
+    const existingId = forceCreate ? '' : getSpreadsheetId();
+    const sheetRes = await client.findOrCreateSpreadsheet(existingId);
+    if (!sheetRes.ok) return sheetRes;
+
+    store.saveConfig({
+      spreadsheetId: sheetRes.spreadsheetId,
+      spreadsheetTitle: sheetRes.title || '',
+      accountEmail: email,
+    });
+
     return {
       ok: true,
-      sheetName: data.sheetName || 'Transactions',
-      serverTime: data.serverTime || '',
+      spreadsheetId: sheetRes.spreadsheetId,
+      title: sheetRes.title,
+      url: sheetRes.url,
+      created: Boolean(sheetRes.created),
+      addedSheets: sheetRes.addedSheets || [],
+      addedColumns: sheetRes.addedColumns || {},
     };
   }
 
-  async function postGasWithToken(payload) {
-    const { gasUrl, token } = store.getConfig();
-    return fetchJsonWithTimeout(
-      gasUrl,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        redirect: 'follow',
-        body: JSON.stringify({ ...payload, token }),
-      },
-      { timeoutMs: effectiveWriteTimeoutMs },
-    );
-  }
-
-  async function flushCreateBatch(creates) {
-    if (creates.length === 0) return { ok: true, syncedCount: 0 };
-    let totalSynced = 0;
-    for (let i = 0; i < creates.length; i += MAX_CREATE_BATCH_SIZE) {
-      const chunk = creates.slice(i, i + MAX_CREATE_BATCH_SIZE);
-      const sentIds = chunk.map((item) => item.id);
-      const sentById = new Map(chunk.map((item) => [item.id, item]));
-      const cleanChunk = chunk.map((item) => toCleanTxPayload(item, { includeCreatedAt: true }));
-      if (typeof store.markQueueInFlight === 'function') {
-        store.markQueueInFlight(sentIds);
-      }
-      const data = await postGasWithToken({ transactions: cleanChunk });
-      if (!data.ok) {
-        if (data.offline) {
-          return {
-            ok: false,
-            offline: true,
-            retryable: true,
-            timedOut: Boolean(data.timedOut),
-            message: data.message || '目前離線或網路逾時，將於連線恢復後自動補傳',
-            syncedCount: totalSynced,
-          };
-        }
-        const reason = data.message || '同步遭伺服器拒絕';
-        if (NON_RETRYABLE_ERRORS.has(data.error)) {
-          store.markFailed(sentIds, reason);
-        }
-        return {
-          ok: false,
-          error: data.error || 'SYNC_REJECTED',
-          retryable: Boolean(data.retryable || isRetryableServerError(data.error, data.status)),
-          message: reason,
-          syncedCount: totalSynced,
-        };
-      }
-
-      const hasAckArrays =
-        Array.isArray(data.insertedIds) || Array.isArray(data.duplicateIds);
-      const insertedSet = new Set(Array.isArray(data.insertedIds) ? data.insertedIds : []);
-      const duplicateSet = new Set(Array.isArray(data.duplicateIds) ? data.duplicateIds : []);
-      const ackIds = hasAckArrays
-        ? [
-            ...(Array.isArray(data.insertedIds) ? data.insertedIds : []),
-            ...(Array.isArray(data.duplicateIds) ? data.duplicateIds : []),
-          ]
-        : sentIds;
-      const ackEntries = ackIds
-        .filter((id) => sentById.has(id))
-        .map((id) => {
-          const item = sentById.get(id);
-          return {
-            id,
-            expectedRev: item._rev,
-            expectedOp: QUEUE_OP.create,
-            promotedFromDuplicate: hasAckArrays && duplicateSet.has(id) && !insertedSet.has(id),
-          };
-        });
-      store.markSynced(ackEntries);
-      totalSynced += ackEntries.length;
+  async function syncSchema() {
+    if (!isOnline()) {
+      return { ok: false, offline: true, message: '目前處於離線狀態，無法同步欄位結構' };
     }
-    return { ok: true, syncedCount: totalSynced };
-  }
-
-  async function flushMutationBatch(updates, deletes) {
-    const total = updates.length + deletes.length;
-    if (total === 0) return { ok: true, syncedCount: 0 };
-    if (total === 1) {
-      return flushSingleMutation(updates[0] || deletes[0]);
+    const spreadsheetId = getSpreadsheetId();
+    if (!spreadsheetId) {
+      return { ok: false, unconfigured: true, message: '尚未連結 Google 試算表' };
     }
-
-    const chunks = [];
-    let uIdx = 0;
-    let dIdx = 0;
-    while (uIdx < updates.length || dIdx < deletes.length) {
-      const chunk = [];
-      while (uIdx < updates.length && chunk.length < MAX_MUTATION_BATCH_SIZE) {
-        chunk.push({ kind: 'update', item: updates[uIdx] });
-        uIdx += 1;
-      }
-      let delInChunk = 0;
-      while (
-        dIdx < deletes.length &&
-        chunk.length < MAX_MUTATION_BATCH_SIZE &&
-        delInChunk < MAX_DELETE_BATCH_SIZE
-      ) {
-        chunk.push({ kind: 'delete', item: deletes[dIdx] });
-        dIdx += 1;
-        delInChunk += 1;
-      }
-      if (chunk.length > 0) chunks.push(chunk);
-    }
-
-    let totalSynced = 0;
-    let firstFailure = null;
-    let useSingleFallback = false;
-
-    for (const chunk of chunks) {
-      if (useSingleFallback) {
-        for (const entry of chunk) {
-          const stepRes = await flushSingleMutation(entry.item);
-          totalSynced += stepRes.syncedCount || 0;
-          if (!stepRes.ok) {
-            if (stepRes.offline) return { ...stepRes, syncedCount: totalSynced };
-            if (!firstFailure) firstFailure = stepRes;
-          }
-        }
-        continue;
-      }
-
-      const chunkUpdates = chunk
-        .filter((entry) => entry.kind === 'update')
-        .map(({ item }) => toCleanTxPayload(item));
-      const chunkDeleteIds = chunk
-        .filter((entry) => entry.kind === 'delete')
-        .map(({ item }) => item.id);
-      const chunkIds = chunk.map(({ item }) => item.id);
-      const entryById = new Map(chunk.map((entry) => [entry.item.id, entry]));
-
-      if (typeof store.markQueueInFlight === 'function') {
-        store.markQueueInFlight(chunkIds);
-      }
-
-      const data = await postGasWithToken({
-        action: 'batchMutations',
-        updates: chunkUpdates,
-        deleteIds: chunkDeleteIds,
-      });
-      if (!data.ok) {
-        if (data.offline) {
-          return {
-            ok: false,
-            offline: true,
-            retryable: true,
-            timedOut: Boolean(data.timedOut),
-            message: data.message || '目前離線或網路逾時，將於連線恢復後自動補傳',
-            syncedCount: totalSynced,
-          };
-        }
-        const reason = data.message || '同步遭伺服器拒絕';
-        if (NON_RETRYABLE_ERRORS.has(data.error)) {
-          store.markFailed(chunkIds, reason);
-        }
-        return {
-          ok: false,
-          error: data.error || 'SYNC_REJECTED',
-          retryable: Boolean(data.retryable || isRetryableServerError(data.error, data.status)),
-          message: reason,
-          syncedCount: totalSynced,
-        };
-      }
-
-      // 舊版 GAS 尚未支援 batchMutations 時，自動降級為逐筆 update / delete 相容處理並記住狀態
-      if (data.action !== 'batchMutations') {
-        useSingleFallback = true;
-        for (const entry of chunk) {
-          const stepRes = await flushSingleMutation(entry.item);
-          totalSynced += stepRes.syncedCount || 0;
-          if (!stepRes.ok) {
-            if (stepRes.offline) return { ...stepRes, syncedCount: totalSynced };
-            if (!firstFailure) firstFailure = stepRes;
-          }
-        }
-        continue;
-      }
-
-      const syncedIds = [
-        ...(Array.isArray(data.updatedIds) ? data.updatedIds : []),
-        ...(Array.isArray(data.deletedIds) ? data.deletedIds : []),
-        ...(Array.isArray(data.notFoundDeleteIds) ? data.notFoundDeleteIds : []),
-      ];
-      if (syncedIds.length > 0) {
-        const ackEntries = syncedIds
-          .filter((id) => entryById.has(id))
-          .map((id) => {
-            const { item } = entryById.get(id);
-            return { id, expectedRev: item._rev, expectedOp: item.op };
-          });
-        store.markSynced(ackEntries);
-        totalSynced += ackEntries.length;
-      }
-
-      const missingUpdateIds = Array.isArray(data.notFoundUpdateIds)
-        ? data.notFoundUpdateIds
-        : [];
-      if (missingUpdateIds.length > 0) {
-        store.markFailed(missingUpdateIds, '試算表中找不到該筆紀錄');
-        if (!firstFailure) {
-          firstFailure = {
-            ok: false,
-            error: 'NOT_FOUND',
-            message: '部分修改紀錄在試算表中找不到',
-          };
-        }
-      }
-      const invalidIds = Array.isArray(data.invalidIds) ? data.invalidIds : [];
-      if (invalidIds.length > 0) {
-        store.markFailed(invalidIds, '更新資料格式無效');
-        if (!firstFailure) {
-          firstFailure = {
-            ok: false,
-            error: 'INVALID_TRANSACTION',
-            message: '部分修改紀錄格式無效',
-          };
-        }
-      }
-    }
-
-    if (firstFailure) {
-      return { ...firstFailure, syncedCount: totalSynced };
-    }
-    return { ok: true, syncedCount: totalSynced };
-  }
-
-  async function flushSingleMutation(item) {
-    const action = item.op;
-    const payload =
-      action === QUEUE_OP.update
-        ? { action: 'update', transaction: toCleanTxPayload(item) }
-        : { action: 'delete', id: item.id };
-
-    if (typeof store.markQueueInFlight === 'function') {
-      store.markQueueInFlight([item.id]);
-    }
-    const ackEntry = [{ id: item.id, expectedRev: item._rev, expectedOp: item.op }];
-
-    const data = await postGasWithToken(payload);
-    if (!data.ok) {
-      if (data.offline) {
-        return {
-          ok: false,
-          offline: true,
-          retryable: true,
-          timedOut: Boolean(data.timedOut),
-          message: data.message || '目前離線或網路逾時，將於連線恢復後自動補傳',
-          syncedCount: 0,
-        };
-      }
-      if (action === QUEUE_OP.delete && data.error === 'NOT_FOUND') {
-        store.markSynced(ackEntry);
-        return { ok: true, syncedCount: 1 };
-      }
-      const reason = data.message || '同步遭伺服器拒絕';
-      const nonRetryable =
-        NON_RETRYABLE_ERRORS.has(data.error) ||
-        (action === QUEUE_OP.update && data.error === 'NOT_FOUND');
-      if (nonRetryable) {
-        store.markFailed([item.id], reason);
-      }
+    if (!hasValidToken()) {
       return {
         ok: false,
-        error: data.error || 'SYNC_REJECTED',
-        retryable: Boolean(data.retryable || isRetryableServerError(data.error, data.status)),
-        message: reason,
-        syncedCount: 0,
+        error: 'UNAUTHORIZED',
+        needsReauth: true,
+        message: 'Google 授權已過期，請重新連結 Google 帳號',
       };
     }
-
-    if (data.action !== action) {
-      const msg = '雲端 GAS 程式尚未更新，請先更新 Code.gs 並重新部署新版本';
-      store.markFailed([item.id], msg);
-      return { ok: false, error: 'OUTDATED_GAS', message: msg, syncedCount: 0 };
+    const res = await client.ensureSchema(spreadsheetId);
+    if (!res.ok) return res;
+    if (res.title && res.title !== store.getConfig().spreadsheetTitle) {
+      store.saveConfig({ spreadsheetTitle: res.title });
     }
-
-    store.markSynced(ackEntry);
-    return { ok: true, syncedCount: 1 };
+    return res;
   }
 
-  async function syncSettings() {
-    if (!isOnline() || !store.hasValidConfig()) {
-      return { ok: false, skipped: true };
-    }
+  async function testConnection() {
+    return syncSchema();
+  }
+
+  async function flushSettingsOnSnapshot(spreadsheetId, snapshot) {
     const catalogs = store.getCatalogs();
-    const sentUpdatedAt = catalogs.updatedAt || '';
+    if (!catalogs.dirty) return { ok: true, skipped: true };
+
+    const settingsTitle = SHEET_SCHEMA.settings.title;
+    const settingsHeaders = snapshot.headers[settingsTitle] || [];
+    const settingsMap = snapshot.settingsMap || {};
+    const cloudMeta = parseJsonSetting(settingsMap.meta?.value, {});
+    const cloudUpdatedAt =
+      typeof cloudMeta?.updatedAt === 'string' && cloudMeta.updatedAt
+        ? cloudMeta.updatedAt
+        : settingsMap.meta?.updatedAt || '';
     const baseUpdatedAt = catalogs.syncedUpdatedAt || '';
-    const data = await postGasWithToken({
-      action: 'saveSettings',
-      baseUpdatedAt,
-      catalogs: {
-        ledgers: catalogs.ledgers,
-        legacyLedger: catalogs.legacyLedger,
-        expenseCategories: catalogs.expenseCategories,
-        incomeCategories: catalogs.incomeCategories,
-        paymentMethods: catalogs.paymentMethods,
-        merchants: catalogs.merchants,
-        hiddenMerchants: catalogs.hiddenMerchants,
-        merchantNotes: catalogs.merchantNotes,
-        hiddenMerchantNotes: catalogs.hiddenMerchantNotes,
-        recurringRules: catalogs.recurringRules,
-        skippedRecurringIds: catalogs.skippedRecurringIds,
-        budgets: catalogs.budgets,
-        quickTemplates: catalogs.quickTemplates,
-        categoryVisuals: catalogs.categoryVisuals,
-        updatedAt: sentUpdatedAt || new Date().toISOString(),
-      },
-    });
-    if (!data.ok) {
-      if (data.offline) {
-        return { ok: false, offline: true, retryable: true };
-      }
-      if (data.error === 'SETTINGS_CONFLICT') {
-        if (data.catalogs) {
-          store.applyRemoteCatalogs(data.catalogs, { force: true });
-        }
+
+    if (cloudUpdatedAt && baseUpdatedAt && cloudUpdatedAt > baseUpdatedAt) {
+      const cloudCatalogs = parseSettingsMapToCatalogs(settingsMap);
+      store.applyRemoteCatalogs(cloudCatalogs, { force: true });
+      return {
+        ok: true,
+        conflictResolved: true,
+        message: '偵測到其他裝置更新設定，已自動載入最新雲端設定',
+      };
+    }
+
+    const nextUpdatedAt = new Date(clock()).toISOString();
+    const entries = buildSettingsEntries(catalogs, nextUpdatedAt);
+    for (const entry of entries) {
+      if (String(entry.value ?? '').length > MAX_SETTINGS_CELL_CHARS) {
         return {
           ok: false,
-          error: 'SETTINGS_CONFLICT',
-          conflictResolved: true,
-          retryable: false,
-          message: '偵測到另一裝置有較新設定，已載入最新版本',
+          error: 'SETTINGS_CELL_LIMIT',
+          message: `設定項目「${entry.key}」超過 Google Sheets 單格上限（50,000 字元）`,
         };
       }
-      return {
-        ok: false,
-        error: data.error || 'SETTINGS_SYNC_FAILED',
-        retryable: Boolean(data.retryable || isRetryableServerError(data.error, data.status)),
-        message: data.message,
-      };
     }
-    if (data.action !== 'saveSettings') {
-      return {
-        ok: false,
-        error: 'OUTDATED_GAS',
-        message: '雲端 GAS 程式尚未更新，請先更新 Code.gs 並重新部署新版本',
-      };
-    }
-    store.markCatalogsClean(data.updatedAt || sentUpdatedAt, sentUpdatedAt);
-    return { ok: true, updatedAt: data.updatedAt || sentUpdatedAt };
+
+    const writeRes = await client.upsertSettingsRows(
+      spreadsheetId,
+      entries,
+      settingsHeaders,
+      settingsMap,
+    );
+    if (!writeRes.ok) return writeRes;
+    store.markCatalogsClean(nextUpdatedAt);
+    return { ok: true, updatedAt: nextUpdatedAt };
   }
 
-  async function syncPendingRenames() {
+  async function runSingleSyncPass() {
+    if (!isOnline()) {
+      return { ok: false, offline: true, syncedCount: 0, failedCount: 0, message: '離線快取中' };
+    }
+    const spreadsheetId = getSpreadsheetId();
+    if (!store.hasValidConfig() || !spreadsheetId) {
+      return {
+        ok: false,
+        unconfigured: true,
+        syncedCount: 0,
+        failedCount: 0,
+        message: '尚未連結 Google 試算表',
+      };
+    }
+    if (!hasValidToken()) {
+      return {
+        ok: false,
+        error: 'UNAUTHORIZED',
+        needsReauth: true,
+        syncedCount: 0,
+        failedCount: 0,
+        message: 'Google 授權已過期，請重新連結 Google 帳號',
+      };
+    }
+
+    const queue = store.getQueue();
     const renames = store.getPendingRenames().filter((r) => r.status !== 'failed');
-    if (renames.length === 0) return { ok: true, skipped: true };
-    for (const item of renames) {
-      const data = await postGasWithToken({
-        action: 'bulkRename',
-        kind: item.kind,
-        oldName: item.oldName,
-        newName: item.newName,
-      });
-      if (!data.ok) {
-        if (data.offline) {
-          return {
-            ok: false,
-            offline: true,
-            retryable: true,
-            message: '目前離線或網路逾時，將於連線恢復後同步更名',
-          };
-        }
-        const retryable = Boolean(data.retryable || isRetryableServerError(data.error, data.status));
-        const msg = data.message || '歷史明細更名同步失敗';
-        if (!retryable && typeof store.markPendingRenameFailed === 'function') {
-          store.markPendingRenameFailed(item.id, msg);
-        }
-        return {
-          ok: false,
-          error: data.error || 'RENAME_SYNC_FAILED',
-          retryable,
-          message: msg,
-        };
-      }
-      if (data.action !== 'bulkRename') {
-        const msg = '雲端 GAS 程式尚未更新，請先更新 Code.gs 並重新部署新版本';
-        if (typeof store.markPendingRenameFailed === 'function') {
-          store.markPendingRenameFailed(item.id, msg);
-        }
-        return {
-          ok: false,
-          error: 'OUTDATED_GAS',
-          retryable: false,
-          message: msg,
-        };
-      }
-      store.removePendingRename(item.id);
-    }
-    return { ok: true };
-  }
+    const catalogsDirty = Boolean(store.getCatalogs().dirty);
+    const hasPendingQueue = queue.some((item) => isReadyPending(item));
 
-  function withCrossTabSyncLock(fn) {
-    if (
-      typeof navigator !== 'undefined' &&
-      navigator.locks &&
-      typeof navigator.locks.request === 'function'
-    ) {
-      return navigator.locks.request(
-        'sheetflow-sync-lock',
-        { ifAvailable: true },
-        async (lock) => {
-          if (!lock) {
-            return { ok: true, skipped: true, lockedByOtherTab: true, syncedCount: 0 };
+    if (!hasPendingQueue && renames.length === 0 && !catalogsDirty) {
+      return { ok: true, skipped: true, syncedCount: 0, failedCount: 0 };
+    }
+
+    const snapshot = await client.readAllSheets(spreadsheetId);
+    if (!snapshot.ok) {
+      return { ...snapshot, syncedCount: 0, failedCount: 0 };
+    }
+
+    const txTitle = SHEET_SCHEMA.transactions.title;
+    const txHeaders = snapshot.headers[txTitle] || [];
+    const txSheetId = snapshot.sheetIds[txTitle];
+    const txRowMetaById = snapshot.txRowMetaById;
+    const syncedAtIso = new Date(clock()).toISOString();
+
+    let syncedCount = 0;
+    let failedCount = 0;
+    let conflictResolved = false;
+    let message = '';
+
+    // 1. Apply pendingRenames directly to matching sheet rows
+    if (renames.length > 0) {
+      const validRenames = [];
+      for (const r of renames) {
+        const validKind = [
+          'ledgers',
+          'ledger',
+          'expenseCategories',
+          'incomeCategories',
+          'category',
+          'paymentMethods',
+          'paymentMethod',
+          'merchants',
+          'merchant',
+        ].includes(r?.kind);
+        const fromVal = String(r?.oldName ?? r?.from ?? '').trim();
+        const toVal = String(r?.newName ?? r?.to ?? '').trim();
+        if (!validKind || !fromVal || !toVal || fromVal === toVal) {
+          store.markPendingRenameFailed(r.id, '無效的更名規則');
+          continue;
+        }
+        validRenames.push(r);
+      }
+
+      if (validRenames.length > 0) {
+        const pendingUpdatesById = new Map();
+        for (const tx of snapshot.transactions) {
+          let current = tx;
+          let changed = false;
+          for (const r of validRenames) {
+            const next = applyRenameToTxRecord(current, r);
+            if (next) {
+              current = next;
+              changed = true;
+            }
           }
-          return fn();
-        },
-      );
+          if (changed) {
+            pendingUpdatesById.set(tx.id, current);
+          }
+        }
+        let renameFailed = false;
+        if (pendingUpdatesById.size > 0) {
+          const updates = [];
+          for (const [id, record] of pendingUpdatesById.entries()) {
+            const meta = txRowMetaById.get(id);
+            if (!meta) continue;
+            updates.push({
+              rowNumber: meta.rowNumber,
+              record: { ...record, syncedAt: syncedAtIso },
+              existingRowValues: meta.rawRow,
+            });
+          }
+          for (let i = 0; i < updates.length; i += MAX_MUTATION_BATCH_SIZE) {
+            const batch = updates.slice(i, i + MAX_MUTATION_BATCH_SIZE);
+            const updRes = await client.updateTransactionRows(spreadsheetId, batch, txHeaders);
+            if (!updRes.ok) {
+              if (!updRes.retryable && !updRes.offline && !updRes.needsReauth && !updRes.sheetMissing) {
+                for (const r of validRenames) {
+                  store.markPendingRenameFailed(r.id, updRes.message || '批次更名失敗');
+                }
+                renameFailed = true;
+                break;
+              }
+              return { ...updRes, syncedCount, failedCount };
+            }
+          }
+        }
+        if (!renameFailed) {
+          for (const r of validRenames) {
+            store.removePendingRename(r.id);
+          }
+        }
+      }
     }
-    return fn();
+
+    // 2. Flush queue in order: create -> update -> delete
+    const currentQueue = store.getQueue().filter((item) => isReadyPending(item));
+    const creates = currentQueue.filter((item) => item.op === QUEUE_OP.create);
+    const updates = currentQueue.filter((item) => item.op === QUEUE_OP.update);
+    const deletes = currentQueue.filter((item) => item.op === QUEUE_OP.delete);
+
+    // 2a. Creates
+    for (let i = 0; i < creates.length; i += MAX_CREATE_BATCH_SIZE) {
+      const batch = creates.slice(i, i + MAX_CREATE_BATCH_SIZE);
+      const revMap = new Map(batch.map((item) => [item.id, item._rev || 0]));
+      store.markQueueInFlight(batch.map((item) => item.id));
+
+      const toAppend = [];
+      const alreadyExists = [];
+      for (const item of batch) {
+        if (txRowMetaById.has(item.id)) {
+          alreadyExists.push(item.id);
+        } else {
+          toAppend.push(toCleanSheetRecord(item, syncedAtIso));
+        }
+      }
+
+      if (toAppend.length > 0) {
+        const appRes = await client.appendTransactions(spreadsheetId, toAppend, txHeaders);
+        if (!appRes.ok) {
+          return { ...appRes, syncedCount, failedCount };
+        }
+      }
+
+      const syncedIds = batch.map((item) => item.id);
+      const dupSet = new Set(alreadyExists);
+      store.markSynced(
+        batch.map((item) => ({
+          id: item.id,
+          expectedRev: revMap.get(item.id),
+          expectedOp: QUEUE_OP.create,
+          promotedFromDuplicate: dupSet.has(item.id),
+        })),
+      );
+      syncedCount += syncedIds.length;
+    }
+
+    // 2b. Updates
+    for (let i = 0; i < updates.length; i += MAX_MUTATION_BATCH_SIZE) {
+      const batch = updates.slice(i, i + MAX_MUTATION_BATCH_SIZE);
+      const revMap = new Map(batch.map((item) => [item.id, item._rev || 0]));
+      store.markQueueInFlight(batch.map((item) => item.id));
+
+      const sheetUpdates = [];
+      const foundIds = [];
+      for (const item of batch) {
+        const meta = txRowMetaById.get(item.id);
+        if (!meta) {
+          store.markFailed([item.id], '找不到雲端紀錄（可能已在試算表被刪除）');
+          failedCount += 1;
+          continue;
+        }
+        sheetUpdates.push({
+          rowNumber: meta.rowNumber,
+          record: toCleanSheetRecord(item, syncedAtIso),
+          existingRowValues: meta.rawRow,
+        });
+        foundIds.push(item.id);
+      }
+
+      if (sheetUpdates.length > 0) {
+        const updRes = await client.updateTransactionRows(spreadsheetId, sheetUpdates, txHeaders);
+        if (!updRes.ok) {
+          return { ...updRes, syncedCount, failedCount };
+        }
+        store.markSynced(
+          foundIds.map((id) => ({
+            id,
+            expectedRev: revMap.get(id),
+            expectedOp: QUEUE_OP.update,
+          })),
+        );
+        syncedCount += foundIds.length;
+      }
+    }
+
+    // 2c. Deletes (sort descending BEFORE slicing so earlier delete batches never shift later row numbers)
+    const sortedDeletes = deletes.slice().sort((a, b) => {
+      const rowA = txRowMetaById.get(a.id)?.rowNumber || 0;
+      const rowB = txRowMetaById.get(b.id)?.rowNumber || 0;
+      return rowB - rowA;
+    });
+    for (let i = 0; i < sortedDeletes.length; i += MAX_DELETE_BATCH_SIZE) {
+      const batch = sortedDeletes.slice(i, i + MAX_DELETE_BATCH_SIZE);
+      const revMap = new Map(batch.map((item) => [item.id, item._rev || 0]));
+      store.markQueueInFlight(batch.map((item) => item.id));
+
+      const rowsToDelete = [];
+      for (const item of batch) {
+        const meta = txRowMetaById.get(item.id);
+        if (meta) rowsToDelete.push(meta.rowNumber);
+      }
+
+      if (rowsToDelete.length > 0 && txSheetId !== undefined) {
+        const delRes = await client.deleteTransactionRows(spreadsheetId, txSheetId, rowsToDelete);
+        if (!delRes.ok) {
+          return { ...delRes, syncedCount, failedCount };
+        }
+      }
+
+      const deletedIds = batch.map((item) => item.id);
+      store.markSynced(
+        deletedIds.map((id) => ({
+          id,
+          expectedRev: revMap.get(id),
+          expectedOp: QUEUE_OP.delete,
+        })),
+      );
+      syncedCount += deletedIds.length;
+    }
+
+    // 3. Flush Settings (CAS check)
+    if (catalogsDirty) {
+      const setRes = await flushSettingsOnSnapshot(spreadsheetId, snapshot);
+      if (!setRes.ok) {
+        return { ...setRes, syncedCount, failedCount };
+      }
+      if (setRes.conflictResolved) {
+        conflictResolved = true;
+        message = setRes.message || '';
+      }
+    }
+
+    return {
+      ok: true,
+      syncedCount,
+      failedCount,
+      conflictResolved,
+      message,
+    };
   }
 
-  function syncPending() {
+  async function syncPending() {
     if (inflightSync) {
       followUpRequested = true;
       return inflightSync;
     }
+    if (!acquireCrossTabLock()) {
+      return { ok: true, skipped: true, lockedByOtherTab: true, syncedCount: 0, failedCount: 0 };
+    }
 
-    inflightSync = withCrossTabSyncLock(async () => {
-      let totalSyncedCount = 0;
-      let anySkipped = true;
+    inflightSync = (async () => {
+      try {
+        let totalSynced = 0;
+        let totalFailed = 0;
+        let lastRes = { ok: true, skipped: true, syncedCount: 0, failedCount: 0 };
+        let conflictResolved = false;
+        let conflictMessage = '';
 
-      for (let pass = 0; pass < MAX_FOLLOWUP_PASSES; pass += 1) {
+        for (let pass = 0; pass < MAX_FOLLOWUP_PASSES; pass += 1) {
+          followUpRequested = false;
+          const res = await runSingleSyncPass();
+          totalSynced += Number(res.syncedCount) || 0;
+          totalFailed += Number(res.failedCount) || 0;
+          if (res.conflictResolved) {
+            conflictResolved = true;
+            conflictMessage = res.message || conflictMessage;
+          }
+          lastRes = res;
+          if (!res.ok) break;
+          if (!followUpRequested) break;
+        }
+
+        return {
+          ...lastRes,
+          syncedCount: totalSynced,
+          failedCount: totalFailed,
+          conflictResolved,
+          ...(conflictMessage ? { message: conflictMessage } : {}),
+        };
+      } finally {
+        inflightSync = null;
         followUpRequested = false;
-        const pending = store.getQueue().filter(isReadyPending);
-        const activeRenames = store.getPendingRenames().filter((r) => r.status !== 'failed');
-        const catalogsDirty = store.getCatalogs().dirty;
-        if (pending.length === 0 && activeRenames.length === 0 && !catalogsDirty) {
-          if (pass === 0) return { ok: true, syncedCount: 0, skipped: true };
-          break;
-        }
-        anySkipped = false;
-        if (!isOnline()) {
-          return {
-            ok: false,
-            offline: true,
-            retryable: true,
-            skipped: pass === 0,
-            syncedCount: totalSyncedCount,
-            message: '目前離線，已暫存待同步佇列',
-          };
-        }
-        if (!store.hasValidConfig()) {
-          return {
-            ok: false,
-            unconfigured: true,
-            skipped: pass === 0,
-            syncedCount: totalSyncedCount,
-            message: '尚未設定連線資訊，已暫存待同步佇列',
-          };
-        }
-
-        const creates = pending.filter((item) => item.op === QUEUE_OP.create);
-        const updates = pending.filter((item) => item.op === QUEUE_OP.update);
-        const deletes = pending.filter((item) => item.op === QUEUE_OP.delete);
-
-        let syncedCount = 0;
-        let firstFailure = null;
-
-        // 先於 create/update 補傳既有的批次更名，避免更名後再以舊名稱記的新交易被誤改
-        if (store.getPendingRenames().some((r) => r.status !== 'failed')) {
-          const renameRes = await syncPendingRenames();
-          if (!renameRes.ok && !renameRes.skipped) {
-            if (renameRes.offline) {
-              return { ...renameRes, syncedCount: totalSyncedCount + syncedCount };
-            }
-            if (!firstFailure) firstFailure = renameRes;
-          }
-        }
-
-        const createRes = await flushCreateBatch(creates);
-        syncedCount += createRes.syncedCount || 0;
-        if (!createRes.ok) {
-          if (createRes.offline) {
-            return { ...createRes, syncedCount: totalSyncedCount + syncedCount };
-          }
-          if (!firstFailure) firstFailure = createRes;
-        }
-
-        const mutRes = await flushMutationBatch(updates, deletes);
-        syncedCount += mutRes.syncedCount || 0;
-        if (!mutRes.ok) {
-          if (mutRes.offline) {
-            return { ...mutRes, syncedCount: totalSyncedCount + syncedCount };
-          }
-          if (!firstFailure) firstFailure = mutRes;
-        }
-
-        // 交易上傳期間若有併發新增的更名請求，補送剩餘未失敗之 pendingRenames
-        if (!firstFailure && store.getPendingRenames().some((r) => r.status !== 'failed')) {
-          const trailingRenameRes = await syncPendingRenames();
-          if (!trailingRenameRes.ok && !trailingRenameRes.skipped) {
-            if (trailingRenameRes.offline) {
-              return { ...trailingRenameRes, syncedCount: totalSyncedCount + syncedCount };
-            }
-            firstFailure = trailingRenameRes;
-          }
-        }
-
-        if (
-          store.getCatalogs().dirty &&
-          store.getPendingRenames().every((r) => r.status === 'failed')
-        ) {
-          const settingsRes = await syncSettings();
-          if (!settingsRes.ok && !settingsRes.skipped) {
-            if (settingsRes.offline) {
-              return { ...settingsRes, syncedCount: totalSyncedCount + syncedCount };
-            }
-            if (!firstFailure) firstFailure = settingsRes;
-          }
-        }
-
-        totalSyncedCount += syncedCount;
-
-        if (firstFailure) {
-          return {
-            ok: false,
-            error: firstFailure.error,
-            retryable: Boolean(firstFailure.retryable),
-            conflictResolved: Boolean(firstFailure.conflictResolved),
-            message: firstFailure.message,
-            syncedCount: totalSyncedCount,
-          };
-        }
-
-        const hasMorePending =
-          store.getQueue().some(isReadyPending) ||
-          store.getPendingRenames().some((r) => r.status !== 'failed') ||
-          store.getCatalogs().dirty;
-        if (!hasMorePending) {
-          break;
-        }
-        if (!followUpRequested && pass >= MAX_FOLLOWUP_PASSES - 1) {
-          break;
-        }
+        releaseCrossTabLock();
       }
+    })();
 
-      return anySkipped
-        ? { ok: true, syncedCount: 0, skipped: true }
-        : { ok: true, syncedCount: totalSyncedCount };
-    });
-
-    inflightSync.finally(() => {
-      inflightSync = null;
-    });
     return inflightSync;
   }
 
-  async function refreshPeriod({ action, paramName, periodKey, getView, applyRows }) {
-    if (!isOnline()) {
-      return {
-        ok: false,
-        offline: true,
-        message: '目前離線，顯示本機快取資料',
-        view: getView(periodKey),
-      };
+  async function syncSettings() {
+    if (!isOnline()) return { ok: false, offline: true, message: '目前離線' };
+    const spreadsheetId = getSpreadsheetId();
+    if (!store.hasValidConfig() || !spreadsheetId) {
+      return { ok: false, unconfigured: true, message: '尚未連結 Google 試算表' };
     }
-    if (!store.hasValidConfig()) {
+    if (!hasValidToken()) {
+      return { ok: false, error: 'UNAUTHORIZED', needsReauth: true, message: 'Google 授權已過期' };
+    }
+    const snapshot = await client.readAllSheets(spreadsheetId);
+    if (!snapshot.ok) return snapshot;
+    return flushSettingsOnSnapshot(spreadsheetId, snapshot);
+  }
+
+  async function fetchRemoteVersion() {
+    if (!isOnline()) return { ok: false, offline: true };
+    const spreadsheetId = getSpreadsheetId();
+    if (!store.hasValidConfig() || !spreadsheetId) {
+      return { ok: false, unconfigured: true };
+    }
+    if (!hasValidToken()) {
+      return { ok: false, error: 'UNAUTHORIZED', needsReauth: true };
+    }
+    const meta = await client.getSpreadsheetDriveMeta(spreadsheetId);
+    if (meta.ok) {
+      return { ok: true, txVer: meta.modifiedTime || '' };
+    }
+    // User-pasted legacy spreadsheetId may not be visible to drive.file;
+    // gracefully fall back to Sheets API (which is authoritative for 404).
+    if (meta.sheetMissing || meta.status === 404) {
+      return { ok: true, txVer: '', fallbackPull: true };
+    }
+    return meta;
+  }
+
+  async function refreshAll() {
+    if (!isOnline()) {
+      return { ok: false, offline: true, message: '離線快取中，暫無法連線同步' };
+    }
+    const spreadsheetId = getSpreadsheetId();
+    if (!store.hasValidConfig() || !spreadsheetId) {
+      return { ok: false, unconfigured: true, message: '尚未連結 Google 試算表' };
+    }
+    if (!hasValidToken()) {
       return {
         ok: false,
-        unconfigured: true,
-        message: '尚未設定連線資訊，僅顯示本機資料',
-        view: getView(periodKey),
+        error: 'UNAUTHORIZED',
+        needsReauth: true,
+        message: 'Google 授權已過期，請重新連結 Google 帳號',
       };
     }
 
     const syncRes = await syncPending();
+    if (!syncRes.ok && (syncRes.needsReauth || syncRes.sheetMissing || syncRes.offline)) {
+      return syncRes;
+    }
 
-    const { gasUrl, token } = store.getConfig();
-    const url = buildGetUrl(gasUrl, { action, [paramName]: periodKey, token });
-    const reqTimeoutMs = action === 'listYear' ? effectiveWriteTimeoutMs : timeoutMs;
-    const data = await fetchJsonWithTimeout(
-      url,
-      { method: 'GET', redirect: 'follow' },
-      { timeoutMs: reqTimeoutMs },
-    );
-    if (!data.ok) {
-      if (data.offline) {
-        return {
-          ok: false,
-          offline: true,
-          retryable: true,
-          timedOut: Boolean(data.timedOut),
-          message: '網路連線失敗或逾時，顯示本機快取資料',
-          view: getView(periodKey),
-        };
-      }
-      const isOutdatedYear = action === 'listYear' && data.error === 'UNKNOWN_ACTION';
-      return {
-        ok: false,
-        error: isOutdatedYear ? 'OUTDATED_GAS' : data.error || 'LIST_FAILED',
-        retryable: Boolean(data.retryable || isRetryableServerError(data.error, data.status)),
-        message: isOutdatedYear
-          ? '雲端 GAS 尚未支援整年查詢（listYear），請重新部署 Code.gs；目前先顯示本機已快取月份。'
-          : data.message || '無法取得雲端明細',
-        view: getView(periodKey),
-      };
+    const snapshot = await client.readAllSheets(spreadsheetId);
+    if (!snapshot.ok) return snapshot;
+
+    store.applyRemoteAllTransactions(snapshot.transactions);
+    if (snapshot.title && snapshot.title !== store.getConfig().spreadsheetTitle) {
+      store.saveConfig({ spreadsheetTitle: snapshot.title });
     }
-    applyRows(periodKey, data.transactions);
-    if (data.catalogs) {
-      store.applyRemoteCatalogs(data.catalogs);
+
+    if (snapshot.settingsMap && Object.keys(snapshot.settingsMap).length > 0 && !store.getCatalogs().dirty) {
+      const cloudCatalogs = parseSettingsMapToCatalogs(snapshot.settingsMap);
+      store.applyRemoteCatalogs(cloudCatalogs);
     }
-    if (syncRes.conflictResolved) {
-      return {
-        ok: true,
-        conflictResolved: true,
-        txVer: typeof data.txVer === 'string' ? data.txVer : '',
-        message: syncRes.message || '偵測到另一裝置有較新設定，已載入最新版本',
-        view: getView(periodKey),
-      };
+
+    let txVer = '';
+    const meta = await client.getSpreadsheetDriveMeta(spreadsheetId);
+    if (meta.ok && meta.modifiedTime) {
+      txVer = meta.modifiedTime;
     }
-    if (
-      !syncRes.ok &&
-      !syncRes.skipped &&
-      [
-        'OUTDATED_GAS',
-        'INVALID_RENAME',
-        'RENAME_SYNC_FAILED',
-        'SETTINGS_SYNC_FAILED',
-        'SETTINGS_CELL_LIMIT',
-        'UNAUTHORIZED',
-      ].includes(syncRes.error)
-    ) {
-      return {
-        ok: false,
-        error: syncRes.error,
-        message: syncRes.message || '部分設定或歷史更名同步失敗',
-        view: getView(periodKey),
-      };
-    }
+
     return {
       ok: true,
-      txVer: typeof data.txVer === 'string' ? data.txVer : '',
-      view: getView(periodKey),
+      transactions: snapshot.transactions,
+      title: snapshot.title,
+      txVer,
+      conflictResolved: Boolean(syncRes.conflictResolved),
+      message: syncRes.conflictResolved ? syncRes.message : '',
     };
   }
 
-  async function refreshMonth(month) {
-    return refreshPeriod({
-      action: 'list',
-      paramName: 'month',
-      periodKey: month,
-      getView: store.getMonthView,
-      applyRows: store.applyRemoteMonth,
-    });
+  async function refreshMonth(_month) {
+    return refreshAll();
   }
 
-  async function refreshYear(year) {
-    return refreshPeriod({
-      action: 'listYear',
-      paramName: 'year',
-      periodKey: String(year || '').slice(0, 4),
-      getView: store.getYearView,
-      applyRows: store.applyRemoteYear,
-    });
-  }
-
-  async function fetchRemoteVersion() {
-    if (!isOnline() || !store.hasValidConfig()) {
-      return { ok: false, skipped: true };
-    }
-    const { gasUrl, token } = store.getConfig();
-    const url = buildGetUrl(gasUrl, { action: 'version', token });
-    const data = await fetchJsonWithTimeout(url, { method: 'GET', redirect: 'follow' });
-    if (!data.ok) {
-      if (data.offline) return { ok: false, offline: true };
-      const isOutdated = data.error === 'UNKNOWN_ACTION';
-      return {
-        ok: false,
-        error: isOutdated ? 'OUTDATED_GAS' : data.error || 'VERSION_FAILED',
-      };
-    }
-    return {
-      ok: true,
-      txVer: typeof data.txVer === 'string' ? data.txVer : '',
-      settingsVer: typeof data.settingsVer === 'string' ? data.settingsVer : '',
-    };
+  async function refreshYear(_year) {
+    return refreshAll();
   }
 
   async function checkLedgerUsage(ledgerName) {
     const clean = typeof ledgerName === 'string' ? ledgerName.trim() : '';
     if (!clean) return { ok: false, message: '缺少帳本名稱' };
-    if (!isOnline() || !store.hasValidConfig()) {
-      return { ok: false, skipped: true };
-    }
-    const { gasUrl, token } = store.getConfig();
-    const url = buildGetUrl(gasUrl, { action: 'ledgerUsage', ledger: clean, token });
-    const data = await fetchJsonWithTimeout(url, { method: 'GET', redirect: 'follow' });
-    if (!data.ok || data.action !== 'ledgerUsage') {
-      if (data.offline) {
-        return { ok: false, offline: true, message: '網路連線失敗，無法確認雲端帳本使用狀態' };
-      }
-      return {
-        ok: false,
-        error: data.error || 'LEDGER_USAGE_UNAVAILABLE',
-        message: data.message || '無法確認雲端帳本使用狀態',
-      };
-    }
-    return {
-      ok: true,
-      count: Math.max(0, Number(data.count) || 0),
-    };
+    const count =
+      typeof store.countLedgerTransactions === 'function'
+        ? store.countLedgerTransactions(clean)
+        : 0;
+    return { ok: true, count };
   }
 
-  async function searchCloud({ query = '', limit = 200, signal = null } = {}) {
+  async function searchCloud({ query = '', limit = 200 } = {}) {
     const cleanQuery = typeof query === 'string' ? query.trim().slice(0, 100) : '';
     if (!cleanQuery) {
       return { ok: true, query: '', transactions: [], totalMatched: 0, truncated: false };
     }
-    if (!isOnline()) {
-      return { ok: false, offline: true, message: '目前離線，僅顯示本機已快取紀錄' };
-    }
-    if (!store.hasValidConfig()) {
-      return { ok: false, unconfigured: true, message: '尚未設定連線資訊，僅顯示本機紀錄' };
-    }
     const safeLimit = Math.max(1, Math.min(300, Math.trunc(Number(limit) || 200)));
-    const { gasUrl, token } = store.getConfig();
-    const url = buildGetUrl(gasUrl, {
-      action: 'search',
-      q: cleanQuery,
-      limit: safeLimit,
-      token,
-    });
-    const data = await fetchJsonWithTimeout(
-      url,
-      { method: 'GET', redirect: 'follow' },
-      { signal },
-    );
-    if (data.aborted) {
-      return { ok: false, aborted: true };
-    }
-    if (!data.ok) {
-      if (data.offline) {
-        return { ok: false, offline: true, message: '雲端搜尋逾時或離線，目前顯示本機紀錄' };
-      }
-      const isOutdated = data.error === 'UNKNOWN_ACTION';
-      return {
-        ok: false,
-        error: isOutdated ? 'OUTDATED_GAS' : data.error || 'SEARCH_FAILED',
-        message: isOutdated
-          ? '雲端 GAS 尚未支援全域搜尋（search），請更新 Code.gs；目前先顯示本機紀錄。'
-          : data.message || '雲端搜尋失敗',
-      };
-    }
+    const result = store.searchLocalTransactions({ query: cleanQuery });
+    const list = Array.isArray(result?.transactions)
+      ? result.transactions
+      : Array.isArray(result)
+      ? result
+      : [];
+    const truncated = list.length > safeLimit;
     return {
       ok: true,
       query: cleanQuery,
-      transactions: Array.isArray(data.transactions) ? data.transactions : [],
-      totalMatched: Number(data.totalMatched) || 0,
-      truncated: Boolean(data.truncated),
+      transactions: truncated ? list.slice(0, safeLimit) : list,
+      totalMatched: list.length,
+      truncated,
     };
   }
 
   return {
+    connectAndInit,
+    syncSchema,
     testConnection,
     syncPending,
     syncSettings,
     checkLedgerUsage,
     fetchRemoteVersion,
+    refreshAll,
     refreshMonth,
     refreshYear,
     searchCloud,
   };
 }
-

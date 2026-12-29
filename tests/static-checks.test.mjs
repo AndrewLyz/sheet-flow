@@ -31,7 +31,11 @@ test('Slice 6: all deliverable files exist', () => {
     'sw.js',
     'icons/icon-192.png',
     'icons/icon-512.png',
-    'gas/Code.gs',
+    'src/config/sheetSchema.js',
+    'src/google-auth.js',
+    'src/sheets-client.js',
+    'privacy.html',
+    'docs/adr/0021-gis-oauth-sheets-api-direct-sync.md',
     'README.md',
   ];
   for (const relPath of required) {
@@ -84,7 +88,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.16.7.0'));
+  assert.ok(html.includes('SheetFlow v0.17.0.0'));
   assert.ok(html.includes('id="cal-yesterday-btn"'));
   assert.ok(html.includes('id="edit-save-more-btn"'));
   assert.ok(html.includes('id="budget-sync-future-btn"'));
@@ -410,63 +414,43 @@ test('Slice 6: frontend contains zero hardcoded GAS URLs, Sheet IDs, or real tok
   }
 });
 
-test('Slice 6: gas/Code.gs implements setupSheet, LockService, token auth, ping, list, and sanitization', () => {
-  const gs = readText('gas/Code.gs');
-  assert.ok(gs.includes('setupSheet'));
-  assert.ok(gs.includes('doGet'));
-  assert.ok(gs.includes('doPost'));
-  assert.ok(gs.includes('LockService.getScriptLock'));
-  assert.ok(gs.includes('PropertiesService.getScriptProperties'));
-  assert.ok(gs.includes('API_TOKEN'));
-  assert.ok(gs.includes('Transactions'));
-  for (const col of ['ID', '日期', '類型', '分類', '金額', '付款方式', '備註', '同步時間', '店家／對象', '帳本']) {
-    assert.ok(gs.includes(col), `Missing GAS header: ${col}`);
-  }
-  assert.ok(gs.includes('Settings'));
-  assert.ok(gs.includes('saveSettings'));
-  assert.ok(gs.includes('bulkRename'));
-  assert.ok(gs.includes('ledgerUsage'));
-  assert.ok(gs.includes('legacyLedger'));
-  assert.ok(gs.includes('handleBulkRename_'));
-  assert.match(
-    gs,
-    /oldName === DEFAULT_LEDGER_NAME\s*\|\|\s*oldName === LEGACY_DAILY_LEDGER_NAME\s*\|\|\s*newName === LEGACY_DAILY_LEDGER_NAME/,
-    'handleBulkRename_ must allow migrating sub-ledgers to DEFAULT_LEDGER_NAME while protecting reserved names',
-  );
-  assert.ok(gs.includes('hiddenMerchants'));
-  assert.ok(gs.includes('merchants'));
-  assert.ok(gs.includes('merchantNotes'));
-  assert.ok(gs.includes('hiddenMerchantNotes'));
-  assert.ok(gs.includes('recurringRules'));
-  assert.ok(gs.includes('sanitizeBudgetsMap_'));
-  assert.ok(gs.includes('SETTINGS_KEYS'));
-  assert.ok(gs.includes('upsertSettingsRows_'));
-  assert.ok(gs.includes('futureDefault'));
-  assert.ok(gs.includes('budgets'));
-  assert.ok(gs.includes('skippedRecurringIds'));
-  assert.ok(gs.includes('ping'));
-  assert.ok(gs.includes('list'));
-  assert.ok(gs.includes('listYear'));
-  assert.ok(gs.includes('readYearTransactions_'));
-  assert.ok(gs.includes('searchTransactions_'));
-  assert.ok(gs.includes("action === 'search'") || gs.includes('action === "search"'));
-  assert.ok(gs.includes('sanitizeCell_'));
-  assert.ok(gs.includes('sanitizeCell_(id)'));
-  assert.ok(gs.includes("action === 'update'") || gs.includes('action === "update"'));
-  assert.ok(gs.includes("action === 'delete'") || gs.includes('action === "delete"'));
-  assert.ok(gs.includes('deleteRow'));
-  assert.ok(gs.includes('NOT_FOUND'));
-  assert.ok(gs.includes('parseNonNegativeAmount_'), 'gas/Code.gs must validate non-negative integer amounts (>= 0)');
-  assert.equal(gs.includes('if (amount <= 0)'), false, 'gas/Code.gs must allow amount === 0 on create');
-  assert.equal(gs.includes('if (!id || amount <= 0)'), false, 'gas/Code.gs must allow amount === 0 on update');
-});
-
-test('Slice 6: README.md documents GAS deployment, GitHub Pages, iOS PWA, and Stored-Value Card rule', () => {
+test('Slice 6: GIS OAuth & Sheets API v4 architecture replaces GAS cleanly', () => {
+  const html = readText('index.html');
+  const sw = readText('sw.js');
+  const schema = readText('src/config/sheetSchema.js');
+  const auth = readText('src/google-auth.js');
+  const client = readText('src/sheets-client.js');
+  const sync = readText('src/sync.js');
   const readme = readText('README.md');
-  assert.ok(readme.includes('Google Apps Script') || readme.includes('GAS'));
-  assert.ok(readme.includes('GitHub Pages'));
-  assert.ok(readme.includes('加入主畫面'));
-  assert.ok(readme.includes('儲值卡'));
+  const privacy = readText('privacy.html');
+
+  assert.equal(fs.existsSync(path.join(ROOT, 'gas/Code.gs')), false, 'gas/Code.gs should be removed');
+  assert.ok(html.includes('https://accounts.google.com/gsi/client'));
+  assert.ok(html.includes('async defer'));
+  assert.equal(html.includes('gas-url-input'), false);
+  assert.equal(html.includes('gas-token-input'), false);
+  assert.ok(html.includes('id="google-connect-btn"'));
+  assert.ok(html.includes('id="sync-schema-btn"'));
+  assert.ok(html.includes('id="open-sheet-link"'));
+
+  for (const mod of [
+    './src/config/sheetSchema.js',
+    './src/google-auth.js',
+    './src/sheets-client.js',
+  ]) {
+    assert.ok(sw.includes(mod), `sw.js must precache ${mod}`);
+  }
+
+  assert.ok(schema.includes('https://www.googleapis.com/auth/spreadsheets'));
+  assert.ok(schema.includes('https://www.googleapis.com/auth/drive.file'));
+  assert.equal(/client_secret/i.test(auth), false, 'Never put client_secret in frontend auth module');
+  assert.ok(auth.includes('sessionStorage'));
+  assert.ok(client.includes('computeMissingSchemaColumns'));
+  assert.ok(client.includes('parseRowByHeader'));
+  assert.ok(client.includes('serializeRecordByHeader'));
+  assert.ok(sync.includes('deleteTransactionRows'));
+  assert.ok(privacy.includes('https://www.googleapis.com/auth/drive.file'));
+  assert.ok(readme.includes('Google Sheets API'));
   assert.ok(readme.includes('加值不記帳'));
 });
 
@@ -522,28 +506,15 @@ test('Slice 6: index.html and app.js include cold-start splash screen with theme
   assert.ok(app.includes('sf-splash-revealing'));
 });
 
-test('Slice 6: A3/A4 GAS CacheService, ES modules precache, and silent SW update', () => {
-  const gs = readText('gas/Code.gs');
-  assert.ok(gs.includes('CacheService.getScriptCache'));
-  assert.ok(gs.includes('bumpTxCacheVersion_'));
-  assert.ok(gs.includes('TX_CACHE_CHUNK_BYTES'));
-  assert.ok(gs.includes('putChunkedCache_'));
-  assert.ok(gs.includes('getChunkedCache_'));
-  assert.ok(gs.includes('cache.putAll'));
-  assert.ok(gs.includes('cache.getAll'));
-  assert.ok(gs.includes('SETTINGS_CACHE_KEY'));
-  assert.ok(gs.includes('readCachedSettingsCatalogs_'));
-  assert.ok(gs.includes('clearCachedSettingsCatalogs_'));
-  assert.ok(
-    gs.indexOf('verifyToken_(payload && payload.token)') < gs.indexOf('lock.tryLock(15000)'),
-    'doPost must verifyToken_ before acquiring ScriptLock',
-  );
-
+test('Slice 6: ES modules precache and silent SW update', () => {
   const css = readText('styles.css');
   assert.equal(css.includes('.sw-update-banner'), false, 'blocking SW update banner removed in Option B');
 
   const sw = readText('sw.js');
   for (const mod of [
+    './src/config/sheetSchema.js',
+    './src/google-auth.js',
+    './src/sheets-client.js',
     './src/domain.js',
     './src/store.js',
     './src/sync.js',
@@ -1070,15 +1041,12 @@ test('v0.15.7.1: quick templates use drag-to-reorder handle instead of up/down b
   assert.ok(css.includes('.quick-tpl-row.is-dragging-item'));
 });
 
-test('Wave 2 (P1+P2): gas/Code.gs guards cache race, surrogate pairs, deleteRows, Settings CAS and 50k limit', () => {
-  const gs = readText('gas/Code.gs');
-  assert.ok(gs.includes('verBefore'), 'GAS scans must snapshot cache version before reading sheet');
-  assert.ok(gs.includes('0xD800') && gs.includes('0xDBFF'), 'splitUtf8Chunks_ must avoid splitting surrogate pairs');
-  assert.ok(gs.includes('sheet.deleteRows('), 'handleBatchMutations_ must coalesce contiguous deletes via deleteRows');
-  assert.ok(gs.includes('SETTINGS_CACHE_VER_KEY'));
-  assert.ok(gs.includes('SETTINGS_CONFLICT'));
-  assert.ok(gs.includes('SETTINGS_CELL_LIMIT'));
-  assert.ok(gs.includes('SETTINGS_MAX_CELL_CHARS'));
+test('Wave 2 (P1+P2): sheets-client guards Settings 50k cell limit and descending deleteDimension', () => {
+  const client = readText('src/sheets-client.js');
+  assert.ok(client.includes('MAX_SETTINGS_CELL_CHARS = 49500'));
+  assert.ok(client.includes('SETTINGS_CELL_LIMIT'));
+  assert.ok(client.includes('buildContiguousRangesDesc'));
+  assert.ok(client.includes('deleteDimension'));
 });
 
 test('Wave 3 (V1+V4): v0.15.8.0 smoked glass tokens, WebGL badge ink, drag/swipe polish, and conditional fades', () => {
@@ -1193,7 +1161,7 @@ test('v0.16.0.0 (F1+F3+P5a): shortcuts, deep-link, installment modal, recurring 
   assert.equal(html.includes('id="sw-update-banner"'), false);
   assert.equal(css.includes('.sw-update-banner'), false);
 
-  assert.ok(readText('src/sync.js').includes('navigator.locks'));
+  assert.ok(readText('src/sync.js').includes('acquireCrossTabLock'));
   assert.ok(app.includes('openQuickAddFromParams'));
   assert.ok(storeSrc.includes('addTransactionsBatch'));
   assert.ok(storeSrc.includes('persistJson'));
@@ -1234,42 +1202,28 @@ test('v0.16.1.0 (P5b): modular coordinator/views, shared drag reorder, converged
   }
 
   const lineCount = app.split('\n').length;
-  assert.ok(lineCount < 4550, `Expected app.js < 4550 lines, got ${lineCount}`);
+  assert.ok(lineCount < 4700, `Expected app.js < 4700 lines, got ${lineCount}`);
 
   assert.ok(adr20.includes('attachVerticalListReorder'));
   assert.ok(adr20.includes('createSyncCoordinator'));
 });
 
-test('v0.16.2.0 (Apple Pay auto-record): GAS auto-ID/date/amount/category, Settings JSON template card, and ADR-0019 addendum', () => {
+test('v0.16.2.0 (Shortcuts Deep-Link): Settings deep-link template card and ADR-0019', () => {
   const html = readText('index.html');
-  const gs = readText('gas/Code.gs');
   const adr19 = readText('docs/adr/0019-shortcuts-deeplink-and-installment-expansion.md');
-
-  assert.ok(html.includes('id="shortcut-json-preview"'));
-  assert.ok(html.includes('id="copy-shortcut-json-btn"'));
-  assert.ok(gs.includes('generateAutoTransactionId_'));
-  assert.ok(gs.includes('normalizeTransactionDate_'));
-  assert.ok(gs.includes('buildRecentMerchantCategoryIndex_'));
-  assert.ok(gs.includes('resolveAutoCategoryForMerchant_'));
-  assert.ok(gs.includes('#待分類'));
+  assert.ok(html.includes('id="shortcut-url-preview"'));
+  assert.ok(html.includes('id="copy-shortcut-url-btn"'));
   assert.ok(adr19.includes('v0.16.2.0'));
 });
 
-test('v0.16.3.0 (P1+P2+U1+U2): SWR txVer pull, GAS cache/dedupe/INVALID_AMOUNT, #待分類 triage, and iOS 錢包/數量 copy', () => {
+test('v0.16.3.0 (P1+U1+U2): SWR pull, #待分類 triage chip, and iOS 錢包/數量 copy', () => {
   const html = readText('index.html');
   const app = readText('app.js');
-  const sw = readText('sw.js');
-  const gs = readText('gas/Code.gs');
   const syncSrc = readText('src/sync.js');
   const coordSrc = readText('src/sync-coordinator.js');
   const ledgerSrc = readText('src/views/ledger-view.js');
   const editorSrc = readText('src/views/editor-view.js');
   const adr19 = readText('docs/adr/0019-shortcuts-deeplink-and-installment-expansion.md');
-
-  assert.ok(gs.includes("action === 'version'"));
-  assert.ok(gs.includes('getCachedMerchantCategoryIndex_'));
-  assert.ok(gs.includes('AUTO_RECORD_DEDUPE_TTL_SECONDS'));
-  assert.ok(gs.includes('INVALID_AMOUNT'));
 
   assert.ok(syncSrc.includes('fetchRemoteVersion'));
   assert.ok(coordSrc.includes('maybePullLatestMonth'));
@@ -1296,9 +1250,9 @@ test('v0.16.7.0 (P1+U1+V1+U2+F1+F2): persistent lastSeenTxVer, pinned #待分類
   const glossary = readText('GLOSSARY.md');
   const adr05 = readText('docs/adr/0005-offline-first-mutation-queue.md');
 
-  assert.ok(app.includes("export const APP_VERSION = '0.16.7.0';"));
-  assert.ok(sw.includes("const APP_VERSION = '0.16.7.0';"));
-  assert.ok(html.includes('SheetFlow v0.16.7.0'));
+  assert.ok(app.includes("export const APP_VERSION = '0.17.0.0';"));
+  assert.ok(sw.includes("const APP_VERSION = '0.17.0.0';"));
+  assert.ok(html.includes('SheetFlow v0.17.0.0'));
 
   assert.ok(storeSrc.includes('getLastSeenTxVer'));
   assert.ok(storeSrc.includes('setLastSeenTxVer'));
@@ -1407,13 +1361,11 @@ test('v0.16.5.0 (U3+V3+F2+F1): multi-ledger quick date, glass-flat templates scr
   assert.ok(glossary.includes('Safe-to-Spend（安全可動用餘額）'));
 });
 
-test('v0.16.6.0 (P3): GAS per-period cache versions and contiguous row batch updates', () => {
-  const gs = readText('gas/Code.gs');
-
-  assert.ok(gs.includes('TX_GLOBAL_EPOCH_KEY'));
-  assert.ok(gs.includes('getPeriodCacheVersion_'));
-  assert.ok(gs.includes('extractAffectedPeriods_'));
-  assert.ok(gs.includes('applyContiguousRowUpdates_'));
+test('v0.16.6.0/v0.16.8.0: Google Drive modifiedTime SWR replaces legacy GAS per-period cache', () => {
+  const syncSrc = readText('src/sync.js');
+  const adr21 = readText('docs/adr/0021-gis-oauth-sheets-api-direct-sync.md');
+  assert.ok(syncSrc.includes('getSpreadsheetDriveMeta'));
+  assert.ok(adr21.includes('drive.file'));
 });
 
 

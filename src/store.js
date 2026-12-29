@@ -3,6 +3,7 @@
  */
 
 import {
+  DEFAULT_GOOGLE_CLIENT_ID,
   EXPENSE_CATEGORIES,
   INCOME_CATEGORIES,
   PAYMENT_METHODS,
@@ -27,7 +28,6 @@ import {
   QUEUE_OP,
   validateConfigInput,
   validateTransactionFields,
-  validateGasUrl,
   STORAGE_KEYS,
   MAX_CATALOG_MERCHANTS,
   MAX_HIDDEN_MERCHANTS,
@@ -144,22 +144,47 @@ export function createLedgerStore({
     const raw = readJson(storage, STORAGE_KEYS.config, {});
     const normalized = isPlainObject(raw)
       ? {
-          gasUrl: typeof raw.gasUrl === 'string' ? raw.gasUrl : '',
-          token: typeof raw.token === 'string' ? raw.token : '',
+          clientIdOverride:
+            typeof raw.clientIdOverride === 'string' ? raw.clientIdOverride.trim() : '',
+          spreadsheetId: typeof raw.spreadsheetId === 'string' ? raw.spreadsheetId.trim() : '',
+          spreadsheetTitle:
+            typeof raw.spreadsheetTitle === 'string' ? raw.spreadsheetTitle.trim() : '',
+          accountEmail: typeof raw.accountEmail === 'string' ? raw.accountEmail.trim() : '',
         }
-      : { gasUrl: '', token: '' };
+      : { clientIdOverride: '', spreadsheetId: '', spreadsheetTitle: '', accountEmail: '' };
     cachedConfigRaw = rawStr;
     cachedConfigObj = normalized;
     return { ...normalized };
   }
 
+  function getEffectiveClientId() {
+    return getConfig().clientIdOverride || DEFAULT_GOOGLE_CLIENT_ID;
+  }
+
   function hasValidConfig() {
     const cfg = getConfig();
-    return Boolean(validateGasUrl(cfg.gasUrl) && cfg.token.trim());
+    return Boolean(getEffectiveClientId() && cfg.spreadsheetId);
   }
 
   function saveConfig(rawConfig) {
-    const validated = validateConfigInput(rawConfig);
+    const current = getConfig();
+    const merged = isPlainObject(rawConfig)
+      ? {
+          clientIdOverride:
+            rawConfig.clientIdOverride !== undefined
+              ? rawConfig.clientIdOverride
+              : current.clientIdOverride,
+          spreadsheetId:
+            rawConfig.spreadsheetId !== undefined ? rawConfig.spreadsheetId : current.spreadsheetId,
+          spreadsheetTitle:
+            rawConfig.spreadsheetTitle !== undefined
+              ? rawConfig.spreadsheetTitle
+              : current.spreadsheetTitle,
+          accountEmail:
+            rawConfig.accountEmail !== undefined ? rawConfig.accountEmail : current.accountEmail,
+        }
+      : current;
+    const validated = validateConfigInput(merged);
     if (!validated.ok) {
       throw new Error(validated.message);
     }
@@ -458,6 +483,18 @@ export function createLedgerStore({
       }
     });
     return found;
+  }
+
+  function countLedgerTransactions(ledgerName) {
+    const target = typeof ledgerName === 'string' ? ledgerName.trim() : '';
+    if (!target) return 0;
+    let count = 0;
+    forEachEffectiveTransaction((tx) => {
+      if (tx.ledger === target) {
+        count += 1;
+      }
+    });
+    return count;
   }
 
   function rewriteTxField(tx, kind, oldName, newName) {
@@ -2672,6 +2709,34 @@ export function createLedgerStore({
     reconcileSyncedCreates(remoteIds);
   }
 
+  function applyRemoteAllTransactions(remoteRows) {
+    const pendingRenames = getPendingRenames();
+    const list = Array.isArray(remoteRows) ? remoteRows : [];
+    const currentYm = formatLocalDate(new Date(clock())).slice(0, 7);
+    const nextCache = { [currentYm]: [] };
+    const remoteIds = new Set();
+
+    for (const row of list) {
+      const entry = normalizeRemoteRow(row, pendingRenames);
+      if (!entry) continue;
+      const ym = entry.date.slice(0, 7);
+      if (!/^\d{4}-\d{2}$/.test(ym)) continue;
+      if (!Array.isArray(nextCache[ym])) {
+        nextCache[ym] = [];
+      }
+      remoteIds.add(entry.id);
+      nextCache[ym].push(entry);
+    }
+
+    const months = Object.keys(nextCache).sort();
+    for (const ym of months) {
+      touchRemoteMonth(ym);
+    }
+    invalidateMemoryCache();
+    writeRemoteCache(nextCache, months);
+    reconcileSyncedCreates(remoteIds);
+  }
+
   function buildPeriodView(filterSpec, ledger = null) {
     const rawTarget = typeof ledger === 'string' && ledger.trim() ? ledger.trim() : '';
     const targetLedger = rawTarget ? normalizeLedgerName(rawTarget) : '';
@@ -2977,12 +3042,14 @@ export function createLedgerStore({
 
   return {
     getConfig,
+    getEffectiveClientId,
     hasValidConfig,
     saveConfig,
     clearConfig,
     getActiveLedger,
     setActiveLedger,
     hasLedgerTransactions,
+    countLedgerTransactions,
     getLastPaymentMethod,
     setLastPaymentMethod,
     getLastCategory,
@@ -3047,6 +3114,7 @@ export function createLedgerStore({
     deleteRemoteTransaction,
     applyRemoteMonth,
     applyRemoteYear,
+    applyRemoteAllTransactions,
     consumeEvictedYears,
     consumeEvictedMonths,
     getCachedMonths,

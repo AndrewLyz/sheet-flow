@@ -22,7 +22,7 @@ const LEDGER_EYE_OPEN_SVG =
 const LEDGER_EYE_OFF_SVG =
   '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-6.5 0-10-7-10-7a18.4 18.4 0 0 1 5.06-5.94"/><path d="M9.9 4.24A10.9 10.9 0 0 1 12 4c6.5 0 10 7 10 7a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
 
-export function createLedgerView({ store, state, els, helpers, actions }) {
+export function createLedgerView({ store, auth = null, state, els, helpers, actions }) {
   const {
     createEl,
     createCategoryBadgeEl,
@@ -44,6 +44,8 @@ export function createLedgerView({ store, state, els, helpers, actions }) {
     flushPendingDeleteNow,
     openUntaggedTriage,
     onExportFilteredCsv,
+    reconnectGoogle,
+    recreateSpreadsheet,
     showToast,
   } = actions;
 
@@ -136,15 +138,59 @@ export function createLedgerView({ store, state, els, helpers, actions }) {
     }
 
     const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+    const tokenValid = auth && typeof auth.hasValidToken === 'function' ? auth.hasValidToken() : true;
     if (!store.hasValidConfig()) {
       els.recordsStatusBanner.hidden = false;
-      els.recordsStatusBanner.textContent = '尚未設定 GAS 連線，目前僅暫存於本機；設定後將自動同步。';
+      els.recordsStatusBanner.appendChild(
+        createEl('span', '', '尚未連結 Google 帳號，目前暫存於本機；連結後自動建立專屬試算表同步。'),
+      );
+      const bannerActions = createEl('div', 'banner-actions');
+      const connectBtn = createEl('button', 'banner-btn', '連結 Google');
+      connectBtn.type = 'button';
+      connectBtn.addEventListener('click', () => openSettingsSheet(0));
+      bannerActions.appendChild(connectBtn);
+      els.recordsStatusBanner.appendChild(bannerActions);
+    } else if (state.sheetMissing) {
+      els.recordsStatusBanner.hidden = false;
+      els.recordsStatusBanner.classList.add('is-danger-banner');
+      els.recordsStatusBanner.appendChild(
+        createEl('span', '', '找不到原本的 Google 試算表（可能已被刪除）。'),
+      );
+      const bannerActions = createEl('div', 'banner-actions');
+      const recreateBtn = createEl('button', 'banner-btn', '重新建立');
+      recreateBtn.type = 'button';
+      recreateBtn.addEventListener('click', () => {
+        if (typeof recreateSpreadsheet === 'function') {
+          recreateSpreadsheet();
+        } else {
+          openSettingsSheet(0);
+        }
+      });
+      bannerActions.appendChild(recreateBtn);
+      els.recordsStatusBanner.appendChild(bannerActions);
     } else if (!isOnline) {
       els.recordsStatusBanner.hidden = false;
       els.recordsStatusBanner.textContent =
         view.pendingDeletesCount > 0
-          ? `目前離線，另有 ${view.pendingDeletesCount} 筆刪除將於恢復連線後自動同步。`
-          : '目前處於離線狀態，新增、編輯與刪除將於連線恢復後自動同步。';
+          ? `離線快取中，另有 ${view.pendingDeletesCount} 筆刪除將於恢復連線後自動同步。`
+          : '離線快取中，新增、編輯與刪除將於連線恢復後自動同步。';
+    } else if (state.needsReauth || !tokenValid) {
+      els.recordsStatusBanner.hidden = false;
+      els.recordsStatusBanner.appendChild(
+        createEl('span', '', 'Google 授權已過期，目前顯示本機快取（仍可離線記帳）。'),
+      );
+      const bannerActions = createEl('div', 'banner-actions');
+      const reauthBtn = createEl('button', 'banner-btn', '一鍵重新連結');
+      reauthBtn.type = 'button';
+      reauthBtn.addEventListener('click', () => {
+        if (typeof reconnectGoogle === 'function') {
+          reconnectGoogle();
+        } else {
+          openSettingsSheet(0);
+        }
+      });
+      bannerActions.appendChild(reauthBtn);
+      els.recordsStatusBanner.appendChild(bannerActions);
     } else if (view.pendingDeletesCount > 0) {
       els.recordsStatusBanner.hidden = false;
       els.recordsStatusBanner.textContent = `有 ${view.pendingDeletesCount} 筆刪除作業待同步至 Google Sheets。`;

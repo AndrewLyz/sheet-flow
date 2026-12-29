@@ -169,7 +169,7 @@ export function createSearchView({ store, syncEngine, state, els, helpers, actio
         break;
       case 'outdated':
         els.searchCloudStatus.classList.add('is-warn');
-        els.searchCloudStatus.textContent = 'GAS 需更新 · 僅本機';
+        els.searchCloudStatus.textContent = '需重新授權 · 僅本機';
         break;
       case 'error':
         els.searchCloudStatus.classList.add('is-warn');

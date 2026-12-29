@@ -779,55 +779,69 @@
                 </div>
               </section>
 
-              <h3 class="settings-section-title">雲端連線</h3>
+              <h3 class="settings-section-title">Google 雲端連線</h3>
               <div id="onboarding-banner" class="onboarding-banner" hidden>
-                <strong>尚未設定 Google Apps Script 連線</strong>
-                <p>請貼上你的 GAS Web App 網址與自訂通關密鑰。關閉設定後仍可點擊右下角「＋」先離線暫存記帳。</p>
+                <strong>尚未連結 Google 帳號</strong>
+                <p>登入後會在你的 Google Drive 自動搜尋或建立專屬「SheetFlow 記帳本」試算表。不登入也可先點擊右下角「＋」於本機離線記帳。</p>
               </div>
 
-              <form id="settings-form" class="settings-form" novalidate>
-                <div class="inset-group">
-                  <div class="settings-row">
-                    <label class="settings-label" for="gas-url-input">GAS Web App URL</label>
-                    <input
-                      id="gas-url-input"
-                      type="url"
-                      inputmode="url"
-                      class="text-input"
-                      placeholder="https://script.google.com/macros/s/.../exec"
-                      autocomplete="off"
-                      spellcheck="false"
-                      required
-                    >
-                  </div>
-                  <div class="settings-row">
-                    <label class="settings-label" for="gas-token-input">自訂通關密鑰（Token）</label>
-                    <div class="token-row">
-                      <input
-                        id="gas-token-input"
-                        type="password"
-                        class="text-input"
-                        placeholder="請輸入與 Code.gs 一致的密鑰"
-                        autocomplete="off"
-                        spellcheck="false"
-                        required
-                      >
-                      <button type="button" id="toggle-token-btn" class="ios-secondary-chip">顯示</button>
-                    </div>
+              <section id="google-connection-card" class="inset-group google-connection-card" aria-label="Google 帳號與試算表連線">
+                <div class="settings-row google-auth-status-row">
+                  <span id="google-auth-dot" class="google-auth-dot" aria-hidden="true"></span>
+                  <div class="google-auth-status-copy">
+                    <strong id="google-auth-status-title" class="google-auth-status-title">尚未連結 Google 帳號</strong>
+                    <span id="google-auth-account-meta" class="google-auth-account-meta">資料僅同步至你自己的 Google Sheet</span>
                   </div>
                 </div>
 
-                <div class="settings-btn-row">
-                  <button type="button" id="test-connection-btn" class="ios-secondary-btn">測試連線</button>
-                  <button type="submit" id="save-settings-btn" class="ios-primary-btn">儲存設定</button>
+                <div class="settings-row google-connect-actions">
+                  <button type="button" id="google-connect-btn" class="ios-primary-btn">連結 Google 帳號</button>
+                  <button type="button" id="recreate-sheet-btn" class="ios-primary-btn" hidden>重新建立新試算表</button>
+                  <p class="google-oauth-hint">首次授權若看到 Google 安全提示，點選「進階 → 前往 SheetFlow（不安全）」即可繼續。</p>
+                </div>
+
+                <div id="google-sheet-actions" class="settings-row google-sheet-actions" hidden>
+                  <div class="settings-btn-row">
+                    <button type="button" id="sync-schema-btn" class="ios-secondary-btn">一鍵同步欄位結構</button>
+                    <a id="open-sheet-link" class="ios-secondary-btn google-sheet-link-btn" href="#" target="_blank" rel="noopener noreferrer">開啟我的 Google Sheet</a>
+                  </div>
                 </div>
 
                 <div id="connection-result" class="connection-result" role="status" aria-live="polite" hidden></div>
-              </form>
+              </section>
+
+              <details id="google-advanced-details" class="inset-group google-advanced-details">
+                <summary class="settings-advanced-summary">進階設定（開發測試 / 既有試算表）</summary>
+                <div class="settings-row">
+                  <label class="settings-label" for="google-client-id-input">覆寫 OAuth Client ID（選填）</label>
+                  <input
+                    id="google-client-id-input"
+                    type="text"
+                    class="text-input"
+                    placeholder="留空即使用預設 SheetFlow Client ID"
+                    autocomplete="off"
+                    spellcheck="false"
+                  >
+                </div>
+                <div class="settings-row">
+                  <label class="settings-label" for="google-spreadsheet-id-input">指定既有試算表 ID 或網址（選填）</label>
+                  <input
+                    id="google-spreadsheet-id-input"
+                    type="text"
+                    class="text-input"
+                    placeholder="留空則自動搜尋或建立「SheetFlow 記帳本」"
+                    autocomplete="off"
+                    spellcheck="false"
+                  >
+                </div>
+                <div class="settings-row">
+                  <button type="button" id="save-advanced-config-btn" class="ios-secondary-btn">套用進階設定</button>
+                </div>
+              </details>
 
               <section class="inset-group">
                 <div class="settings-row">
-                  <button type="button" id="clear-config-btn" class="danger-row-btn">清除本機連線設定（保留待同步佇列）</button>
+                  <button type="button" id="clear-config-btn" class="danger-row-btn">登出並清除本機連線設定（保留待同步佇列）</button>
                 </div>
               </section>
             </div>
@@ -880,15 +894,10 @@
                 </div>
               </section>
 
-              <section class="inset-group shortcut-guide-group" aria-label="iOS 捷徑與 Apple Pay 自動化">
+              <section class="inset-group shortcut-guide-group" aria-label="iOS 捷徑與 Apple Pay 預填記帳">
                 <div class="settings-row">
-                  <span class="settings-label">Apple Pay 背景自動記帳（免確認）</span>
-                  <p class="export-footnote">於 iPhone「捷徑 → 自動化 → <strong>錢包</strong> → 立即執行」加入 2 個動作：①「<strong>文字</strong>」貼入下方 JSON，將 <code>[數量]</code>、<code>[商家]</code> 換成「捷徑輸入（類型選<strong>交易</strong> → <strong>數量</strong>／<strong>商家</strong>）」；②「<strong>取得 URL 的內容</strong>」URL 填 GAS 網址、方法選 <strong>POST</strong>、標頭加 <code>Content-Type: text/plain;charset=utf-8</code>、要求內文選「<strong>檔案</strong>」並帶入步驟 ① 的「文字」。GAS 會自動補 ID／日期、清洗金額並依歷史店家推斷分類（新店家自動加 <code>#待分類</code>）。</p>
-                  <pre id="shortcut-json-preview" class="shortcut-url-code shortcut-json-code"></pre>
-                  <button type="button" id="copy-shortcut-json-btn" class="ios-secondary-btn export-btn">複製自動記帳 JSON 範本</button>
-
-                  <span class="settings-label shortcut-sub-label">或改用「刷完跳出確認」預填網址</span>
-                  <p class="export-footnote">若希望每次刷卡都先確認分類再儲存，可改用「打開 URL」並帶入下方網址（仍須手動點 ✓ 確認）。</p>
+                  <span class="settings-label">Apple Pay 捷徑預填記帳</span>
+                  <p class="export-footnote">於 iPhone「捷徑 → 自動化 → <strong>錢包</strong> → 立即執行」加入「<strong>打開 URL</strong>」動作，貼入下方網址並將 <code>[數量]</code>、<code>[商家]</code> 換成「捷徑輸入（類型選<strong>交易</strong> → <strong>數量</strong>／<strong>商家</strong>）」。刷卡後會立即喚起 SheetFlow 並預填金額與店家，確認分類後一鍵儲存。</p>
                   <code id="shortcut-url-preview" class="shortcut-url-code"></code>
                   <button type="button" id="copy-shortcut-url-btn" class="ios-secondary-btn export-btn">複製 Apple Pay 捷徑範本網址</button>
                 </div>
@@ -896,17 +905,17 @@
 
               <section class="inset-group">
                 <div class="settings-row">
-                  <span class="settings-label">記帳原則與本機資料</span>
+                  <span class="settings-label">記帳原則與隱私權</span>
                   <ul class="guide-list">
                     <li><strong>儲值卡原則</strong>：悠遊卡、一卡通等票證採「加值不記帳、實際消費才記帳」，避免重複計算支出。</li>
-                    <li><strong>手勢與同步</strong>：左右滑動底部「明細／分析／預算」膠囊或空白處可切換分頁；左右滑動頂部標題可切月；輕點明細編輯、左滑可複製或刪除（4 秒內可復原）、長按明細列進入多選；長按右下角「＋」呼叫常用範本、編輯器長按「✓」可連續記帳；點右上角同步膠囊立即同步。</li>
-                    <li><strong>隱私安全</strong>：GAS 網址與密鑰僅存於此裝置瀏覽器的 <code>localStorage</code>，不會寫入程式碼。</li>
+                    <li><strong>手勢與同步</strong>：左右滑動底部「明細／分析／預算」膠囊或空白處可切換分頁；左右滑動頂部標題可切月；輕點明細編輯、左滑可複製或刪除（4 秒內可復原）、長按明細列進入多選；長按右下角「＋」呼叫常用範本、編輯器長按「✓」可連續記帳；點右上角同步膠囊立即同步或重新授權。</li>
+                    <li><strong>隱私安全</strong>：透過 Google OAuth 2.0 直接讀寫你自己的 Google Sheet，無自建後端伺服器；詳見 <a href="./privacy.html" target="_blank" rel="noopener noreferrer">隱私權政策</a>。</li>
                   </ul>
                 </div>
               </section>
 
               <div class="version-footer">
-                <p id="app-version" class="app-version">SheetFlow v0.16.7.0</p>
+                <p id="app-version" class="app-version">SheetFlow v0.17.0.0</p>
                 <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
               </div>
             </div>
@@ -1298,6 +1307,7 @@
     </div>
   </div>
 
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script type="module" src="./app.js"></script>
 </body>
 </html>

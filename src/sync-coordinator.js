@@ -5,7 +5,7 @@
 import { SYNC_STATUS } from './domain.js';
 import { normalizeCustomDateRange } from './analytics.js';
 
-export function createSyncCoordinator({ store, syncEngine, state, els, helpers, actions }) {
+export function createSyncCoordinator({ store, syncEngine, auth = null, state, els, helpers, actions }) {
   const { computeBackoffDelayMs } = helpers;
   const {
     showToast,
@@ -67,6 +67,21 @@ export function createSyncCoordinator({ store, syncEngine, state, els, helpers, 
     updateStatusIndicators();
   }
 
+  function hasValidAuthToken() {
+    if (!auth || typeof auth.hasValidToken !== 'function') return true;
+    return auth.hasValidToken();
+  }
+
+  function applyAuthAndSheetFlags(res) {
+    if (!res) return;
+    if (res.needsReauth) state.needsReauth = true;
+    if (res.sheetMissing) state.sheetMissing = true;
+    if (res.ok) {
+      state.needsReauth = false;
+      state.sheetMissing = false;
+    }
+  }
+
   function updateStatusIndicators() {
     const queue = store.getQueue();
     const pendingRenames = store.getPendingRenames();
@@ -84,21 +99,36 @@ export function createSyncCoordinator({ store, syncEngine, state, els, helpers, 
     }
 
     if (!els.syncNowBtn || !els.syncPillText) return;
-    els.syncNowBtn.classList.remove('has-pending', 'is-failed', 'is-offline', 'is-syncing', 'is-synced');
+    els.syncNowBtn.classList.remove(
+      'has-pending',
+      'is-failed',
+      'is-offline',
+      'is-syncing',
+      'is-synced',
+      'is-reauth',
+    );
     const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+    const configured = store.hasValidConfig();
+    const tokenOk = hasValidAuthToken();
     let pillText = '已同步';
     if (state.isSyncing) {
       els.syncNowBtn.classList.add('is-syncing', 'has-pending');
       pillText = '同步中…';
+    } else if (state.sheetMissing) {
+      els.syncNowBtn.classList.add('is-failed');
+      pillText = '試算表遺失';
     } else if (failedCount > 0) {
       els.syncNowBtn.classList.add('is-failed');
       pillText = `失敗 ${failedCount}`;
     } else if (!isOnline) {
       els.syncNowBtn.classList.add('is-offline');
-      pillText = pendingCount > 0 ? `離線 ${pendingCount}` : '離線';
-    } else if (!store.hasValidConfig()) {
+      pillText = pendingCount > 0 ? `離線 ${pendingCount}` : '離線快取';
+    } else if (!configured) {
       els.syncNowBtn.classList.add('has-pending');
-      pillText = pendingCount > 0 ? `未連線 ${pendingCount}` : '未設定';
+      pillText = pendingCount > 0 ? `未連結 ${pendingCount}` : '未連結';
+    } else if (state.needsReauth || !tokenOk) {
+      els.syncNowBtn.classList.add('is-reauth');
+      pillText = '需重新授權';
     } else if (pendingCount > 0) {
       els.syncNowBtn.classList.add('has-pending');
       pillText = `待同步 ${pendingCount}`;
@@ -152,6 +182,7 @@ export function createSyncCoordinator({ store, syncEngine, state, els, helpers, 
       state.syncedMonths.has(targetMonth) ||
       hasMonthCached ||
       !store.hasValidConfig() ||
+      !hasValidAuthToken() ||
       !isOnline
     ) {
       if (state.loadingMonth) state.loadingMonth = '';
@@ -184,7 +215,7 @@ export function createSyncCoordinator({ store, syncEngine, state, els, helpers, 
     if (!/^\d{4}$/.test(String(year || ''))) return;
     if (state.syncedYears.has(year) || state.inflightYears.has(year)) return;
     const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
-    if (!store.hasValidConfig() || !isOnline) return;
+    if (!store.hasValidConfig() || !hasValidAuthToken() || !isOnline) return;
     state.inflightYears.add(year);
     beginSyncActivity();
     try {
@@ -218,7 +249,13 @@ export function createSyncCoordinator({ store, syncEngine, state, els, helpers, 
     if (!isAutoRetry) {
       resetRetryState();
     }
+    if (!hasValidAuthToken() && store.hasValidConfig()) {
+      state.needsReauth = true;
+      updateStatusIndicators();
+      return { ok: false, error: 'UNAUTHORIZED', needsReauth: true, skipped: true };
+    }
     const result = await syncEngine.syncPending();
+    applyAuthAndSheetFlags(result);
     const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
     if (result.lockedByOtherTab) {
       if (isOnline && store.hasValidConfig()) {
@@ -243,7 +280,7 @@ export function createSyncCoordinator({ store, syncEngine, state, els, helpers, 
       resetRetryState();
     } else if (
       (result.offline || result.retryable) &&
-      !['UNAUTHORIZED', 'OUTDATED_GAS'].includes(result.error) &&
+      !['UNAUTHORIZED', 'FORBIDDEN', 'SPREADSHEET_NOT_FOUND', 'OUTDATED_GAS'].includes(result.error) &&
       isOnline
     ) {
       const now = Date.now();
@@ -304,6 +341,7 @@ export function createSyncCoordinator({ store, syncEngine, state, els, helpers, 
         res = isYearScope
           ? await syncEngine.refreshYear(targetYear)
           : await syncEngine.refreshMonth(state.selectedMonth);
+        applyAuthAndSheetFlags(res);
         if (res.ok && res.txVer) {
           persistLastSeenTxVer(res.txVer);
         }
@@ -341,6 +379,11 @@ export function createSyncCoordinator({ store, syncEngine, state, els, helpers, 
     ) {
       return { ok: true, skipped: true };
     }
+    if (!hasValidAuthToken()) {
+      state.needsReauth = true;
+      updateStatusIndicators();
+      return { ok: false, error: 'UNAUTHORIZED', needsReauth: true, skipped: true };
+    }
     const now = Date.now();
     const effectiveInterval = versionActionSupported ? minIntervalMs : Math.max(minIntervalMs, 60000);
     if (!force && lastPullCheckAt > 0 && now - lastPullCheckAt < effectiveInterval) {
@@ -360,7 +403,14 @@ export function createSyncCoordinator({ store, syncEngine, state, els, helpers, 
       const persistedVer = readLastSeenTxVer();
       if (versionActionSupported && typeof syncEngine.fetchRemoteVersion === 'function') {
         const verRes = await syncEngine.fetchRemoteVersion();
-        if (verRes && verRes.ok && verRes.txVer) {
+        applyAuthAndSheetFlags(verRes);
+        if (verRes && verRes.needsReauth) {
+          updateStatusIndicators();
+          return { ok: false, error: 'UNAUTHORIZED', needsReauth: true, skipped: true };
+        }
+        if (verRes && verRes.fallbackPull) {
+          shouldPull = true;
+        } else if (verRes && verRes.ok && verRes.txVer) {
           checkedVer = verRes.txVer;
           if (persistedVer && verRes.txVer === persistedVer && hasTargetCached) {
             return { ok: true, unchanged: true, txVer: verRes.txVer };
@@ -369,12 +419,15 @@ export function createSyncCoordinator({ store, syncEngine, state, els, helpers, 
         } else if (verRes && verRes.error === 'OUTDATED_GAS') {
           versionActionSupported = false;
           shouldPull = true;
+        } else if (verRes && verRes.ok) {
+          shouldPull = true;
         } else {
           return { ok: false, skipped: true };
         }
       }
       if (!shouldPull) return { ok: true, unchanged: true };
       const res = await syncEngine.refreshMonth(targetMonth);
+      applyAuthAndSheetFlags(res);
       if (res && res.ok) {
         state.syncedMonths.add(targetMonth);
         if (res.txVer || checkedVer) {

@@ -1,4 +1,4 @@
-const APP_VERSION = '0.16.7.0';
+const APP_VERSION = '0.17.0.0';
 const CACHE_NAME = `sheetflow-v${APP_VERSION}`;
 
 const PRECACHE_ASSETS = [
@@ -6,6 +6,9 @@ const PRECACHE_ASSETS = [
   './index.html',
   './styles.css',
   './app.js',
+  './src/config/sheetSchema.js',
+  './src/google-auth.js',
+  './src/sheets-client.js',
   './src/domain.js',
   './src/store.js',
   './src/sync.js',

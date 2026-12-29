@@ -2,35 +2,36 @@
  * SheetFlow — 領域常數、資料驗證、格式工具、本地儲存與預算／週期純函式模組
  */
 
+import {
+  DEFAULT_GOOGLE_CLIENT_ID,
+  DEFAULT_LEDGERS as SCHEMA_DEFAULT_LEDGERS,
+  DEFAULT_EXPENSE_CATEGORIES as SCHEMA_EXPENSE_CATEGORIES,
+  DEFAULT_INCOME_CATEGORIES as SCHEMA_INCOME_CATEGORIES,
+  DEFAULT_PAYMENT_METHODS as SCHEMA_PAYMENT_METHODS,
+  extractSpreadsheetId,
+  isValidGoogleClientId,
+  buildSpreadsheetUrl,
+} from './config/sheetSchema.js';
+
+export {
+  DEFAULT_GOOGLE_CLIENT_ID,
+  extractSpreadsheetId,
+  isValidGoogleClientId,
+  buildSpreadsheetUrl,
+};
+
 export const MASKED_AMOUNT = '****';
 
-export const EXPENSE_CATEGORIES = Object.freeze([
-  '飲食',
-  '交通',
-  '居住日用',
-  '運動娛樂',
-  '個人打理',
-  '固定與其他',
-]);
+export const EXPENSE_CATEGORIES = SCHEMA_EXPENSE_CATEGORIES;
 
-export const INCOME_CATEGORIES = Object.freeze([
-  '薪資',
-  '獎金',
-  '投資',
-  '副業',
-  '其他',
-]);
+export const INCOME_CATEGORIES = SCHEMA_INCOME_CATEGORIES;
 
-export const PAYMENT_METHODS = Object.freeze([
-  '現金',
-  '信用卡',
-  '數位扣款',
-]);
+export const PAYMENT_METHODS = SCHEMA_PAYMENT_METHODS;
 
 export const MASTER_LEDGER_NAME = '總帳本';
 export const LEGACY_DAILY_LEDGER_NAME = '日常帳本';
 export const DEFAULT_LEDGER_NAME = MASTER_LEDGER_NAME;
-export const DEFAULT_LEDGERS = Object.freeze([MASTER_LEDGER_NAME]);
+export const DEFAULT_LEDGERS = SCHEMA_DEFAULT_LEDGERS;
 
 export const CATEGORY_ICONS = Object.freeze({
   飲食: '🍜',
@@ -1313,26 +1314,48 @@ export const QUEUE_OP = Object.freeze({
 });
 
 /**
- * 驗證並正規化 BYOC 設定欄位（供 saveConfig 與 testConnection 共用）。
+ * 驗證並正規化 Google OAuth + Sheets 連線設定。
  */
 export function validateConfigInput(rawConfig) {
-  const validUrl = validateGasUrl(rawConfig?.gasUrl);
-  if (!validUrl) {
+  const rawClientOverride =
+    typeof rawConfig?.clientIdOverride === 'string' ? rawConfig.clientIdOverride.trim() : '';
+  if (rawClientOverride && !isValidGoogleClientId(rawClientOverride)) {
     return {
       ok: false,
-      error: 'INVALID_URL',
-      message: '請輸入有效的 HTTPS Google Apps Script Web App 網址',
+      error: 'INVALID_CLIENT_ID',
+      message: 'Google OAuth Client ID 格式不正確（應以 .apps.googleusercontent.com 結尾）',
     };
   }
-  const cleanToken = typeof rawConfig?.token === 'string' ? rawConfig.token.trim() : '';
-  if (!cleanToken) {
-    return {
-      ok: false,
-      error: 'MISSING_TOKEN',
-      message: '請輸入自訂通關密鑰（Token）',
-    };
+
+  const rawSheetInput =
+    typeof rawConfig?.spreadsheetId === 'string' ? rawConfig.spreadsheetId.trim() : '';
+  let cleanSheetId = '';
+  if (rawSheetInput) {
+    const extracted = extractSpreadsheetId(rawSheetInput);
+    if (!extracted) {
+      return {
+        ok: false,
+        error: 'INVALID_SPREADSHEET_ID',
+        message: '請輸入有效的 Google Sheet ID 或試算表網址',
+      };
+    }
+    cleanSheetId = extracted;
   }
-  return { ok: true, config: { gasUrl: validUrl, token: cleanToken } };
+
+  const spreadsheetTitle =
+    typeof rawConfig?.spreadsheetTitle === 'string' ? rawConfig.spreadsheetTitle.trim().slice(0, 120) : '';
+  const accountEmail =
+    typeof rawConfig?.accountEmail === 'string' ? rawConfig.accountEmail.trim().slice(0, 120) : '';
+
+  return {
+    ok: true,
+    config: {
+      clientIdOverride: rawClientOverride,
+      spreadsheetId: cleanSheetId,
+      spreadsheetTitle,
+      accountEmail,
+    },
+  };
 }
 
 /**
@@ -1387,23 +1410,6 @@ export function validateTransactionFields(
     ledger: cleanLedger,
   };
 }
-
-/**
- * 驗證 GAS Web App 網址是否為合法的 HTTPS URL。
- */
-export function validateGasUrl(rawUrl) {
-  if (typeof rawUrl !== 'string') return null;
-  const trimmed = rawUrl.trim();
-  if (!trimmed) return null;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'https:') return null;
-    return trimmed;
-  } catch {
-    return null;
-  }
-}
-
 
 export const STORAGE_KEYS = Object.freeze({
   config: 'sheetflow_config',
@@ -2025,33 +2031,6 @@ export function buildInstallmentPayloads(baseDraft, { periods, startDate } = {})
     );
   }
   return payloads;
-}
-
-/**
- * 產生 iOS「捷徑 → Apple Pay 交易自動化」背景直寫 GAS 的 JSON 範本。
- * 故意保留密鑰佔位符，不於 UI 或複製內容中明文暴露本機儲存的密鑰。
- */
-export function buildShortcutAutoPostTemplate({
-  ledger = MASTER_LEDGER_NAME,
-  paymentMethod = '信用卡',
-} = {}) {
-  const safeLedger = normalizeLedgerName(ledger);
-  const safePay = String(paymentMethod || '').trim() || '信用卡';
-  return JSON.stringify(
-    {
-      token: '貼上你的 GAS 密鑰',
-      transaction: {
-        type: TX_TYPE.expense,
-        category: 'auto',
-        amount: '[數量]',
-        paymentMethod: safePay,
-        merchant: '[商家]',
-        ledger: safeLedger,
-      },
-    },
-    null,
-    2,
-  );
 }
 
 /**

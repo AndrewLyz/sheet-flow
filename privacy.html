@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SheetFlow 隱私權政策</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f5f2eb;
+      --card: #faf8f4;
+      --text: #2b2a28;
+      --muted: #6e6a63;
+      --border: rgba(43, 42, 40, 0.12);
+      --accent: #3d6b8e;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #181a1d;
+        --card: #222529;
+        --text: #eceae4;
+        --muted: #a19e96;
+        --border: rgba(255, 255, 255, 0.1);
+        --accent: #7ab3df;
+      }
+    }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", "Noto Sans TC", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+      padding: 32px 16px 64px;
+    }
+    main {
+      max-width: 680px;
+      margin: 0 auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 28px 24px;
+    }
+    h1 { margin: 0 0 8px; font-size: 24px; }
+    h2 { margin: 24px 0 8px; font-size: 17px; }
+    p, li { color: var(--text); font-size: 15px; }
+    .meta { color: var(--muted); font-size: 13px; margin-bottom: 20px; }
+    a { color: var(--accent); }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 13px;
+      background: rgba(127, 127, 127, 0.12);
+      padding: 2px 6px;
+      border-radius: 6px;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>SheetFlow 隱私權政策</h1>
+    <p class="meta">最後更新日期：2026-12-29</p>
+
+    <p><strong>SheetFlow</strong> 是一款純前端靜態網頁應用（PWA），部署於 GitHub Pages，<strong>沒有任何自建後端伺服器或資料庫</strong>。你的所有記帳資料與設定僅儲存在你自己的瀏覽器本機以及你本人授權的 Google 試算表中。</p>
+
+    <h2>1. 我們向 Google 申請的權限（Scopes）</h2>
+    <ul>
+      <li><code>https://www.googleapis.com/auth/spreadsheets</code>：用於建立、初始化欄位標題與讀寫你的「SheetFlow 記帳本」試算表。</li>
+      <li><code>https://www.googleapis.com/auth/drive.file</code>：僅用於搜尋及管理由 SheetFlow 建立的「SheetFlow 記帳本」檔案，無法瀏覽或修改你 Google Drive 中的其他檔案。</li>
+      <li><code>https://www.googleapis.com/auth/userinfo.email</code>：僅用於在設定頁顯示目前連結的 Google 帳號 Email，方便辨識帳號。</li>
+    </ul>
+
+    <h2>2. 資料儲存與傳輸</h2>
+    <ul>
+      <li>OAuth 2.0 <code>access_token</code> 僅暫存於瀏覽器的 <code>sessionStorage</code>（關閉分頁即自動清除），不會上傳至任何第三方伺服器。</li>
+      <li>試算表 ID、離線快取與記帳待同步佇列僅儲存於你裝置上的瀏覽器 <code>localStorage</code>。</li>
+      <li>所有同步請求均由你的瀏覽器直接傳送至 Google 官方 API（<code>googleapis.com</code>），不會經過任何中繼伺服器。</li>
+    </ul>
+
+    <h2>3. 資料保留與撤銷授權</h2>
+    <p>你可以隨時在 SheetFlow 設定頁點選「登出並清除本機連線設定」，或前往 <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">Google 帳戶安全性設定</a> 撤銷 SheetFlow 的存取權限；你先前建立的 Google 試算表將完整保留在你的 Google Drive 中。</p>
+
+    <h2>4. 聯絡方式</h2>
+    <p>若對本隱私權政策有任何疑問，請透過專案 GitHub 儲存庫聯繫：<a href="https://github.com/AndrewLyz/sheet-flow" target="_blank" rel="noopener noreferrer">AndrewLyz/sheet-flow</a>。</p>
+  </main>
+</body>
+</html>

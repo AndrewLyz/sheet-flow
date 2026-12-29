@@ -14,15 +14,12 @@ Single-context repo (`GLOSSARY.md` at root, `docs/adr/`). See `docs/agents/domai
 
 ## Deployment
 
-When the user asks to push the project, complete all three steps in order:
+When the user asks to push the project, complete both steps in order:
 
 1. Verify `node --test tests/*.test.mjs` passes (confirms `APP_VERSION` in `sw.js` and `app.js` match in `x.xx.x.x` format).
-2. Run `git push` to publish the frontend to GitHub Pages.
-3. If `gas/.clasp.json` exists locally AND `gas/Code.gs` or `gas/appsscript.json` changed in the commits being pushed (`git diff @{u}..HEAD -- gas/Code.gs gas/appsscript.json` is non-empty, or the user explicitly requests a GAS deploy), deploy Apps Script from `gas/`:
-   - Run `clasp push -f`.
-   - Find the active versioned Web App deployment ID (the non-`@HEAD` entry) via `clasp list-deployments` — keep script and deployment IDs out of tracked files.
-   - Redeploy in place with `clasp deploy -i <deploymentId> -d "SheetFlow v<APP_VERSION>"` so the `/exec` URL stays unchanged.
-   - Otherwise skip Apps Script deployment so pure frontend changes do not consume Apps Script versions.
+2. Run `git push` to publish the frontend (including `src/config/sheetSchema.js` auto-synced headers) to GitHub Pages.
+
+SheetFlow no longer depends on Google Apps Script (GAS); schema updates take effect automatically on the next client sync via Google Sheets API v4.
 
 ## Browser verification
 
