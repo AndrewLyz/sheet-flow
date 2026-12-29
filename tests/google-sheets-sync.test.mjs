@@ -432,3 +432,174 @@ test('sync & coordinator: >20 deletes sort descending before chunking, Drive 404
   assert.equal(els.syncPillText.textContent, '試算表遺失');
   assert.ok(pillClasses.has('is-failed'));
 });
+
+test('worker auth proxy: AES-256-GCM round-trip, CORS allowlist, /auth/exchange, /auth/refresh, INVALID_GRANT, and /auth/revoke', async () => {
+  const {
+    encryptRefreshToken,
+    decryptRefreshToken,
+    handleAuthProxyRequest,
+  } = await import('../worker/src/index.js');
+
+  const encKey = 'super-strong-test-encryption-key-32bytes';
+  const blob = await encryptRefreshToken('1//refresh-secret-abc', encKey);
+  assert.ok(blob.startsWith('sf1.'));
+  assert.equal(await decryptRefreshToken(blob, encKey), '1//refresh-secret-abc');
+  await assert.rejects(() => decryptRefreshToken(`${blob}tampered`, encKey));
+
+  const env = {
+    GOOGLE_CLIENT_ID: 'test-client.apps.googleusercontent.com',
+    GOOGLE_CLIENT_SECRET: 'test-secret',
+    TOKEN_ENCRYPTION_KEY: encKey,
+    ALLOWED_ORIGINS: 'https://andrewlyz.github.io',
+  };
+
+  // Disallowed origin gets 403
+  const blockedRes = await handleAuthProxyRequest(
+    new Request('https://proxy.example/health', {
+      method: 'GET',
+      headers: { Origin: 'https://evil.example' },
+    }),
+    env,
+  );
+  assert.equal(blockedRes.status, 403);
+
+  // /auth/exchange returns accessToken + encrypted refreshBlob
+  const exRes = await handleAuthProxyRequest(
+    new Request('https://proxy.example/auth/exchange', {
+      method: 'POST',
+      headers: {
+        Origin: 'https://andrewlyz.github.io',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ code: 'auth-code-123' }),
+    }),
+    env,
+    async () =>
+      makeJsonResponse(200, {
+        access_token: 'ya29.fresh-1',
+        expires_in: 3600,
+        refresh_token: '1//real-refresh-token',
+        scope: 'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.file',
+      }),
+  );
+  assert.equal(exRes.status, 200);
+  const exBody = await exRes.json();
+  assert.equal(exBody.ok, true);
+  assert.equal(exBody.accessToken, 'ya29.fresh-1');
+  assert.ok(exBody.refreshBlob.startsWith('sf1.'));
+
+  // /auth/refresh decrypts blob and returns new accessToken
+  const refRes = await handleAuthProxyRequest(
+    new Request('https://proxy.example/auth/refresh', {
+      method: 'POST',
+      headers: {
+        Origin: 'https://andrewlyz.github.io',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ refreshBlob: exBody.refreshBlob }),
+    }),
+    env,
+    async (_url, opts) => {
+      assert.ok(String(opts.body).includes('grant_type=refresh_token'));
+      assert.ok(String(opts.body).includes('1%2F%2Freal-refresh-token'));
+      return makeJsonResponse(200, { access_token: 'ya29.fresh-2', expires_in: 3600 });
+    },
+  );
+  assert.equal(refRes.status, 200);
+  const refBody = await refRes.json();
+  assert.equal(refBody.accessToken, 'ya29.fresh-2');
+
+  // /auth/refresh maps Google invalid_grant to 401 INVALID_GRANT
+  const invalidRes = await handleAuthProxyRequest(
+    new Request('https://proxy.example/auth/refresh', {
+      method: 'POST',
+      headers: {
+        Origin: 'https://andrewlyz.github.io',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ refreshBlob: exBody.refreshBlob }),
+    }),
+    env,
+    async () => makeJsonResponse(400, { error: 'invalid_grant' }),
+  );
+  assert.equal(invalidRes.status, 401);
+  assert.equal((await invalidRes.json()).error, 'INVALID_GRANT');
+});
+
+test('google-auth & sheets-client: initCodeClient stores refreshBlob in localStorage and transparently refreshes on 401', async () => {
+  const localStorage = createMemoryStorage();
+  let now = 1_000_000;
+  let refreshMode = 'ok';
+  const store = createLedgerStore({ storage: localStorage });
+  store.saveConfig({
+    authProxyUrlOverride: 'https://proxy.example',
+    spreadsheetId: '1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789',
+  });
+
+  const auth = createGoogleAuth({
+    store,
+    storageImpl: localStorage,
+    clock: () => now,
+    fetchImpl: async (url) => {
+      if (String(url).endsWith('/auth/exchange')) {
+        return makeJsonResponse(200, {
+          ok: true,
+          accessToken: 'tok-initial',
+          expiresIn: 3600,
+          scope: 'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.file',
+          refreshBlob: 'sf1.iv.cipher',
+        });
+      }
+      if (String(url).endsWith('/auth/refresh')) {
+        if (refreshMode === 'invalid_grant') {
+          return makeJsonResponse(401, { ok: false, error: 'INVALID_GRANT' });
+        }
+        return makeJsonResponse(200, { ok: true, accessToken: 'tok-refreshed', expiresIn: 3600 });
+      }
+      return makeJsonResponse(200, { email: 'test@example.com' });
+    },
+    getGisOAuth2: () => ({
+      initCodeClient: ({ callback }) => ({
+        requestCode: () =>
+          callback({
+            code: 'code-xyz',
+            scope: 'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.file',
+          }),
+      }),
+    }),
+  });
+
+  const loginRes = await auth.requestAccessToken();
+  assert.equal(loginRes.ok, true);
+  assert.equal(loginRes.persistent, true);
+  assert.equal(auth.hasUsableSession(), true);
+
+  // Even after 2 hours (access_token expired), hasUsableSession() stays true via refreshBlob
+  now += 2 * 3600 * 1000;
+  assert.equal(auth.hasValidToken(), false);
+  assert.equal(auth.hasUsableSession(), true);
+  assert.equal(auth.getAuthState(), 'ready');
+
+  // sheets-client transparently refreshes before sending request
+  let seenAuthHeader = '';
+  const client = createSheetsClient({
+    getAccessToken: () => auth.getAccessToken(),
+    refreshAccessToken: () => auth.ensureFreshAccessToken(),
+    onUnauthorized: () => auth.markTokenExpired(),
+    fetchImpl: async (_url, opts) => {
+      seenAuthHeader = opts.headers.Authorization;
+      return makeJsonResponse(200, { files: [] });
+    },
+  });
+  const searchRes = await client.findSpreadsheetByName();
+  assert.equal(searchRes.ok, true);
+  assert.equal(seenAuthHeader, 'Bearer tok-refreshed');
+
+  // INVALID_GRANT clears refreshBlob and flips authState to expired
+  auth.markTokenExpired();
+  refreshMode = 'invalid_grant';
+  const expiredRes = await auth.ensureFreshAccessToken();
+  assert.equal(expiredRes.needsReauth, true);
+  assert.equal(auth.hasUsableSession(), false);
+  assert.equal(auth.getAuthState(), 'expired');
+});

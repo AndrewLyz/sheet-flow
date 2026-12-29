@@ -193,6 +193,7 @@ test('Slice 2: createLedgerStore manages BYOC config, corrupted storage recovery
   // Graceful fallback on corrupted storage
   assert.deepEqual(store.getConfig(), {
     clientIdOverride: '',
+    authProxyUrlOverride: '',
     spreadsheetId: '',
     spreadsheetTitle: '',
     accountEmail: '',
@@ -213,6 +214,7 @@ test('Slice 2: createLedgerStore manages BYOC config, corrupted storage recovery
   });
   assert.deepEqual(saved, {
     clientIdOverride: '',
+    authProxyUrlOverride: '',
     spreadsheetId: sheetId,
     spreadsheetTitle: '我的記帳本',
     accountEmail: 'demo@example.com',
@@ -231,6 +233,7 @@ test('Slice 2: createLedgerStore manages BYOC config, corrupted storage recovery
   assert.equal(store.hasValidConfig(), false);
   assert.deepEqual(store.getConfig(), {
     clientIdOverride: '',
+    authProxyUrlOverride: '',
     spreadsheetId: '',
     spreadsheetTitle: '',
     accountEmail: '',

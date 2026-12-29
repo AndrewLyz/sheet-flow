@@ -161,6 +161,10 @@ export function createSyncEngine({
     sheetsClient ||
     createSheetsClient({
       getAccessToken: () => (auth && typeof auth.getAccessToken === 'function' ? auth.getAccessToken() : ''),
+      refreshAccessToken:
+        auth && typeof auth.ensureFreshAccessToken === 'function'
+          ? () => auth.ensureFreshAccessToken()
+          : null,
       onUnauthorized: () => {
         if (auth && typeof auth.markTokenExpired === 'function') {
           auth.markTokenExpired();
@@ -182,8 +186,10 @@ export function createSyncEngine({
   }
 
   function hasValidToken() {
-    if (!auth || typeof auth.hasValidToken !== 'function') return true;
-    return auth.hasValidToken();
+    if (!auth) return true;
+    if (typeof auth.hasUsableSession === 'function') return auth.hasUsableSession();
+    if (typeof auth.hasValidToken === 'function') return auth.hasValidToken();
+    return true;
   }
 
   function getSpreadsheetId() {

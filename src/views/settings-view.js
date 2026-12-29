@@ -1200,7 +1200,13 @@ export function createSettingsView({ store, auth = null, state, els, helpers, ac
   function renderSettingsSheet() {
     const cfg = store.getConfig();
     const hasSheet = Boolean(cfg.spreadsheetId);
-    const hasToken = auth && typeof auth.hasValidToken === 'function' ? auth.hasValidToken() : false;
+    const hasToken = !auth
+      ? false
+      : typeof auth.hasUsableSession === 'function'
+      ? auth.hasUsableSession()
+      : typeof auth.hasValidToken === 'function'
+      ? auth.hasValidToken()
+      : false;
     const isExpired = hasSheet && (!hasToken || state.needsReauth);
     const isMissing = Boolean(state.sheetMissing);
 
@@ -1267,6 +1273,9 @@ export function createSettingsView({ store, auth = null, state, els, helpers, ac
     }
     if (els.googleClientIdInput) {
       els.googleClientIdInput.value = cfg.clientIdOverride || '';
+    }
+    if (els.googleAuthProxyInput) {
+      els.googleAuthProxyInput.value = cfg.authProxyUrlOverride || '';
     }
     if (els.googleSpreadsheetIdInput) {
       els.googleSpreadsheetIdInput.value = cfg.spreadsheetId || '';

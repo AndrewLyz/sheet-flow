@@ -70,9 +70,10 @@
 
     <h2>2. 資料儲存與傳輸</h2>
     <ul>
-      <li>OAuth 2.0 <code>access_token</code> 僅暫存於瀏覽器的 <code>sessionStorage</code>（關閉分頁即自動清除），不會上傳至任何第三方伺服器。</li>
+      <li>OAuth 2.0 <code>access_token</code> 與經 AES-256-GCM 加密的續期憑證僅儲存於你裝置上的瀏覽器 <code>localStorage</code>；登出時立即清除並撤銷授權。</li>
+      <li>為提供免 1 小時重新授權的靜默續期體驗，授權碼交換與權杖續期可經由無狀態 Cloudflare Worker 轉發至 Google OAuth 端點；該 Worker 不使用任何資料庫，且完全不會接觸或儲存你的任何記帳資料。</li>
       <li>試算表 ID、離線快取與記帳待同步佇列僅儲存於你裝置上的瀏覽器 <code>localStorage</code>。</li>
-      <li>所有同步請求均由你的瀏覽器直接傳送至 Google 官方 API（<code>googleapis.com</code>），不會經過任何中繼伺服器。</li>
+      <li>所有帳務讀寫請求均由你的瀏覽器直接傳送至 Google 官方 API（<code>googleapis.com</code>），不會經過任何中繼伺服器。</li>
     </ul>
 
     <h2>3. 資料保留與撤銷授權</h2>

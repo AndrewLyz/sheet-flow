@@ -68,8 +68,10 @@ export function createSyncCoordinator({ store, syncEngine, auth = null, state, e
   }
 
   function hasValidAuthToken() {
-    if (!auth || typeof auth.hasValidToken !== 'function') return true;
-    return auth.hasValidToken();
+    if (!auth) return true;
+    if (typeof auth.hasUsableSession === 'function') return auth.hasUsableSession();
+    if (typeof auth.hasValidToken === 'function') return auth.hasValidToken();
+    return true;
   }
 
   function applyAuthAndSheetFlags(res) {

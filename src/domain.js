@@ -4,19 +4,23 @@
 
 import {
   DEFAULT_GOOGLE_CLIENT_ID,
+  DEFAULT_AUTH_PROXY_URL,
   DEFAULT_LEDGERS as SCHEMA_DEFAULT_LEDGERS,
   DEFAULT_EXPENSE_CATEGORIES as SCHEMA_EXPENSE_CATEGORIES,
   DEFAULT_INCOME_CATEGORIES as SCHEMA_INCOME_CATEGORIES,
   DEFAULT_PAYMENT_METHODS as SCHEMA_PAYMENT_METHODS,
   extractSpreadsheetId,
   isValidGoogleClientId,
+  isValidAuthProxyUrl,
   buildSpreadsheetUrl,
 } from './config/sheetSchema.js';
 
 export {
   DEFAULT_GOOGLE_CLIENT_ID,
+  DEFAULT_AUTH_PROXY_URL,
   extractSpreadsheetId,
   isValidGoogleClientId,
+  isValidAuthProxyUrl,
   buildSpreadsheetUrl,
 };
 
@@ -1342,6 +1346,23 @@ export function validateConfigInput(rawConfig) {
     cleanSheetId = extracted;
   }
 
+  const rawProxyOverride =
+    typeof rawConfig?.authProxyUrlOverride === 'string'
+      ? rawConfig.authProxyUrlOverride.trim()
+      : '';
+  let cleanProxyUrl = '';
+  if (rawProxyOverride) {
+    const validProxy = isValidAuthProxyUrl(rawProxyOverride);
+    if (!validProxy) {
+      return {
+        ok: false,
+        error: 'INVALID_AUTH_PROXY_URL',
+        message: 'Auth Proxy 網址須為有效的 HTTPS 網址',
+      };
+    }
+    cleanProxyUrl = validProxy;
+  }
+
   const spreadsheetTitle =
     typeof rawConfig?.spreadsheetTitle === 'string' ? rawConfig.spreadsheetTitle.trim().slice(0, 120) : '';
   const accountEmail =
@@ -1351,6 +1372,7 @@ export function validateConfigInput(rawConfig) {
     ok: true,
     config: {
       clientIdOverride: rawClientOverride,
+      authProxyUrlOverride: cleanProxyUrl,
       spreadsheetId: cleanSheetId,
       spreadsheetTitle,
       accountEmail,

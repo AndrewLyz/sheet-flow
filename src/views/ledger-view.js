@@ -138,7 +138,13 @@ export function createLedgerView({ store, auth = null, state, els, helpers, acti
     }
 
     const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
-    const tokenValid = auth && typeof auth.hasValidToken === 'function' ? auth.hasValidToken() : true;
+    const tokenValid = !auth
+      ? true
+      : typeof auth.hasUsableSession === 'function'
+      ? auth.hasUsableSession()
+      : typeof auth.hasValidToken === 'function'
+      ? auth.hasValidToken()
+      : true;
     if (!store.hasValidConfig()) {
       els.recordsStatusBanner.hidden = false;
       els.recordsStatusBanner.appendChild(

@@ -8,6 +8,11 @@
 export const DEFAULT_GOOGLE_CLIENT_ID =
   '1017268170341-4j0cvvos6rrcv7akq8vb7mrno26qd1oe.apps.googleusercontent.com';
 
+// 部署 Cloudflare Worker（worker/src/index.js）後填入正式網址即可啟用長期靜默續期；
+// 留空時會自動降級為純前端 1 小時 Token Client 模式。
+export const DEFAULT_AUTH_PROXY_URL =
+  'https://sheetflow-auth-proxy.acvin731102.workers.dev';
+
 export const GOOGLE_OAUTH_SCOPES = Object.freeze([
   'https://www.googleapis.com/auth/spreadsheets',
   'https://www.googleapis.com/auth/drive.file',
@@ -268,6 +273,25 @@ export function isValidGoogleClientId(input) {
   const raw = typeof input === 'string' ? input.trim() : '';
   if (!raw) return false;
   return /^[a-zA-Z0-9._-]+\.apps\.googleusercontent\.com$/.test(raw);
+}
+
+/**
+ * 驗證 OAuth Refresh Proxy 網址（允許 HTTPS 或本機 localhost / 127.0.0.1 HTTP 開發測試）。
+ */
+export function isValidAuthProxyUrl(input) {
+  const raw = typeof input === 'string' ? input.trim() : '';
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    const isHttps = parsed.protocol === 'https:';
+    const isLocalHttp =
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
+    if (!isHttps && !isLocalHttp) return null;
+    return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/g, '');
+  } catch {
+    return null;
+  }
 }
 
 /**

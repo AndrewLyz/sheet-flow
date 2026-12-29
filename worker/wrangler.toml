@@ -1,0 +1,6 @@
+name = "sheetflow-auth-proxy"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+ALLOWED_ORIGINS = "https://andrewlyz.github.io,http://127.0.0.1:8765,http://localhost:8765,http://localhost:8080,http://localhost:4173"

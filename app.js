@@ -108,7 +108,7 @@ export {
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.17.0.0';
+export const APP_VERSION = '0.17.1.0';
 import {
   MASKED_AMOUNT,
   EXPENSE_CATEGORIES,
@@ -931,6 +931,7 @@ function initBrowserApp() {
     syncSchemaBtn: document.getElementById('sync-schema-btn'),
     openSheetLink: document.getElementById('open-sheet-link'),
     googleClientIdInput: document.getElementById('google-client-id-input'),
+    googleAuthProxyInput: document.getElementById('google-auth-proxy-input'),
     googleSpreadsheetIdInput: document.getElementById('google-spreadsheet-id-input'),
     saveAdvancedConfigBtn: document.getElementById('save-advanced-config-btn'),
     connectionResult: document.getElementById('connection-result'),
@@ -2958,7 +2959,7 @@ function initBrowserApp() {
       openSettingsSheet(0);
       return;
     }
-    if (!googleAuth.hasValidToken()) {
+    if (!googleAuth.hasUsableSession()) {
       void handleConnectGoogle({ prompt: '' });
       return;
     }
@@ -3506,7 +3507,7 @@ function initBrowserApp() {
       els.syncSchemaBtn.textContent = '檢查中…';
       if (els.connectionResult) els.connectionResult.hidden = true;
       try {
-        if (!googleAuth.hasValidToken()) {
+        if (!googleAuth.hasUsableSession()) {
           await handleConnectGoogle({ prompt: '' });
           return;
         }
@@ -3551,6 +3552,7 @@ function initBrowserApp() {
       try {
         const nextCfg = store.saveConfig({
           clientIdOverride: els.googleClientIdInput ? els.googleClientIdInput.value : '',
+          authProxyUrlOverride: els.googleAuthProxyInput ? els.googleAuthProxyInput.value : '',
           spreadsheetId: els.googleSpreadsheetIdInput ? els.googleSpreadsheetIdInput.value : '',
         });
         state.sheetMissing = false;

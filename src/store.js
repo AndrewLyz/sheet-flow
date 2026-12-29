@@ -4,6 +4,7 @@
 
 import {
   DEFAULT_GOOGLE_CLIENT_ID,
+  DEFAULT_AUTH_PROXY_URL,
   EXPENSE_CATEGORIES,
   INCOME_CATEGORIES,
   PAYMENT_METHODS,
@@ -146,12 +147,20 @@ export function createLedgerStore({
       ? {
           clientIdOverride:
             typeof raw.clientIdOverride === 'string' ? raw.clientIdOverride.trim() : '',
+          authProxyUrlOverride:
+            typeof raw.authProxyUrlOverride === 'string' ? raw.authProxyUrlOverride.trim() : '',
           spreadsheetId: typeof raw.spreadsheetId === 'string' ? raw.spreadsheetId.trim() : '',
           spreadsheetTitle:
             typeof raw.spreadsheetTitle === 'string' ? raw.spreadsheetTitle.trim() : '',
           accountEmail: typeof raw.accountEmail === 'string' ? raw.accountEmail.trim() : '',
         }
-      : { clientIdOverride: '', spreadsheetId: '', spreadsheetTitle: '', accountEmail: '' };
+      : {
+          clientIdOverride: '',
+          authProxyUrlOverride: '',
+          spreadsheetId: '',
+          spreadsheetTitle: '',
+          accountEmail: '',
+        };
     cachedConfigRaw = rawStr;
     cachedConfigObj = normalized;
     return { ...normalized };
@@ -159,6 +168,10 @@ export function createLedgerStore({
 
   function getEffectiveClientId() {
     return getConfig().clientIdOverride || DEFAULT_GOOGLE_CLIENT_ID;
+  }
+
+  function getEffectiveAuthProxyUrl() {
+    return getConfig().authProxyUrlOverride || DEFAULT_AUTH_PROXY_URL;
   }
 
   function hasValidConfig() {
@@ -174,6 +187,10 @@ export function createLedgerStore({
             rawConfig.clientIdOverride !== undefined
               ? rawConfig.clientIdOverride
               : current.clientIdOverride,
+          authProxyUrlOverride:
+            rawConfig.authProxyUrlOverride !== undefined
+              ? rawConfig.authProxyUrlOverride
+              : current.authProxyUrlOverride,
           spreadsheetId:
             rawConfig.spreadsheetId !== undefined ? rawConfig.spreadsheetId : current.spreadsheetId,
           spreadsheetTitle:
@@ -3043,6 +3060,7 @@ export function createLedgerStore({
   return {
     getConfig,
     getEffectiveClientId,
+    getEffectiveAuthProxyUrl,
     hasValidConfig,
     saveConfig,
     clearConfig,

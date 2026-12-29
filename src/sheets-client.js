@@ -55,13 +55,26 @@ function buildContiguousRangesDesc(rowNumbers = []) {
 
 export function createSheetsClient({
   getAccessToken = () => '',
+  refreshAccessToken = null,
   onUnauthorized = () => {},
   fetchImpl = (...args) => globalThis.fetch(...args),
   timeoutMs = 15000,
   writeTimeoutMs = 25000,
 } = {}) {
-  async function googleFetchJson(url, options = {}, { isWrite = false, signal = null } = {}) {
-    const token = getAccessToken();
+  async function googleFetchJson(
+    url,
+    options = {},
+    { isWrite = false, signal = null, _retried = false } = {},
+  ) {
+    let token = getAccessToken();
+    if (!token && typeof refreshAccessToken === 'function') {
+      const refRes = await refreshAccessToken();
+      if (refRes && refRes.ok && refRes.accessToken) {
+        token = refRes.accessToken;
+      } else if (refRes && (refRes.offline || refRes.retryable)) {
+        return refRes;
+      }
+    }
     if (!token) {
       return {
         ok: false,
@@ -127,6 +140,15 @@ export function createSheetsClient({
 
       if (res.status === 401) {
         onUnauthorized();
+        if (!_retried && typeof refreshAccessToken === 'function') {
+          const refRes = await refreshAccessToken();
+          if (refRes && refRes.ok && refRes.accessToken) {
+            return googleFetchJson(url, options, { isWrite, signal, _retried: true });
+          }
+          if (refRes && (refRes.offline || refRes.retryable)) {
+            return refRes;
+          }
+        }
         return {
           ok: false,
           status: 401,

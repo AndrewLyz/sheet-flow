@@ -7838,10 +7838,18 @@ html[data-theme="glass-flat"] .k-btn.is-submit.is-long-press {
   display: none;
 }
 
-.google-sheet-link-btn {
+.google-sheet-actions .ios-secondary-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  padding: 0 10px;
+  font-size: 13.5px;
+  line-height: 1.2;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.google-sheet-link-btn {
   text-decoration: none;
   box-sizing: border-box;
 }

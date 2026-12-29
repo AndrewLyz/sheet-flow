@@ -803,7 +803,7 @@
                 <div id="google-sheet-actions" class="settings-row google-sheet-actions" hidden>
                   <div class="settings-btn-row">
                     <button type="button" id="sync-schema-btn" class="ios-secondary-btn">一鍵同步欄位結構</button>
-                    <a id="open-sheet-link" class="ios-secondary-btn google-sheet-link-btn" href="#" target="_blank" rel="noopener noreferrer">開啟我的 Google Sheet</a>
+                    <a id="open-sheet-link" class="ios-secondary-btn google-sheet-link-btn" href="#" target="_blank" rel="noopener noreferrer">開啟 Google Sheet</a>
                   </div>
                 </div>
 
@@ -819,6 +819,18 @@
                     type="text"
                     class="text-input"
                     placeholder="留空即使用預設 SheetFlow Client ID"
+                    autocomplete="off"
+                    spellcheck="false"
+                  >
+                </div>
+                <div class="settings-row">
+                  <label class="settings-label" for="google-auth-proxy-input">覆寫 Auth Proxy URL（選填，免 1 小時重登）</label>
+                  <input
+                    id="google-auth-proxy-input"
+                    type="url"
+                    inputmode="url"
+                    class="text-input"
+                    placeholder="https://sheetflow-auth-proxy....workers.dev"
                     autocomplete="off"
                     spellcheck="false"
                   >
@@ -915,7 +927,7 @@
               </section>
 
               <div class="version-footer">
-                <p id="app-version" class="app-version">SheetFlow v0.17.0.0</p>
+                <p id="app-version" class="app-version">SheetFlow v0.17.1.0</p>
                 <button type="button" id="check-update-btn" class="version-update-btn">檢查更新</button>
               </div>
             </div>
