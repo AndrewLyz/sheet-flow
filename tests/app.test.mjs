@@ -5659,7 +5659,8 @@ test('v0.15.9.0 (U2): editorView preserves per-type category across switch and o
   assert.equal(state.sheetCategoryTouched, true);
   assert.equal(state.sheetPaymentTouched, true);
   assert.notEqual(state.editorBudgetBase, 999);
-  assert.equal(state.editorBudgetBase?.key, `${MASTER_LEDGER_NAME}|2026-12|運動娛樂|`);
+  const todayYm = formatLocalDate(new Date()).slice(0, 7);
+  assert.equal(state.editorBudgetBase?.key, `${MASTER_LEDGER_NAME}|${todayYm}|運動娛樂|`);
 });
 
 test('v0.15.9.0 (P3): >24-month applyRemoteYear overflows into session memory cache without exceeding 24 persisted months', () => {
@@ -6625,7 +6626,7 @@ test('v0.16.1.0 (P5b): extracted syncCoordinator, queueView, templatesView, and 
 
 test('v0.16.3.0 (P1+U1): frontend SWR version check and #待分類 pinned chip', async () => {
   const storage = createMemoryStorage();
-  const store = createLedgerStore({ storage });
+  const store = createLedgerStore({ storage, clock: () => '2026-12-29T00:00:00Z' });
   store.saveConfig({ spreadsheetId: 'sheet-swr-1234567890' });
   let pullCount = 0;
   const { createSyncCoordinator } = await import('../src/sync-coordinator.js');
