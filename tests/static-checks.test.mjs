@@ -88,7 +88,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.17.1.0'));
+  assert.ok(html.includes('SheetFlow v0.17.1.1'));
   assert.ok(html.includes('id="cal-yesterday-btn"'));
   assert.ok(html.includes('id="edit-save-more-btn"'));
   assert.ok(html.includes('id="budget-sync-future-btn"'));
@@ -1251,9 +1251,9 @@ test('v0.16.7.0 (P1+U1+V1+U2+F1+F2): persistent lastSeenTxVer, pinned #待分類
   const glossary = readText('GLOSSARY.md');
   const adr05 = readText('docs/adr/0005-offline-first-mutation-queue.md');
 
-  assert.ok(app.includes("export const APP_VERSION = '0.17.1.0';"));
-  assert.ok(sw.includes("const APP_VERSION = '0.17.1.0';"));
-  assert.ok(html.includes('SheetFlow v0.17.1.0'));
+  assert.ok(app.includes("export const APP_VERSION = '0.17.1.1';"));
+  assert.ok(sw.includes("const APP_VERSION = '0.17.1.1';"));
+  assert.ok(html.includes('SheetFlow v0.17.1.1'));
 
   assert.ok(storeSrc.includes('getLastSeenTxVer'));
   assert.ok(storeSrc.includes('setLastSeenTxVer'));
@@ -1367,6 +1367,13 @@ test('v0.16.6.0/v0.16.8.0: Google Drive modifiedTime SWR replaces legacy GAS per
   const adr21 = readText('docs/adr/0021-gis-oauth-sheets-api-direct-sync.md');
   assert.ok(syncSrc.includes('getSpreadsheetDriveMeta'));
   assert.ok(adr21.includes('drive.file'));
+});
+
+test('v0.17.1.1: segmented control isolates stacking context so thumb never occludes active label on iOS WebKit', () => {
+  const css = readText('styles.css');
+  assert.match(css, /\.segmented\s*\{[^}]*isolation:\s*isolate;/);
+  assert.match(css, /\.segmented-thumb\s*\{[^}]*z-index:\s*0;/);
+  assert.match(css, /\.segmented-btn\s*\{[^}]*z-index:\s*2;[^}]*transform:\s*translateZ\(0\);/);
 });
 
 

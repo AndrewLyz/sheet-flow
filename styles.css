@@ -2616,6 +2616,7 @@ button:active:not(:disabled) {
 .segmented {
   --seg-count: 2;
   position: relative;
+  isolation: isolate;
   display: grid;
   grid-template-columns: repeat(var(--seg-count, 2), minmax(0, 1fr));
   padding: 2px;
@@ -2636,6 +2637,7 @@ button:active:not(:disabled) {
 
 .segmented.is-dragging .segmented-thumb {
   transition: none;
+  will-change: transform;
   background: var(--seg-thumb-drag-bg);
   box-shadow: var(--seg-thumb-drag-shadow);
 }
@@ -2647,6 +2649,7 @@ button:active:not(:disabled) {
 
 .segmented-thumb {
   position: absolute;
+  z-index: 0;
   top: 2px;
   bottom: 2px;
   left: 2px;
@@ -2655,7 +2658,6 @@ button:active:not(:disabled) {
   border-radius: 999px;
   box-shadow: var(--seg-thumb-shadow);
   transition: transform 280ms var(--spring-lens);
-  will-change: transform;
   pointer-events: none;
 }
 
@@ -2677,7 +2679,8 @@ button:active:not(:disabled) {
 
 .segmented-btn {
   position: relative;
-  z-index: 1;
+  z-index: 2;
+  transform: translateZ(0);
   height: 28px;
   font-size: 13px;
   font-weight: 600;
@@ -2690,7 +2693,7 @@ button:active:not(:disabled) {
 }
 
 .segmented-btn:active {
-  transform: none;
+  transform: translateZ(0);
   opacity: 0.78;
 }
 
