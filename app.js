@@ -108,7 +108,7 @@ export {
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.18.0.0';
+export const APP_VERSION = '0.18.0.1';
 import {
   MASKED_AMOUNT,
   EXPENSE_CATEGORIES,
@@ -3713,6 +3713,8 @@ function initBrowserApp() {
         type: state.recurringFormType,
         amount: rawAmount,
         category: state.recurringFormCategory,
+        subcategory: state.recurringFormSubcategory || '',
+        tags: Array.isArray(state.recurringFormTags) ? [...state.recurringFormTags] : [],
         paymentMethod: state.recurringFormPayment,
         ledger: state.recurringFormLedger,
         merchant: els.recurringMerchantInput ? els.recurringMerchantInput.value : '',

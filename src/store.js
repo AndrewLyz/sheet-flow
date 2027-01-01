@@ -178,7 +178,10 @@ export function createLedgerStore({
       hiddenMerchants: [...obj.hiddenMerchants],
       merchantNotes: cloneNotesMap(obj.merchantNotes),
       hiddenMerchantNotes: cloneNotesMap(obj.hiddenMerchantNotes),
-      recurringRules: obj.recurringRules.map((r) => ({ ...r })),
+      recurringRules: obj.recurringRules.map((r) => ({
+        ...r,
+        tags: Array.isArray(r.tags) ? [...r.tags] : [],
+      })),
       skippedRecurringIds: [...obj.skippedRecurringIds],
       budgets: cloneBudgetsMap(obj.budgets),
       quickTemplates: obj.quickTemplates.map((t) => ({ ...t })),
@@ -2261,6 +2264,8 @@ export function createLedgerStore({
         ? catalogs.incomeCategories[0] || INCOME_CATEGORIES[0]
         : catalogs.expenseCategories[0] || EXPENSE_CATEGORIES[0];
     const category = String(raw?.category || defaultCat).trim().slice(0, 30) || defaultCat;
+    const subcategory = typeof raw?.subcategory === 'string' ? raw.subcategory.trim().slice(0, 20) : '';
+    const tags = parseTagsField(raw?.tags);
     const paymentMethod =
       String(raw?.paymentMethod || catalogs.paymentMethods[0] || PAYMENT_METHODS[0])
         .trim()
@@ -2276,6 +2281,8 @@ export function createLedgerStore({
       type,
       amount,
       category,
+      subcategory,
+      tags,
       paymentMethod,
       ledger,
       merchant,
@@ -2367,6 +2374,8 @@ export function createLedgerStore({
           type: rule.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense,
           merchant: rule.merchant || '',
           category: rule.category,
+          subcategory: rule.subcategory || '',
+          tags: parseTagsField(rule.tags),
           amount: Math.max(0, Math.round(Number(rule.amount) || 0)),
           paymentMethod: rule.paymentMethod,
           note: rule.note || '',
@@ -3248,6 +3257,14 @@ export function createLedgerStore({
       const next = [...catalogs.commonTags];
       next[idx] = nextTag;
       catalogs.commonTags = next;
+      catalogs.recurringRules = (catalogs.recurringRules || []).map((r) => {
+        const rTags = parseTagsField(r.tags);
+        if (!rTags.includes(oldTag)) return r;
+        return {
+          ...r,
+          tags: parseTagsField(rTags.map((t) => (t === oldTag ? nextTag : t))),
+        };
+      });
     } else {
       const cat = String(scope || '').trim();
       const cur = Array.isArray(catalogs.categoryTags?.[cat]) ? catalogs.categoryTags[cat] : [];
@@ -3346,6 +3363,11 @@ export function createLedgerStore({
     const nextList = [...cur, sub];
     catalogs.subcategories = { ...catalogs.subcategories, [cat]: nextList };
     catalogs.categoryTags = { ...catalogs.categoryTags, [cat]: nextList };
+    catalogs.recurringRules = (catalogs.recurringRules || []).map((r) =>
+      r.category === cat && String(r.subcategory || '').trim() === oldSub
+        ? { ...r, subcategory: nextSub }
+        : r,
+    );
     catalogs.updatedAt = clock();
     catalogs.dirty = true;
     return saveCatalogsState(catalogs);
@@ -3367,6 +3389,11 @@ export function createLedgerStore({
     nextList[idx] = nextSub;
     catalogs.subcategories = { ...catalogs.subcategories, [cat]: nextList };
     catalogs.categoryTags = { ...catalogs.categoryTags, [cat]: nextList };
+    catalogs.recurringRules = (catalogs.recurringRules || []).map((r) =>
+      r.category === cat && String(r.subcategory || '').trim() === oldSub
+        ? { ...r, subcategory: nextSub }
+        : r,
+    );
     catalogs.updatedAt = clock();
     catalogs.dirty = true;
     const saved = saveCatalogsState(catalogs);
@@ -3385,6 +3412,11 @@ export function createLedgerStore({
     const nextList = cur.filter((s) => s !== sub);
     catalogs.subcategories = { ...catalogs.subcategories, [cat]: nextList };
     catalogs.categoryTags = { ...catalogs.categoryTags, [cat]: nextList };
+    catalogs.recurringRules = (catalogs.recurringRules || []).map((r) =>
+      r.category === cat && String(r.subcategory || '').trim() === oldSub
+        ? { ...r, subcategory: nextSub }
+        : r,
+    );
     catalogs.updatedAt = clock();
     catalogs.dirty = true;
     return saveCatalogsState(catalogs);

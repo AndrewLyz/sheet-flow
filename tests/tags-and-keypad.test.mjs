@@ -15,6 +15,7 @@ import {
   TX_TYPE,
   MASTER_LEDGER_NAME,
   matchesTransactionSearch,
+  sanitizeSkippedRecurringIds,
 } from '../src/domain.js';
 import {
   getTransactionTags,
@@ -255,7 +256,8 @@ test('v0.18 Analytics & Sync: analytics tagSummary + Sheets sync writes tags col
   assert.equal(appendedRecords[0].tags, '早餐, 報帳');
   const setRes = await syncEngine.syncSettings();
   assert.equal(setRes.ok, true);
-  assert.ok(writtenSettings.some((e) => e.key === 'categoryTags'));
+  assert.ok(writtenSettings.some((e) => e.key === 'subcategories'));
+  assert.equal(writtenSettings.some((e) => e.key === 'categoryTags'), false);
   assert.ok(writtenSettings.some((e) => e.key === 'commonTags'));
 });
 
@@ -617,4 +619,64 @@ test('v0.18 UI Polish: elevated 3-theme accordion markup/CSS, M1 shimmer skeleto
   } finally {
     globalThis.document = prevDoc;
   }
+});
+
+test('v0.18 Settings hygiene: skippedRecurringIds prunes entries older than 24 months while keeping recent, future, and non-dated IDs', () => {
+  const input = [
+    'rec_rent_2024-12', // > 24 months before 2027-01 -> pruned
+    'rec_rent_2025-01', // exactly 24 months -> kept
+    'rec_rent_2026-12', // recent -> kept
+    'rec_rent_2027-03', // future -> kept
+    'rec_ins_2024',     // year < 2025 -> pruned
+    'rec_ins_2025',     // year === 2025 -> kept
+    'rec_legacy_custom', // no date suffix -> kept conservatively
+  ];
+  const result = sanitizeSkippedRecurringIds(input, { todayIso: '2027-01-02', retentionMonths: 24 });
+  assert.deepEqual(result, [
+    'rec_rent_2025-01',
+    'rec_rent_2026-12',
+    'rec_rent_2027-03',
+    'rec_ins_2025',
+    'rec_legacy_custom',
+  ]);
+});
+
+test('v0.18 Recurring Rules: subcategory & tags persistence, materialization, cascade rename, and modal markup', () => {
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  assert.ok(html.includes('id="recurring-subcat-pills"'));
+  assert.ok(html.includes('id="recurring-tags-pills"'));
+
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage, clock: () => '2027-01-05T10:00:00.000Z' });
+
+  const rule = store.addRecurringRule({
+    type: TX_TYPE.expense,
+    amount: 15000,
+    category: '居住日用',
+    subcategory: '房租',
+    tags: ['報帳', '代墊'],
+    paymentMethod: '轉帳',
+    ledger: MASTER_LEDGER_NAME,
+    merchant: '房東',
+    note: '每月房租',
+    frequency: 'monthly',
+    dayOfMonth: 5,
+    startDate: '2027-01-01',
+    enabled: true,
+  });
+  assert.equal(rule.subcategory, '房租');
+  assert.deepEqual(rule.tags, ['報帳', '代墊']);
+
+  // Materialize due recurring occurrence -> inherits subcategory & tags
+  const created = store.applyDueRecurringRules('2027-01-05');
+  assert.equal(created.length, 1);
+  assert.equal(created[0].subcategory, '房租');
+  assert.deepEqual(created[0].tags, ['報帳', '代墊']);
+
+  // Cascade rename subcategory & common tag -> updates recurringRules
+  store.renameSubcategory('居住日用', '房租', '租金');
+  store.renameTag('__common__', '報帳', '公司報帳');
+  const updatedRule = store.getCatalogs().recurringRules.find((r) => r.id === rule.id);
+  assert.equal(updatedRule.subcategory, '租金');
+  assert.deepEqual(updatedRule.tags, ['公司報帳', '代墊']);
 });

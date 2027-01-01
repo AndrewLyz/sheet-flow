@@ -8317,6 +8317,11 @@ html[data-theme="paper-dark"] .segmented {
   margin: 0;
 }
 
+.editor-accordion-panel .sheet-cat-grid {
+  padding: 6px 8px 10px;
+  margin: 0 -4px;
+}
+
 .editor-accordion-panel .sheet-tag-section {
   padding-top: 4px;
 }

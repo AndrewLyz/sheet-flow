@@ -12,13 +12,15 @@ status: accepted
    - `src/config/sheetSchema.js` 於 `Transactions` 新增第 12 欄 **`小分類`**（`key: 'subcategory'`），推上 GitHub Pages 後由 `ensureSchema()` 自動於右側補齊，舊資料留空即完全向下相容。
    - 試算表結構清晰分離：`分類`（大分類，如 `飲食`）、`小分類`（單選細項，如 `早餐`）、`標籤`（跨分類多選，如 `報帳, 旅遊`）。
 2. **分類目錄升級（`catalogs.subcategories`）與級聯更名**：
-   - `catalogs` 新增 `subcategories` 對應表（同步於 `Settings` 工作表），首次升級自動承接既有 `categoryTags` 或預設清單 `DEFAULT_SUBCATEGORIES`；大分類更名時自動遷移 `subcategories[oldName] -> subcategories[nextName]`。
+   - `catalogs` 新增 `subcategories` 對應表（同步於 `Settings` 工作表；停止雙寫舊鍵 `categoryTags`，僅保留唯讀回退相容），首次升級自動承接既有 `categoryTags` 或預設清單 `DEFAULT_SUBCATEGORIES`；大分類更名時自動遷移 `subcategories[oldName] -> subcategories[nextName]`。
+   - 同步清理：`skippedRecurringIds` 除既有筆數上限外，額外保留近 24 個月內（含未來與無日期後綴）之略過紀錄，避免 `Settings` 儲存格長期膨脹。
    - 小分類更名時會級聯更新本機與雲端歷史交易的 `subcategory` 欄位（`pendingRenames` `kind: 'subcategories'`）。
    - `標籤` 則回歸純跨分類多選（`commonTags`，如 `報帳`、`代墊`、`旅遊`），記帳編輯器內新增標籤直接收錄至跨分類標籤清單。
 3. **條列式編輯器整合（不增加新列）**：
    - 「分類」列右側摘要顯示 `飲食 · 早餐`（未選小分類則顯示 `飲食`）。
    - 展開「分類」手風琴時，上方為大分類格線、下方緊接該分類的小分類膠囊與 `＋ 新增小分類`；選取或新增小分類後自動收合「分類」並銜接展開「標籤」手風琴（再點一次已選小分類則取消選取並留於分類面板）。
    - 選取常用店家時，連同該店家最近使用的 `subcategory` 一併自動帶入。
+   - **固定收支規則（`recurringRules`）同步對齊**：新增／編輯固定收支與「設為固定」預填均支援 `subcategory`（單選）與 `tags`（多選），自動補記時完整寫入交易明細，且小分類或跨分類標籤更名時同步級聯更新固定收支規則。
 4. **預算與分析頁連動**：
    - **預算**維持以大分類為單位管理，避免維護過多細項預算的負擔。
    - **分析頁**於 `dimension === 'category'` 點選任一大分類下鑽時，自動呈現「`${category} · 小分類拆解`」佔比長條，點擊小分類可再進一步篩選明細。

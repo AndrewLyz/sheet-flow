@@ -826,6 +826,8 @@ export function sanitizeRecurringRules(list) {
       type,
       amount,
       category: String(raw.category || (type === TX_TYPE.income ? '薪資' : '固定與其他')).trim().slice(0, 30),
+      subcategory: typeof raw.subcategory === 'string' ? raw.subcategory.trim().slice(0, 20) : '',
+      tags: parseTagsField(raw.tags),
       paymentMethod: String(raw.paymentMethod || '現金').trim().slice(0, 30),
       ledger: normalizeLedgerName(raw.ledger),
       merchant: typeof raw.merchant === 'string' ? raw.merchant.trim().slice(0, 60) : '',
@@ -1114,13 +1116,31 @@ export function computeBudgetModel({
   };
 }
 
-export function sanitizeSkippedRecurringIds(list) {
+export const SKIPPED_RECURRING_RETENTION_MONTHS = 24;
+
+export function sanitizeSkippedRecurringIds(
+  list,
+  { todayIso = formatLocalDate(new Date()), retentionMonths = SKIPPED_RECURRING_RETENTION_MONTHS } = {},
+) {
   if (!Array.isArray(list)) return [];
+  const baseYm = /^\d{4}-\d{2}/.test(String(todayIso || ''))
+    ? String(todayIso).slice(0, 7)
+    : formatLocalDate(new Date()).slice(0, 7);
+  const keepMonths = Math.max(1, Math.floor(Number(retentionMonths) || SKIPPED_RECURRING_RETENTION_MONTHS));
+  const cutoffYm = shiftYearMonth(baseYm, -keepMonths);
+  const cutoffYear = Number(cutoffYm.slice(0, 4));
+
   const seen = new Set();
   const res = [];
   for (const raw of list) {
     const clean = typeof raw === 'string' ? raw.trim().slice(0, 120) : '';
     if (!clean || !clean.startsWith('rec_') || seen.has(clean)) continue;
+    const monthMatch = clean.match(/_(\d{4}-\d{2})$/);
+    if (monthMatch && monthMatch[1] < cutoffYm) continue;
+    if (!monthMatch) {
+      const yearMatch = clean.match(/_(\d{4})$/);
+      if (yearMatch && Number(yearMatch[1]) < cutoffYear) continue;
+    }
     seen.add(clean);
     res.push(clean);
   }

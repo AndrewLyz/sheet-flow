@@ -16,6 +16,7 @@ import {
   getMaxDayForRecurringMonth,
   resolveMonthlyOccurrenceDate,
   computeNextRecurringOccurrenceDate,
+  parseTagsField,
 } from '../domain.js';
 import {
   computeSettingsTabPage,
@@ -1305,7 +1306,10 @@ export function createSettingsView({ store, auth = null, state, els, helpers, ac
 
       const nextDate = computeNextRecurringOccurrenceDate(rule, today);
       const statusText = rule.enabled === false ? '已暫停' : `下次 ${nextDate.slice(5).replace('-', '/')}`;
-      const metaParts = [rule.category, rule.paymentMethod];
+      const catLabel = rule.subcategory ? `${rule.category} · ${rule.subcategory}` : rule.category;
+      const metaParts = [catLabel, rule.paymentMethod];
+      const ruleTags = parseTagsField(rule.tags);
+      if (ruleTags.length > 0) metaParts.push(ruleTags.join('、'));
       if (rule.ledger && rule.ledger !== MASTER_LEDGER_NAME) metaParts.push(rule.ledger);
       metaParts.push(statusText);
       main.append(titleRow, createEl('span', 'recurring-rule-meta tabular', metaParts.join(' · ')));
@@ -1373,8 +1377,82 @@ export function createSettingsView({ store, auth = null, state, els, helpers, ac
     };
 
     renderGroup(els.recurringCategoryPills, catList, state.recurringFormCategory, (v) => {
-      state.recurringFormCategory = v;
+      if (state.recurringFormCategory !== v) {
+        state.recurringFormCategory = v;
+        state.recurringFormSubcategory = '';
+      }
     });
+
+    const subcatRow =
+      els.recurringSubcatRow ||
+      (typeof document !== 'undefined' && typeof document.getElementById === 'function'
+        ? document.getElementById('recurring-subcat-row')
+        : null);
+    const subcatPills =
+      els.recurringSubcatPills ||
+      (typeof document !== 'undefined' && typeof document.getElementById === 'function'
+        ? document.getElementById('recurring-subcat-pills')
+        : null);
+    const subcats =
+      typeof store.getSubcategories === 'function'
+        ? store.getSubcategories(state.recurringFormCategory)
+        : [];
+    if (state.recurringFormSubcategory && !subcats.includes(state.recurringFormSubcategory)) {
+      state.recurringFormSubcategory = '';
+    }
+    if (subcatRow) subcatRow.hidden = subcats.length === 0;
+    if (subcatPills) {
+      subcatPills.replaceChildren();
+      for (const sub of subcats) {
+        const active = state.recurringFormSubcategory === sub;
+        const btn = createEl('button', `recurring-pill${active ? ' is-active' : ''}`, sub);
+        btn.type = 'button';
+        btn.setAttribute('role', 'radio');
+        btn.setAttribute('aria-checked', String(active));
+        btn.addEventListener('click', () => {
+          state.recurringFormSubcategory = active ? '' : sub;
+          renderRecurringFormPills();
+        });
+        subcatPills.appendChild(btn);
+      }
+    }
+
+    const tagsRow =
+      els.recurringTagsRow ||
+      (typeof document !== 'undefined' && typeof document.getElementById === 'function'
+        ? document.getElementById('recurring-tags-row')
+        : null);
+    const tagsPills =
+      els.recurringTagsPills ||
+      (typeof document !== 'undefined' && typeof document.getElementById === 'function'
+        ? document.getElementById('recurring-tags-pills')
+        : null);
+    const commonTags =
+      typeof store.getCommonTags === 'function'
+        ? store.getCommonTags()
+        : Array.isArray(catalogs.commonTags)
+          ? catalogs.commonTags
+          : [];
+    const selectedTags = parseTagsField(state.recurringFormTags);
+    state.recurringFormTags = selectedTags;
+    if (tagsRow) tagsRow.hidden = commonTags.length === 0;
+    if (tagsPills) {
+      tagsPills.replaceChildren();
+      for (const tag of commonTags) {
+        const active = selectedTags.includes(tag);
+        const btn = createEl('button', `recurring-pill${active ? ' is-active' : ''}`, tag);
+        btn.type = 'button';
+        btn.setAttribute('aria-pressed', String(active));
+        btn.addEventListener('click', () => {
+          state.recurringFormTags = active
+            ? selectedTags.filter((t) => t !== tag)
+            : [...selectedTags, tag];
+          renderRecurringFormPills();
+        });
+        tagsPills.appendChild(btn);
+      }
+    }
+
     renderGroup(els.recurringPaymentPills, catalogs.paymentMethods, state.recurringFormPayment, (v) => {
       state.recurringFormPayment = v;
     });
@@ -1498,6 +1576,8 @@ export function createSettingsView({ store, auth = null, state, els, helpers, ac
       state.recurringFormFreq = 'monthly';
       state.recurringFormCategory =
         prefillFromTx.category || catalogs.expenseCategories[0] || EXPENSE_CATEGORIES[0];
+      state.recurringFormSubcategory = String(prefillFromTx.subcategory || '').trim();
+      state.recurringFormTags = parseTagsField(prefillFromTx.tags);
       state.recurringFormPayment =
         prefillFromTx.paymentMethod ||
         store.getLastPaymentMethod() ||
@@ -1519,6 +1599,8 @@ export function createSettingsView({ store, auth = null, state, els, helpers, ac
       state.recurringFormCategory = rule
         ? rule.category
         : catalogs.expenseCategories[0] || EXPENSE_CATEGORIES[0];
+      state.recurringFormSubcategory = rule ? String(rule.subcategory || '').trim() : '';
+      state.recurringFormTags = rule ? parseTagsField(rule.tags) : [];
       state.recurringFormPayment = rule
         ? rule.paymentMethod
         : store.getLastPaymentMethod() || catalogs.paymentMethods[0] || PAYMENT_METHODS[0];

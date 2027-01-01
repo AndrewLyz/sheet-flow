@@ -88,7 +88,7 @@ test('Slice 6: index.html has iOS PWA meta tags and strictly ./ relative paths',
   assert.ok(html.includes('id="glass-tab-rest"'));
   assert.ok(html.includes('id="compact-ledger-btn"'));
   assert.ok(html.includes('id="compact-ledger-title"'));
-  assert.ok(html.includes('SheetFlow v0.18.0.0'));
+  assert.ok(html.includes('SheetFlow v0.18.0.1'));
   assert.ok(html.includes('id="cal-yesterday-btn"'));
   assert.ok(html.includes('id="edit-save-more-btn"'));
   assert.ok(html.includes('id="budget-sync-future-btn"'));
@@ -1252,9 +1252,9 @@ test('v0.16.7.0 (P1+U1+V1+U2+F1+F2): persistent lastSeenTxVer, pinned #待分類
   const glossary = readText('GLOSSARY.md');
   const adr05 = readText('docs/adr/0005-offline-first-mutation-queue.md');
 
-  assert.ok(app.includes("export const APP_VERSION = '0.18.0.0';"));
-  assert.ok(sw.includes("const APP_VERSION = '0.18.0.0';"));
-  assert.ok(html.includes('SheetFlow v0.18.0.0'));
+  assert.ok(app.includes("export const APP_VERSION = '0.18.0.1';"));
+  assert.ok(sw.includes("const APP_VERSION = '0.18.0.1';"));
+  assert.ok(html.includes('SheetFlow v0.18.0.1'));
 
   assert.ok(storeSrc.includes('getLastSeenTxVer'));
   assert.ok(storeSrc.includes('setLastSeenTxVer'));

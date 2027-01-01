@@ -43,7 +43,6 @@ const SETTINGS_CATALOG_KEYS = [
   'budgets',
   'quickTemplates',
   'categoryVisuals',
-  'categoryTags',
   'subcategories',
   'commonTags',
   'storedValueCards',
