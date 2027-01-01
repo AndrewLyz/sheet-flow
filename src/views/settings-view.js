@@ -158,15 +158,147 @@ export function createSettingsView({ store, auth = null, state, els, helpers, ac
     }
   }
 
+  function renderStoredValueCardSubView(paymentName) {
+    if (els.catalogAddVisualBtn) els.catalogAddVisualBtn.hidden = true;
+    const head = createEl('div', 'catalog-subview-head');
+    const backBtn = createEl('button', 'catalog-subview-back', '‹ 返回支付');
+    backBtn.type = 'button';
+    backBtn.addEventListener('click', () => {
+      state.selectedPaymentForStoredValue = null;
+      renderCatalogManager();
+    });
+    const titleEl = createEl('span', 'catalog-subview-title', `${paymentName} · 儲值卡`);
+    head.append(backBtn, titleEl);
+    els.catalogItemsList.appendChild(head);
+
+    const info = store.getStoredValueCardBalance(paymentName);
+    const cardWrap = createEl('div', 'sv-settings-card');
+
+    const toggleRow = createEl('label', 'sv-settings-toggle-row');
+    const toggleText = createEl('div', 'sv-settings-toggle-text');
+    toggleText.append(
+      createEl('span', 'sv-settings-label', '啟用儲值卡模式'),
+      createEl('span', 'sv-settings-sub', '儲值轉入不計入支出，消費自動扣減餘額'),
+    );
+    const toggleInput = createEl('input', 'ios-switch');
+    toggleInput.type = 'checkbox';
+    toggleInput.checked = Boolean(info.enabled);
+    toggleRow.append(toggleText, toggleInput);
+    cardWrap.appendChild(toggleRow);
+
+    const fieldsBox = createEl('div', 'sv-settings-fields');
+    fieldsBox.hidden = !info.enabled;
+
+    const balBanner = createEl('div', `sv-settings-bal-banner${info.isLow ? ' is-low' : ''}`);
+    const balVal = `${info.balance < 0 ? '-' : ''}NT$ ${formatCurrency(Math.abs(info.balance))}`;
+    balBanner.append(
+      createEl('span', 'sv-settings-bal-label', '目前推算餘額'),
+      createEl('strong', 'sv-settings-bal-value tabular', balVal),
+      createEl(
+        'span',
+        'sv-settings-bal-breakdown tabular',
+        `初始 ${info.initialBalance < 0 ? '-' : ''}$${formatCurrency(Math.abs(info.initialBalance))} ＋ 儲值 $${formatCurrency(info.totalTopup)} － 消費 $${formatCurrency(info.totalSpent)}`,
+      ),
+    );
+    fieldsBox.appendChild(balBanner);
+
+    const initRow = createEl('div', 'sv-settings-field-row');
+    const initInput = createEl('input', 'text-input sv-settings-input');
+    initInput.type = 'number';
+    initInput.inputMode = 'numeric';
+    initInput.value = String(info.initialBalance || 0);
+    initInput.placeholder = '0';
+    initRow.append(createEl('span', 'sv-settings-field-label', '初始餘額（NT$）'), initInput);
+
+    const lowRow = createEl('div', 'sv-settings-field-row');
+    const lowInput = createEl('input', 'text-input sv-settings-input');
+    lowInput.type = 'number';
+    lowInput.inputMode = 'numeric';
+    lowInput.min = '0';
+    lowInput.value = String(info.lowBalanceThreshold || 0);
+    lowInput.placeholder = '0（不提醒）';
+    lowRow.append(createEl('span', 'sv-settings-field-label', '低餘額提醒門檻（NT$）'), lowInput);
+
+    const saveBtn = createEl('button', 'ios-primary-btn sv-settings-save-btn', '儲存儲值卡設定');
+    saveBtn.type = 'button';
+    saveBtn.addEventListener('click', () => {
+      try {
+        store.setStoredValueCardConfig(paymentName, {
+          enabled: toggleInput.checked,
+          initialBalance: Math.round(Number(initInput.value) || 0),
+          lowBalanceThreshold: Math.max(0, Math.round(Number(lowInput.value) || 0)),
+        });
+        renderCatalogManager();
+        renderAll();
+        if (!els.editModal.hidden) renderEditorSheet();
+        showToast(`已儲存「${paymentName}」儲值卡設定`);
+        void runBackgroundSync();
+      } catch (err) {
+        showToast(err.message || '儲存失敗');
+      }
+    });
+
+    const calBox = createEl('div', 'sv-settings-calibrate');
+    calBox.appendChild(createEl('span', 'sv-settings-field-label', '一鍵校準目前餘額'));
+    const calRow = createEl('div', 'sv-settings-cal-row');
+    const calInput = createEl('input', 'text-input sv-settings-input');
+    calInput.type = 'number';
+    calInput.inputMode = 'numeric';
+    calInput.placeholder = '輸入卡片實際餘額…';
+    const calBtn = createEl('button', 'catalog-mini-btn', '校準');
+    calBtn.type = 'button';
+    calBtn.addEventListener('click', () => {
+      if (String(calInput.value || '').trim() === '') {
+        showToast('請輸入卡片實際餘額');
+        return;
+      }
+      const target = Math.round(Number(calInput.value) || 0);
+      try {
+        store.calibrateStoredValueCardBalance(paymentName, target);
+        renderCatalogManager();
+        renderAll();
+        if (!els.editModal.hidden) renderEditorSheet();
+        showToast(`已將「${paymentName}」餘額校準為 NT$ ${formatCurrency(target)}`);
+        void runBackgroundSync();
+      } catch (err) {
+        showToast(err.message || '校準失敗');
+      }
+    });
+    calRow.append(calInput, calBtn);
+    calBox.appendChild(calRow);
+
+    toggleInput.addEventListener('change', () => {
+      const nextEnabled = Boolean(toggleInput.checked);
+      fieldsBox.hidden = !nextEnabled;
+      try {
+        store.setStoredValueCardConfig(paymentName, {
+          enabled: nextEnabled,
+          initialBalance: Math.round(Number(initInput.value) || 0),
+          lowBalanceThreshold: Math.max(0, Math.round(Number(lowInput.value) || 0)),
+        });
+        renderAll();
+        if (!els.editModal.hidden) renderEditorSheet();
+        showToast(nextEnabled ? `已啟用「${paymentName}」儲值卡模式` : `已停用「${paymentName}」儲值卡模式`);
+        void runBackgroundSync();
+      } catch (err) {
+        showToast(err.message || '更新失敗');
+      }
+    });
+
+    fieldsBox.append(initRow, lowRow, saveBtn, calBox);
+    cardWrap.appendChild(fieldsBox);
+    els.catalogItemsList.appendChild(cardWrap);
+  }
+
   function renderCategoryTagsSubView(scope) {
     const isCommon = scope === '__common__';
-    const scopeTitle = isCommon ? '通用標籤' : scope;
+    const scopeTitle = isCommon ? '跨分類標籤' : `${scope} · 小分類`;
     if (els.catalogAddVisualBtn) els.catalogAddVisualBtn.hidden = true;
     if (els.catalogAddInput) {
       els.catalogAddInput.maxLength = 20;
       els.catalogAddInput.placeholder = isCommon
-        ? '新增通用標籤名稱…'
-        : `新增「${scopeTitle}」的標籤…`;
+        ? '新增跨分類標籤名稱…'
+        : `新增「${scope}」的小分類…`;
     }
 
     const head = createEl('div', 'catalog-subview-head');
@@ -177,7 +309,7 @@ export function createSettingsView({ store, auth = null, state, els, helpers, ac
       state.editingTagName = null;
       renderCatalogManager();
     });
-    const tags = isCommon ? store.getCommonTags() : store.getCategoryTags(scope);
+    const tags = isCommon ? store.getCommonTags() : store.getSubcategories(scope);
     const titleEl = createEl('span', 'catalog-subview-title', `${scopeTitle}（${tags.length}）`);
     head.append(backBtn, titleEl);
     els.catalogItemsList.appendChild(head);
@@ -187,7 +319,7 @@ export function createSettingsView({ store, auth = null, state, els, helpers, ac
         createEl(
           'div',
           'catalog-empty-hint',
-          isCommon ? '尚未設定通用標籤，請由上方輸入框新增' : `「${scopeTitle}」尚無專屬標籤，請由上方輸入框新增`,
+          isCommon ? '尚未設定跨分類標籤，請由上方輸入框新增' : `「${scope}」尚無小分類，請由上方輸入框新增`,
         ),
       );
       return;
@@ -196,12 +328,13 @@ export function createSettingsView({ store, auth = null, state, els, helpers, ac
     const applyTagReorder = (fromIndex, toIndex) => {
       if (fromIndex === toIndex) return;
       try {
-        store.reorderTag(scope, fromIndex, toIndex);
+        if (isCommon) store.reorderTag(scope, fromIndex, toIndex);
+        else store.reorderSubcategory(scope, fromIndex, toIndex);
         renderCatalogManager();
         if (!els.editModal.hidden) renderEditorSheet();
         void runBackgroundSync();
       } catch (err) {
-        showToast(err.message || '無法調整標籤排序');
+        showToast(err.message || '無法調整排序');
       }
     };
 
@@ -215,7 +348,7 @@ export function createSettingsView({ store, auth = null, state, els, helpers, ac
         input.type = 'text';
         input.value = tagName;
         input.maxLength = 20;
-        input.setAttribute('aria-label', `重新命名標籤 ${tagName}`);
+        input.setAttribute('aria-label', `重新命名 ${tagName}`);
         const saveBtn = createEl('button', 'catalog-mini-btn', '儲存');
         saveBtn.type = 'submit';
         const cancelBtn = createEl('button', 'catalog-mini-btn', '取消');
@@ -227,15 +360,16 @@ export function createSettingsView({ store, auth = null, state, els, helpers, ac
         renameForm.addEventListener('submit', (e) => {
           e.preventDefault();
           try {
-            store.renameTag(scope, tagName, input.value);
+            if (isCommon) store.renameTag(scope, tagName, input.value);
+            else store.renameSubcategory(scope, tagName, input.value);
             state.editingTagName = null;
             renderCatalogManager();
             renderAll();
             if (!els.editModal.hidden) renderEditorSheet();
-            showToast('已更新標籤名稱並同步套用至歷史明細');
+            showToast(isCommon ? '已更新標籤名稱並同步套用至歷史明細' : '已更新小分類並同步套用至歷史明細');
             void runBackgroundSync();
           } catch (err) {
-            showToast(err.message || '無法修改標籤名稱');
+            showToast(err.message || '無法修改名稱');
           }
         });
         renameForm.append(input, saveBtn, cancelBtn);
@@ -244,7 +378,7 @@ export function createSettingsView({ store, auth = null, state, els, helpers, ac
         const left = createEl('div', 'catalog-item-left');
         const handle = createEl('button', 'catalog-drag-handle');
         handle.type = 'button';
-        handle.setAttribute('aria-label', `拖曳排序標籤 ${tagName}`);
+        handle.setAttribute('aria-label', `拖曳排序 ${tagName}`);
         handle.innerHTML =
           '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="2" y="3.5" width="12" height="1.6" rx="0.8"/><rect x="2" y="7.2" width="12" height="1.6" rx="0.8"/><rect x="2" y="10.9" width="12" height="1.6" rx="0.8"/></svg>';
         attachVerticalListReorder({
@@ -273,13 +407,14 @@ export function createSettingsView({ store, auth = null, state, els, helpers, ac
         delBtn.type = 'button';
         delBtn.addEventListener('click', () => {
           try {
-            store.deleteTag(scope, tagName);
+            if (isCommon) store.deleteTag(scope, tagName);
+            else store.deleteSubcategory(scope, tagName);
             renderCatalogManager();
             if (!els.editModal.hidden) renderEditorSheet();
-            showToast(`已刪除標籤「${tagName}」`);
+            showToast(isCommon ? `已刪除標籤「${tagName}」` : `已刪除小分類「${tagName}」`);
             void runBackgroundSync();
           } catch (err) {
-            showToast(err.message || '無法刪除標籤');
+            showToast(err.message || '無法刪除');
           }
         });
         actions.append(editBtn, delBtn);
@@ -327,6 +462,7 @@ export function createSettingsView({ store, auth = null, state, els, helpers, ac
 
     const isMerchantsTab = state.catalogTab === 'merchants';
     const isLedgersTab = state.catalogTab === 'ledgers';
+    const isPaymentsTab = state.catalogTab === 'paymentMethods';
     const isCategoryTabTop =
       state.catalogTab === 'expenseCategories' || state.catalogTab === 'incomeCategories';
     renderCatalogAddVisualPreview();
@@ -339,14 +475,27 @@ export function createSettingsView({ store, auth = null, state, els, helpers, ac
       renderCategoryTagsSubView(state.selectedCategoryForTags);
       return;
     }
+    if (isPaymentsTab && state.selectedPaymentForStoredValue) {
+      renderStoredValueCardSubView(state.selectedPaymentForStoredValue);
+      return;
+    }
+    if (isPaymentsTab) {
+      els.catalogItemsList.appendChild(
+        createEl(
+          'div',
+          'catalog-usage-hint',
+          '點支付方式可啟用「儲值卡模式」與校準餘額 · 拖曳 ≡ 排序',
+        ),
+      );
+    }
 
     if (isCategoryTabTop) {
       const commonCount = store.getCommonTags().length;
       const commonBar = createEl('div', 'catalog-common-tags-bar');
       const commonInfo = createEl('div', 'catalog-common-tags-info');
       commonInfo.append(
-        createEl('span', 'catalog-common-tags-title', `通用標籤（${commonCount}）`),
-        createEl('span', 'catalog-common-tags-desc', '跨分類皆可點選，例如：報帳、代墊、旅遊'),
+        createEl('span', 'catalog-common-tags-title', `跨分類標籤（${commonCount}）`),
+        createEl('span', 'catalog-common-tags-desc', '多選事件／屬性標籤，例如：報帳、代墊、旅遊'),
       );
       const commonBtn = createEl('button', 'catalog-mini-btn', '管理 ›');
       commonBtn.type = 'button';
@@ -362,7 +511,7 @@ export function createSettingsView({ store, auth = null, state, els, helpers, ac
         createEl(
           'div',
           'catalog-usage-hint',
-          '點圖示自訂外觀 · 點分類管理標籤 · 拖曳 ≡ 排序',
+          '點圖示自訂外觀 · 點分類管理小分類 · 拖曳 ≡ 排序',
         ),
       );
     }
@@ -540,16 +689,16 @@ export function createSettingsView({ store, auth = null, state, els, helpers, ac
             iconBtn.addEventListener('click', () => openCategoryVisualModal(name));
             left.appendChild(iconBtn);
 
-            const tagCount = store.getCategoryTags(name).length;
+            const subCount = store.getSubcategories(name).length;
             const catTrigger = createEl('button', 'catalog-category-trigger');
             catTrigger.type = 'button';
-            catTrigger.setAttribute('aria-label', `管理「${name}」標籤（目前 ${tagCount} 個）`);
+            catTrigger.setAttribute('aria-label', `管理「${name}」小分類（目前 ${subCount} 個）`);
             catTrigger.append(
               createEl('span', 'catalog-item-name', name),
               createEl(
                 'span',
                 'catalog-tag-sublabel',
-                tagCount > 0 ? `${tagCount} 個標籤 ›` : '設定標籤 ›',
+                subCount > 0 ? `${subCount} 個小分類 ›` : '設定小分類 ›',
               ),
             );
             catTrigger.addEventListener('click', () => {
@@ -559,6 +708,29 @@ export function createSettingsView({ store, auth = null, state, els, helpers, ac
               renderCatalogManager();
             });
             left.appendChild(catTrigger);
+          } else if (isPaymentsTab) {
+            const svInfo =
+              typeof store.getStoredValueCardBalance === 'function'
+                ? store.getStoredValueCardBalance(name)
+                : { enabled: false, balance: 0, isLow: false };
+            const payTrigger = createEl('button', 'catalog-category-trigger');
+            payTrigger.type = 'button';
+            payTrigger.setAttribute('aria-label', `設定「${name}」儲值卡`);
+            const subLabel = svInfo.enabled
+              ? `儲值卡 · 餘 ${svInfo.balance < 0 ? '-' : ''}NT$ ${formatCurrency(Math.abs(svInfo.balance))} ›`
+              : '設定儲值卡 ›';
+            const subEl = createEl(
+              'span',
+              `catalog-tag-sublabel${svInfo.enabled ? (svInfo.isLow ? ' is-sv-low' : ' is-sv-active') : ''}`,
+              subLabel,
+            );
+            payTrigger.append(createEl('span', 'catalog-item-name', name), subEl);
+            payTrigger.addEventListener('click', () => {
+              state.selectedPaymentForStoredValue = name;
+              state.editingCatalogName = null;
+              renderCatalogManager();
+            });
+            left.appendChild(payTrigger);
           } else {
             left.appendChild(createEl('span', 'catalog-item-name', name));
           }
@@ -683,6 +855,7 @@ export function createSettingsView({ store, auth = null, state, els, helpers, ac
       state.editingMerchantNote = null;
       state.selectedCategoryForTags = null;
       state.editingTagName = null;
+      state.selectedPaymentForStoredValue = null;
     }
     renderCatalogManager();
   }

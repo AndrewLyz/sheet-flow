@@ -51,12 +51,18 @@ function createMemoryStorage() {
   };
 }
 
-test('v0.18 Schema: Transactions defines 11th column 標籤 and tag helpers normalize/parse/serialize cleanly', () => {
+test('v0.18 Schema: Transactions defines 11th column 標籤 & 12th column 小分類 and tag helpers normalize/parse/serialize cleanly', () => {
   const txCols = SHEET_SCHEMA.transactions.columns;
-  assert.equal(txCols.length, 11);
+  assert.equal(txCols.length, 12);
   assert.deepEqual(txCols[10], {
     key: 'tags',
     header: '標籤',
+    type: 'string',
+    required: false,
+  });
+  assert.deepEqual(txCols[11], {
+    key: 'subcategory',
+    header: '小分類',
     type: 'string',
     required: false,
   });
@@ -331,6 +337,284 @@ test('v0.18 Static checks: collapsible keypad markup, category-linked tag picker
 
   assert.ok(editorSrc.includes('setEditorKeypadOpen'));
   assert.ok(editorSrc.includes('renderSheetTagPicker'));
+  assert.ok(editorSrc.includes('renderSheetSubcatPicker'));
+  assert.ok(html.includes('id="sheet-subcat-section"'));
   assert.ok(settingsSrc.includes('renderCategoryTagsSubView'));
   assert.ok(adr23.includes('categoryTags'));
+
+  const adr25 = fs.readFileSync(
+    path.join(ROOT, 'docs/adr/0025-subcategories-and-cross-category-tags.md'),
+    'utf8',
+  );
+  assert.ok(adr25.includes('subcategory'));
+});
+
+test('v0.18 Subcategories: store CRUD, cascade rename, category migration, merchant defaults, and analytics subcategory drilldown', () => {
+  const storage = createMemoryStorage();
+  const store = createLedgerStore({ storage });
+
+  assert.ok(store.getSubcategories('飲食').includes('早餐'));
+  store.addSubcategory('飲食', '早午餐');
+  assert.ok(store.getSubcategories('飲食').includes('早午餐'));
+
+  store.addTransaction({
+    date: '2027-01-02',
+    type: TX_TYPE.expense,
+    category: '飲食',
+    subcategory: '早午餐',
+    amount: 260,
+    paymentMethod: '現金',
+    merchant: '好初早餐',
+    note: '',
+    tags: ['報帳'],
+    ledger: MASTER_LEDGER_NAME,
+  });
+  store.addTransaction({
+    date: '2027-01-02',
+    type: TX_TYPE.expense,
+    category: '飲食',
+    subcategory: '飲料',
+    amount: 65,
+    paymentMethod: '現金',
+    merchant: '50嵐',
+    note: '',
+    tags: [],
+    ledger: MASTER_LEDGER_NAME,
+  });
+
+  // Merchant defaults include subcategory
+  const defaults = store.getLatestMerchantDefaults('好初早餐', { type: TX_TYPE.expense });
+  assert.equal(defaults.subcategory, '早午餐');
+
+  // Cascade rename subcategory
+  store.renameSubcategory('飲食', '早午餐', '美式早午餐');
+  const mv = store.getMonthView('2027-01', MASTER_LEDGER_NAME);
+  assert.ok(mv.transactions.some((t) => t.subcategory === '美式早午餐'));
+
+  // Analytics subcategoryBreakdown & filter
+  const model = computeAnalyticsModel({
+    scope: 'month',
+    periodKey: '2027-01',
+    txType: TX_TYPE.expense,
+    dimension: 'category',
+    selectedDimKey: '飲食',
+    transactions: mv.transactions,
+    todayIso: '2027-01-02',
+  });
+  assert.equal(model.subcategoryBreakdown.length, 2);
+  assert.equal(model.subcategoryBreakdown[0].subcategory, '美式早午餐');
+  assert.equal(model.subcategoryBreakdown[0].percentage, 80);
+
+  const filtered = filterAnalyticsTransactions(mv.transactions, {
+    txType: TX_TYPE.expense,
+    dimension: 'category',
+    selectedDimKey: '飲食',
+    selectedSubcategory: '飲料',
+  });
+  assert.equal(filtered.length, 1);
+  assert.equal(filtered[0].merchant, '50嵐');
+
+  // Category rename migrates subcategories
+  store.renameCatalogItem('expenseCategories', '飲食', '餐飲');
+  assert.ok(store.getSubcategories('餐飲').includes('美式早午餐'));
+
+  // Painless legacy default subcategory upgrade preserves user edits while upgrading untouched legacy defaults
+  const legacyStorage = createMemoryStorage();
+  legacyStorage.setItem(
+    'sheetflow_catalogs',
+    JSON.stringify({
+      subcategories: {
+        飲食: ['早餐', '午餐', '晚餐', '飲料', '聚餐'], // exact legacy default -> auto-upgrade
+        運動娛樂: ['自訂健身', '攀岩'], // user customized -> preserve
+      },
+    }),
+  );
+  const upgradedStore = createLedgerStore({ storage: legacyStorage });
+  assert.deepEqual(upgradedStore.getSubcategories('飲食'), ['早餐', '午餐', '晚餐', '飲料點心']);
+  assert.deepEqual(upgradedStore.getSubcategories('運動娛樂'), ['自訂健身', '攀岩']);
+});
+
+test('v0.18 UI Polish: elevated 3-theme accordion markup/CSS, M1 shimmer skeleton, and M2 incremental DOM diff', async () => {
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8');
+
+  // Accordion icons & grid-row shell
+  assert.ok(html.includes('class="editor-row-icon is-cat"'));
+  assert.ok(html.includes('class="editor-row-icon is-tags"'));
+  assert.ok(html.includes('class="editor-row-icon is-payment"'));
+  assert.ok(html.includes('class="editor-accordion-shell"'));
+  assert.ok(css.includes('.editor-accordion-shell'));
+  assert.ok(css.includes('grid-template-rows: 0fr;'));
+  assert.ok(css.includes('--accordion-tray-bg: rgba(10, 12, 16, 0.56);'));
+  assert.ok(css.includes('--accordion-tray-bg: rgba(8, 12, 22, 0.4);'));
+  assert.ok(css.includes('.tx-skeleton-group'));
+
+  // Functional M1 + M2 test using createLedgerView with lightweight mock DOM
+  const { createLedgerView } = await import('../src/views/ledger-view.js');
+  const makeEl = (tag, cls = '', text = '') => {
+    const el = {
+      tagName: String(tag || 'div').toUpperCase(),
+      className: cls,
+      textContent: text,
+      children: [],
+      childNodes: [],
+      dataset: {},
+      style: { setProperty() {} },
+      attrs: {},
+      parentNode: null,
+      classList: {
+        _set: new Set(cls ? cls.split(/\s+/).filter(Boolean) : []),
+        add(...cs) { cs.forEach((c) => this._set.add(c)); el.className = Array.from(this._set).join(' '); },
+        remove(...cs) { cs.forEach((c) => this._set.delete(c)); el.className = Array.from(this._set).join(' '); },
+        toggle(c, force) {
+          const next = force === undefined ? !this._set.has(c) : Boolean(force);
+          if (next) this._set.add(c); else this._set.delete(c);
+          el.className = Array.from(this._set).join(' ');
+          return next;
+        },
+        contains(c) { return this._set.has(c); },
+      },
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      addEventListener() {},
+      appendChild(child) {
+        if (!child) return child;
+        child.parentNode = this;
+        this.children.push(child);
+        this.childNodes.push(child);
+        return child;
+      },
+      append(...nodes) { nodes.forEach((n) => this.appendChild(n)); },
+      removeChild(child) {
+        this.children = this.children.filter((c) => c !== child);
+        this.childNodes = this.childNodes.filter((c) => c !== child);
+        if (child) child.parentNode = null;
+      },
+      remove() {
+        if (this.parentNode) this.parentNode.removeChild(this);
+      },
+      replaceChildrenCalls: 0,
+      replaceChildren(...nodes) {
+        this.replaceChildrenCalls += 1;
+        this.children = [];
+        this.childNodes = [];
+        nodes.forEach((n) => this.appendChild(n));
+      },
+      querySelector(sel) {
+        const clsName = sel.startsWith('.') ? sel.slice(1) : '';
+        for (const c of this.children) {
+          if (clsName && c.classList?.contains(clsName)) return c;
+          const nested = c.querySelector?.(sel);
+          if (nested) return nested;
+        }
+        return null;
+      },
+    };
+    return el;
+  };
+
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    createTextNode: (t) => ({ nodeType: 3, textContent: String(t) }),
+  };
+  try {
+    const storage = createMemoryStorage();
+    const store = createLedgerStore({ storage });
+    const txGroups = makeEl('div', 'tx-groups');
+    const state = {
+      selectedMonth: '2026-10',
+      loadingMonth: '2026-10',
+      activeLedger: MASTER_LEDGER_NAME,
+      activeTab: 'ledger',
+      batchMode: false,
+      batchSelectedIds: new Set(),
+      privacy: { hideExpense: false, hideIncome: false },
+    };
+    const ledgerView = createLedgerView({
+      store,
+      state,
+      els: { txGroups },
+      helpers: {
+        createEl: (t, c, txt) => makeEl(t, c, txt),
+        createCategoryBadgeEl: () => makeEl('span', 'cat-badge'),
+        formatExpenseAmount: (n) => `NT$ ${n}`,
+        formatIncomeAmount: (n) => `NT$ ${n}`,
+        formatTxSignedAmount: (tx) => `-NT$ ${tx.amount}`,
+        formatTxRawAmount: (_t, a) => `NT$ ${a}`,
+      },
+      actions: {},
+    });
+
+    // M1: loadingMonth === selectedMonth with 0 rows -> renders 4 skeleton rows
+    ledgerView.renderTxGroupList(txGroups, [], '空', false, { enableBatchSelect: true });
+    assert.equal(txGroups.children[0].classList.contains('tx-skeleton-group'), true);
+    const skelCard = txGroups.children[0].children[1];
+    assert.equal(skelCard.children.length, 4);
+
+    // Loaded: renders real row with pending badge
+    state.loadingMonth = '';
+    const txPending = {
+      id: 'tx_diff_1',
+      date: '2026-10-12',
+      type: TX_TYPE.expense,
+      category: '飲食',
+      subcategory: '午餐',
+      amount: 180,
+      paymentMethod: '現金',
+      merchant: '拉麵店',
+      note: '',
+      tags: [],
+      ledger: MASTER_LEDGER_NAME,
+      syncStatus: 'pending',
+    };
+    ledgerView.renderTxGroupList(txGroups, [txPending], '空', false, { enableBatchSelect: true });
+    const callsAfterFirstRender = txGroups.replaceChildrenCalls;
+    assert.ok(txGroups.querySelector('.tx-sync-tag'));
+
+    // M2: syncStatus changes pending -> synced -> patches in-place WITHOUT replaceChildren!
+    const txSynced = { ...txPending, syncStatus: 'synced' };
+    ledgerView.renderTxGroupList(txGroups, [txSynced], '空', false, { enableBatchSelect: true });
+    assert.equal(txGroups.replaceChildrenCalls, callsAfterFirstRender);
+    assert.equal(txGroups.querySelector('.tx-sync-tag'), null);
+
+    // M2: batch selection toggle patches in-place WITHOUT replaceChildren!
+    state.batchMode = true;
+    ledgerView.renderTxGroupList(txGroups, [txSynced], '空', false, { enableBatchSelect: true });
+    const callsAfterBatchEnter = txGroups.replaceChildrenCalls;
+    state.batchSelectedIds.add('tx_diff_1');
+    ledgerView.renderTxGroupList(txGroups, [txSynced], '空', false, { enableBatchSelect: true });
+    assert.equal(txGroups.replaceChildrenCalls, callsAfterBatchEnter);
+    assert.equal(txGroups.querySelector('.tx-row-fg').classList.contains('is-batch-selected'), true);
+    assert.equal(txGroups.querySelector('.tx-batch-check').classList.contains('is-checked'), true);
+
+    // M2 regression: toggling privacy invalidates in-place cache so masked amounts re-render
+    state.batchMode = false;
+    state.batchSelectedIds.clear();
+    ledgerView.renderTxGroupList(txGroups, [txSynced], '空', false, { enableBatchSelect: true });
+    const callsBeforePrivacy = txGroups.replaceChildrenCalls;
+    state.privacy.hideExpense = true;
+    ledgerView.renderTxGroupList(txGroups, [txSynced], '空', false, { enableBatchSelect: true });
+    assert.equal(txGroups.replaceChildrenCalls, callsBeforePrivacy + 1);
+    state.privacy.hideExpense = false;
+
+    // ADR-0024 regression: pure top-up day must NOT render "支出 NT$ 0" in day header
+    const txTopupOnly = {
+      id: 'tx_topup_only',
+      date: '2026-10-15',
+      type: TX_TYPE.topup,
+      category: '銀行轉帳',
+      subcategory: '',
+      amount: 1000,
+      paymentMethod: '悠遊卡',
+      merchant: '',
+      note: '',
+      tags: [],
+      ledger: MASTER_LEDGER_NAME,
+      syncStatus: 'synced',
+    };
+    ledgerView.renderTxGroupList(txGroups, [txTopupOnly], '空', false, { enableBatchSelect: true });
+    const dayHeader = txGroups.querySelector('.day-header');
+    assert.equal(dayHeader.children[1].textContent, '');
+  } finally {
+    globalThis.document = prevDoc;
+  }
 });

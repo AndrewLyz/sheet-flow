@@ -89,6 +89,7 @@ export function createTemplatesView({ store, calc, state, els, helpers, actions 
     calc.setValue(tpl.amount, { replaceOnDigit: true });
     presentEditorSheet(tpl.merchant || '', stripNoteTags(tpl.note || ''), getTransactionTags(tpl), {
       keypadOpen: !(Number(tpl.amount) > 0),
+      subcategory: tpl.subcategory || '',
     });
   }
 
@@ -169,6 +170,7 @@ export function createTemplatesView({ store, calc, state, els, helpers, actions 
             type: tpl.type,
             ledger: tpl.ledger,
             category: tpl.category,
+            subcategory: tpl.subcategory || '',
             paymentMethod: tpl.paymentMethod,
             merchant: tpl.merchant,
             note: stripNoteTags(tpl.note),

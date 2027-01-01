@@ -4,6 +4,7 @@
 
 import {
   TX_TYPE,
+  normalizeTxType,
   SYNC_STATUS,
   QUEUE_OP,
   EXPENSE_CATEGORIES,
@@ -14,6 +15,7 @@ import {
   normalizeTagName,
   parseTagsField,
   formatLocalDate,
+  formatCurrency,
   formatDateDisplayLabel,
   formatNotePreview,
   resolveYearMonth,
@@ -144,6 +146,10 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
               state.sheetCategory = defaults.category;
               appliedParts.push(defaults.category);
             }
+            if (!state.sheetSubcategory && defaults.subcategory) {
+              state.sheetSubcategory = defaults.subcategory;
+              appliedParts.push(defaults.subcategory);
+            }
             if (!state.sheetPaymentTouched && defaults.paymentMethod && defaults.paymentMethod !== state.sheetPayment) {
               state.sheetPayment = defaults.paymentMethod;
               appliedParts.push(defaults.paymentMethod);
@@ -210,7 +216,11 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     ];
     for (const [key, btn, panel] of pairs) {
       const open = activeRow === key;
-      if (panel) panel.hidden = !open;
+      if (panel) {
+        panel.hidden = false;
+        panel.setAttribute?.('aria-hidden', String(!open));
+        if ('inert' in panel) panel.inert = !open;
+      }
       if (btn) {
         btn.setAttribute('aria-expanded', String(open));
         btn.closest?.('.editor-list-item')?.classList?.toggle('is-expanded', open);
@@ -264,12 +274,37 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     }
   }
 
+  function getStoredValueBalanceMap() {
+    const map = new Map();
+    if (typeof store.getAllStoredValueCardBalances !== 'function') return map;
+    for (const item of store.getAllStoredValueCardBalances()) {
+      map.set(item.paymentMethod, item);
+    }
+    return map;
+  }
+
+  function buildTopupSourceOptions(catalogs, targetCard) {
+    const base = ['銀行轉帳', '現金', '信用卡'];
+    const extras = (catalogs.paymentMethods || []).filter(
+      (pm) => pm !== targetCard && !base.includes(pm),
+    );
+    return Array.from(new Set([...base, ...extras]));
+  }
+
   function renderEditorRowSummaries() {
     const r = getRowEls();
+    const isTopup = state.sheetType === TX_TYPE.topup;
+    const svMap = getStoredValueBalanceMap();
     if (r.catVal) {
       r.catVal.replaceChildren();
-      r.catVal.appendChild(createCssCategoryBadgeEl(state.sheetCategory));
-      r.catVal.appendChild(createEl('span', '', state.sheetCategory || ''));
+      if (!isTopup) {
+        r.catVal.appendChild(createCssCategoryBadgeEl(state.sheetCategory));
+      }
+      const catText =
+        !isTopup && state.sheetSubcategory
+          ? `${state.sheetCategory} · ${state.sheetSubcategory}`
+          : state.sheetCategory || '';
+      r.catVal.appendChild(createEl('span', '', catText));
     }
     if (r.tagsVal) {
       r.tagsVal.replaceChildren();
@@ -295,19 +330,43 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
       r.merchantVal.classList.toggle('is-placeholder', !m);
     }
     if (r.paymentVal) {
-      r.paymentVal.textContent = state.sheetPayment || '';
+      const pm = state.sheetPayment || '';
+      const sv = svMap.get(pm);
+      if (sv) {
+        const balStr = `${sv.balance < 0 ? '-' : ''}NT$ ${formatCurrency(Math.abs(sv.balance))}`;
+        r.paymentVal.textContent = `${pm} · 餘 ${balStr}`;
+      } else {
+        r.paymentVal.textContent = pm;
+      }
     }
   }
 
   function setEditorType(nextType) {
-    const resolved = nextType === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
+    const resolved = normalizeTxType(nextType);
     if (resolved !== state.sheetType) {
       if (!state.sheetCategoryByType) state.sheetCategoryByType = {};
       if (!state.sheetCategoryTouchedByType) state.sheetCategoryTouchedByType = {};
       state.sheetCategoryByType[state.sheetType] = state.sheetCategory;
       state.sheetCategoryTouchedByType[state.sheetType] = Boolean(state.sheetCategoryTouched);
       state.sheetType = resolved;
-      state.sheetCategory = state.sheetCategoryByType[resolved] || store.getLastCategory(resolved);
+      if (resolved === TX_TYPE.topup) {
+        const enabledCards =
+          typeof store.getEnabledStoredValueCards === 'function'
+            ? store.getEnabledStoredValueCards()
+            : [];
+        if (
+          enabledCards.length > 0 &&
+          !enabledCards.some((c) => c.paymentMethod === state.sheetPayment)
+        ) {
+          state.sheetPayment = enabledCards[0].paymentMethod;
+        }
+        state.sheetCategory = state.sheetCategoryByType[resolved] || '銀行轉帳';
+        if (state.editorExpandedRow === 'tags' || state.editorExpandedRow === 'merchant') {
+          state.editorExpandedRow = null;
+        }
+      } else {
+        state.sheetCategory = state.sheetCategoryByType[resolved] || store.getLastCategory(resolved);
+      }
       if (!state.editingTx) {
         state.sheetCategoryTouched = Boolean(state.sheetCategoryTouchedByType[resolved]);
       }
@@ -352,44 +411,66 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     }
   }
 
+  function renderSheetSubcatPicker() {
+    const subSec = qId('sheet-subcat-section');
+    const subChips = qId('sheet-subcat-chips');
+    const subAddRow = qId('sheet-subcat-add-row');
+    const subAddInput = qId('sheet-subcat-add-input');
+    if (!subSec || !subChips) return;
+    const isTopup = state.sheetType === TX_TYPE.topup;
+    subSec.hidden = isTopup;
+    if (isTopup) return;
+    subChips.replaceChildren();
+    const subs =
+      typeof store.getSubcategories === 'function'
+        ? store.getSubcategories(state.sheetCategory)
+        : [];
+    const currentSub = String(state.sheetSubcategory || '').trim();
+    const list = currentSub && !subs.includes(currentSub) ? [...subs, currentSub] : subs;
+    for (const sub of list) {
+      const active = sub === currentSub;
+      const btn = createEl('button', `sheet-tag-chip${active ? ' is-active' : ''}`, sub);
+      btn.type = 'button';
+      btn.setAttribute('role', 'radio');
+      btn.setAttribute('aria-checked', String(active));
+      btn.addEventListener('click', () => {
+        state.sheetSubcategory = active ? '' : sub;
+        renderSheetSubcatPicker();
+        renderEditorRowSummaries();
+        if (!active) {
+          setEditorExpandedRow('tags', { collapseKeypad: false });
+        }
+      });
+      subChips.appendChild(btn);
+    }
+    const addBtn = createEl('button', 'sheet-tag-chip sheet-tag-add-btn', '＋ 新增小分類');
+    addBtn.type = 'button';
+    addBtn.addEventListener('click', () => {
+      if (!subAddRow || !subAddInput) return;
+      subAddRow.hidden = false;
+      subAddInput.value = '';
+      subAddInput.focus({ preventScroll: true });
+    });
+    subChips.appendChild(addBtn);
+  }
+
   function renderSheetTagPicker() {
     if (!els.sheetTagChips) return;
     els.sheetTagChips.replaceChildren();
-    const catTags =
-      typeof store.getCategoryTags === 'function'
-        ? store.getCategoryTags(state.sheetCategory)
-        : [];
     const commonTags =
       typeof store.getCommonTags === 'function' ? store.getCommonTags() : [];
     const selectedList = Array.isArray(state.sheetTags) ? state.sheetTags : [];
     const selectedSet = new Set(selectedList);
 
-    const orderedItems = [];
-    const seen = new Set();
-    for (const tag of catTags) {
-      if (seen.has(tag)) continue;
-      seen.add(tag);
-      orderedItems.push({ tag, isCommon: false });
-    }
-    for (const tag of commonTags) {
-      if (seen.has(tag)) continue;
-      seen.add(tag);
-      orderedItems.push({ tag, isCommon: true });
-    }
-    for (const tag of selectedList) {
-      if (seen.has(tag)) continue;
-      seen.add(tag);
-      orderedItems.push({ tag, isCommon: false });
-    }
-
-    for (const item of orderedItems) {
-      const active = selectedSet.has(item.tag);
-      const cls = `sheet-tag-chip${item.isCommon ? ' is-common' : ''}${active ? ' is-active' : ''}`;
-      const btn = createEl('button', cls, item.tag);
+    const orderedTags = Array.from(new Set([...commonTags, ...selectedList]));
+    for (const tag of orderedTags) {
+      const active = selectedSet.has(tag);
+      const cls = `sheet-tag-chip${active ? ' is-active' : ''}`;
+      const btn = createEl('button', cls, tag);
       btn.type = 'button';
       btn.setAttribute('aria-pressed', String(active));
       btn.addEventListener('click', () => {
-        state.sheetTags = toggleTagInList(state.sheetTags, item.tag);
+        state.sheetTags = toggleTagInList(state.sheetTags, tag);
         state.sheetTagsTouched = true;
         renderSheetTagPicker();
         renderEditorRowSummaries();
@@ -416,16 +497,59 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     els.editRevertBtn.hidden = !(isEdit && state.editingTx?.op === QUEUE_OP.update);
     setEditorKeypadOpen(state.editorKeypadOpen !== false);
 
-    els.editTypeSeg.dataset.index = state.sheetType === TX_TYPE.income ? '1' : '0';
+    const enabledCards =
+      typeof store.getEnabledStoredValueCards === 'function'
+        ? store.getEnabledStoredValueCards()
+        : [];
+    const isTopup = state.sheetType === TX_TYPE.topup;
+    const hasTopupTab = enabledCards.length > 0 || isTopup;
+    if (els.editTypeSeg) {
+      els.editTypeSeg.style?.setProperty?.('--seg-count', hasTopupTab ? '3' : '2');
+      els.editTypeSeg.dataset.index =
+        state.sheetType === TX_TYPE.topup ? '2' : state.sheetType === TX_TYPE.income ? '1' : '0';
+    }
     for (const btn of els.editSegmentBtns) {
+      if (btn.dataset.editType === TX_TYPE.topup) {
+        btn.hidden = !hasTopupTab;
+      }
       const active = btn.dataset.editType === state.sheetType;
       btn.classList.toggle('is-active', active);
       btn.setAttribute('aria-selected', String(active));
     }
 
+    const r = getRowEls();
+    const catLabelEl = r.catBtn?.querySelector?.('.editor-row-label');
+    if (catLabelEl) catLabelEl.textContent = isTopup ? '轉入來源' : '分類';
+    const payLabelEl = r.paymentBtn?.querySelector?.('.editor-row-label');
+    if (payLabelEl) payLabelEl.textContent = isTopup ? '儲值至' : '支付';
+    const tagsItemEl = r.tagsBtn?.closest?.('.editor-list-item');
+    if (tagsItemEl) tagsItemEl.hidden = isTopup;
+    const merchantItemEl = r.merchantBtn?.closest?.('.editor-list-item');
+    if (merchantItemEl) merchantItemEl.hidden = isTopup;
+    if (els.editSaveTemplateBtn) els.editSaveTemplateBtn.hidden = isTopup;
+
     const catalogs = store.getCatalogs();
-    const baseCategories =
-      state.sheetType === TX_TYPE.income ? catalogs.incomeCategories : catalogs.expenseCategories;
+    const svMap = getStoredValueBalanceMap();
+
+    const basePayments = isTopup
+      ? enabledCards.map((c) => c.paymentMethod)
+      : catalogs.paymentMethods;
+    const payments = basePayments.slice();
+    if (state.sheetPayment && !payments.includes(state.sheetPayment)) {
+      if (state.editingTx || (isTopup && payments.length === 0)) {
+        payments.push(state.sheetPayment);
+      } else if (payments.length > 0) {
+        state.sheetPayment = payments[0];
+      }
+    } else if (!payments.includes(state.sheetPayment) && payments.length > 0) {
+      state.sheetPayment = payments[0];
+    }
+
+    const baseCategories = isTopup
+      ? buildTopupSourceOptions(catalogs, state.sheetPayment)
+      : state.sheetType === TX_TYPE.income
+        ? catalogs.incomeCategories
+        : catalogs.expenseCategories;
     const categories = baseCategories.slice();
     if (state.editingTx && state.sheetCategory && !categories.includes(state.sheetCategory)) {
       categories.push(state.sheetCategory);
@@ -442,15 +566,25 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
       const isLegacy = !baseCategories.includes(cat);
       const btn = createEl(
         'button',
-        `sheet-cat-btn${cat === state.sheetCategory ? ' is-active' : ''}`,
+        `sheet-cat-btn${isTopup ? ' is-topup-src' : ''}${cat === state.sheetCategory ? ' is-active' : ''}`,
       );
       btn.type = 'button';
       btn.setAttribute('role', 'radio');
       btn.setAttribute('aria-checked', String(cat === state.sheetCategory));
-      btn.appendChild(createCssCategoryBadgeEl(cat));
+      if (!isTopup) {
+        btn.appendChild(createCssCategoryBadgeEl(cat));
+      }
       btn.appendChild(createEl('span', '', isLegacy ? `${cat} (舊)` : cat));
       btn.addEventListener('click', () => {
+        const changedCat = state.sheetCategory !== cat;
         state.sheetCategory = cat;
+        if (changedCat && !isTopup) {
+          const nextSubs =
+            typeof store.getSubcategories === 'function' ? store.getSubcategories(cat) : [];
+          if (!nextSubs.includes(state.sheetSubcategory)) {
+            state.sheetSubcategory = '';
+          }
+        }
         state.sheetCategoryTouched = true;
         state.editCategoryExplicitlySelected = true;
         if (!state.sheetCategoryByType) state.sheetCategoryByType = {};
@@ -458,27 +592,26 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
         state.sheetCategoryByType[state.sheetType] = cat;
         state.sheetCategoryTouchedByType[state.sheetType] = true;
         renderEditorSheet();
-        setEditorExpandedRow('tags', { collapseKeypad: true });
+        if (isTopup) {
+          setEditorExpandedRow(null, { collapseKeypad: false });
+        }
       });
       els.sheetCatGrid.appendChild(btn);
-    }
-
-    const basePayments = catalogs.paymentMethods;
-    const payments = basePayments.slice();
-    if (state.editingTx && state.sheetPayment && !payments.includes(state.sheetPayment)) {
-      payments.push(state.sheetPayment);
-    } else if (!payments.includes(state.sheetPayment)) {
-      state.sheetPayment = payments[0];
     }
 
     els.sheetPaymentPills.replaceChildren();
     for (const method of payments) {
       const isLegacy = !basePayments.includes(method);
       const selected = method === state.sheetPayment;
+      const sv = svMap.get(method);
+      const balSuffix = sv
+        ? ` · $${formatCurrency(sv.balance)}`
+        : '';
+      const label = `${isLegacy ? `${method} (舊)` : method}${balSuffix}`;
       const btn = createEl(
         'button',
-        `ios-pill${selected ? ' is-active' : ''}`,
-        isLegacy ? `${method} (舊)` : method,
+        `ios-pill${selected ? ' is-active' : ''}${sv?.isLow ? ' is-low-bal' : ''}`,
+        label,
       );
       btn.type = 'button';
       btn.setAttribute('role', 'radio');
@@ -551,6 +684,7 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     }
 
     renderMerchantChips();
+    renderSheetSubcatPicker();
     renderSheetTagPicker();
     renderEditorRowSummaries();
     syncAccordionUi();
@@ -600,7 +734,27 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     }
 
     if (els.editBudgetHint) {
-      if (state.sheetType !== TX_TYPE.expense || !state.sheetCategory) {
+      if (state.sheetType === TX_TYPE.topup && state.sheetPayment) {
+        const curInfo =
+          typeof store.getStoredValueCardBalance === 'function'
+            ? store.getStoredValueCardBalance(state.sheetPayment)
+            : null;
+        if (curInfo) {
+          const pendingAmt = Math.max(0, Math.round(Number(calc.getValue()) || 0));
+          const prevSameCardAmt =
+            state.editingTx &&
+            state.editingTx.type === TX_TYPE.topup &&
+            state.editingTx.paymentMethod === state.sheetPayment
+              ? Math.max(0, Math.round(Number(state.editingTx.amount) || 0))
+              : 0;
+          const afterBal = curInfo.balance - prevSameCardAmt + pendingAmt;
+          els.editBudgetHint.hidden = false;
+          els.editBudgetHint.className = 'edit-budget-hint tabular is-topup';
+          els.editBudgetHint.textContent = `儲值後餘 ${afterBal < 0 ? '-' : ''}NT$ ${formatCurrency(Math.abs(afterBal))}`;
+        } else {
+          els.editBudgetHint.hidden = true;
+        }
+      } else if (state.sheetType !== TX_TYPE.expense || !state.sheetCategory) {
         els.editBudgetHint.hidden = true;
       } else {
         const rawTxMonth = String(state.sheetDate || '').slice(0, 7);
@@ -661,6 +815,7 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
       type: state.sheetType,
       ledger: state.sheetLedger,
       category: state.sheetCategory,
+      subcategory: state.sheetSubcategory || '',
       paymentMethod: state.sheetPayment,
       merchant: String(els.editMerchant?.value || '').trim(),
       note: String(state.sheetNote || '').trim(),
@@ -1083,13 +1238,23 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     }
   }
 
-  function presentEditorSheet(merchant, note, tags = [], { keypadOpen = true } = {}) {
+  let closeSheetTimer = 0;
+
+  function presentEditorSheet(merchant, note, tags = [], { keypadOpen = true, subcategory = '' } = {}) {
+    if (closeSheetTimer) {
+      window.clearTimeout(closeSheetTimer);
+      closeSheetTimer = 0;
+    }
+    els.editSheetPanel?.classList?.remove('is-closing');
     state.calendarMonth = resolveYearMonth(state.sheetDate);
     state.sheetNote = note;
     state.sheetTags = parseTagsField(tags);
+    state.sheetSubcategory = String(subcategory || '').trim();
     state.editorKeypadOpen = Boolean(keypadOpen);
     state.editorExpandedRow = null;
     if (els.sheetTagAddRow) els.sheetTagAddRow.hidden = true;
+    const subAddRow = qId('sheet-subcat-add-row');
+    if (subAddRow) subAddRow.hidden = true;
     if (els.sheetTagAddInput) els.sheetTagAddInput.value = '';
     if (els.editMerchant) els.editMerchant.value = merchant;
     if (els.editNote) els.editNote.value = note;
@@ -1098,6 +1263,43 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     els.editModal.hidden = false;
     setStageDepth(true);
     renderEditorSheet();
+  }
+
+  function openTopUpSheet(targetCardName = '') {
+    closeAllOpenSwipeRows();
+    closeLedgerPopover();
+    closeSheetLedgerMenu();
+    const enabledCards =
+      typeof store.getEnabledStoredValueCards === 'function'
+        ? store.getEnabledStoredValueCards()
+        : [];
+    const targetCard =
+      (targetCardName && enabledCards.some((c) => c.paymentMethod === targetCardName)
+        ? targetCardName
+        : enabledCards[0]?.paymentMethod) || store.getLastPaymentMethod();
+    state.editingTx = null;
+    state.editingTemplateId = null;
+    state.sheetLedger = state.activeLedger;
+    state.sheetType = TX_TYPE.topup;
+    state.sheetCategory = '銀行轉帳';
+    state.sheetCategoryByType = {
+      [TX_TYPE.expense]: store.getLastCategory(TX_TYPE.expense),
+      [TX_TYPE.income]: store.getLastCategory(TX_TYPE.income),
+      [TX_TYPE.topup]: '銀行轉帳',
+    };
+    state.sheetCategoryTouchedByType = {
+      [TX_TYPE.expense]: false,
+      [TX_TYPE.income]: false,
+      [TX_TYPE.topup]: true,
+    };
+    state.sheetPayment = targetCard;
+    state.sheetCategoryTouched = true;
+    state.sheetPaymentTouched = true;
+    state.sheetTagsTouched = false;
+    state.editorBudgetBase = null;
+    state.sheetDate = resolveDefaultCreateDate(state.selectedMonth, formatLocalDate(new Date()));
+    calc.clear();
+    presentEditorSheet('', '', [], { keypadOpen: true });
   }
 
   function openCreateSheet() {
@@ -1239,7 +1441,10 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     state.editorBudgetBase = null;
     state.sheetDate = draft.date;
     calc.setValue(draft.amount, { replaceOnDigit: true });
-    presentEditorSheet(draft.merchant, draft.note, draft.tags || [], { keypadOpen: true });
+    presentEditorSheet(draft.merchant, draft.note, draft.tags || [], {
+      keypadOpen: true,
+      subcategory: draft.subcategory || '',
+    });
     showToast('已複製為今日新紀錄');
   }
 
@@ -1252,7 +1457,7 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     state.editingTx = tx;
     state.editingTemplateId = null;
     state.sheetLedger = tx.ledger ? normalizeLedgerName(tx.ledger) : state.activeLedger;
-    state.sheetType = tx.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
+    state.sheetType = normalizeTxType(tx.type);
     state.sheetCategory = tx.category;
     state.sheetCategoryByType = {
       [TX_TYPE.expense]:
@@ -1274,6 +1479,7 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     calc.setValue(tx.amount, { replaceOnDigit: true });
     presentEditorSheet(tx.merchant || '', stripNoteTags(tx.note || ''), getTransactionTags(tx), {
       keypadOpen: false,
+      subcategory: tx.subcategory || '',
     });
   }
 
@@ -1305,6 +1511,7 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     calc.restoreSnapshot(draft.calcSnapshot);
     presentEditorSheet(draft.merchant, draft.note, draft.tags || [], {
       keypadOpen: draft.keypadOpen !== false,
+      subcategory: draft.subcategory || '',
     });
   }
 
@@ -1335,8 +1542,9 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
       prevEditingTx &&
         isModalOpen &&
         (state.sheetLedger !== normalizeLedgerName(prevEditingTx.ledger) ||
-          state.sheetType !== (prevEditingTx.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense) ||
+          state.sheetType !== normalizeTxType(prevEditingTx.type) ||
           state.sheetCategory !== prevEditingTx.category ||
+          String(state.sheetSubcategory || '').trim() !== String(prevEditingTx.subcategory || '').trim() ||
           state.sheetPayment !== prevEditingTx.paymentMethod ||
           state.sheetDate !== (prevEditingTx.date || '') ||
           currentMerchant.trim() !== String(prevEditingTx.merchant || '').trim() ||
@@ -1352,6 +1560,7 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
           ledger: state.sheetLedger,
           type: state.sheetType,
           category: state.sheetCategory,
+          subcategory: String(state.sheetSubcategory || '').trim(),
           paymentMethod: state.sheetPayment,
           categoryTouched: state.sheetCategoryTouched,
           paymentTouched: state.sheetPaymentTouched,
@@ -1371,8 +1580,13 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     state.editingTemplateId = null;
     els.editError.hidden = true;
     els.editSheetPanel?.classList?.remove('is-native-kbd-open');
+    if (closeSheetTimer) {
+      window.clearTimeout(closeSheetTimer);
+      closeSheetTimer = 0;
+    }
     const shouldAnimate = Boolean(opts?.animate && !prefersReducedMotion() && els.editSheetPanel);
     const finishHide = () => {
+      closeSheetTimer = 0;
       els.editSheetPanel?.classList?.remove('is-closing');
       els.editModal.hidden = true;
       if (els.settingsModal.hidden && (!els.searchModal || els.searchModal.hidden) && (!els.queueModal || els.queueModal.hidden)) {
@@ -1381,7 +1595,7 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     };
     if (shouldAnimate) {
       els.editSheetPanel.classList.add('is-closing');
-      window.setTimeout(finishHide, 190);
+      closeSheetTimer = window.setTimeout(finishHide, 190);
     } else {
       finishHide();
     }
@@ -1510,9 +1724,9 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
         return;
       }
       try {
-        store.addTag(state.sheetCategory, clean);
+        store.addTag('__common__', clean);
       } catch {
-        // 若該分類已存在同名標籤，仍直接勾選套用
+        // 若已存在同名通用標籤，仍直接勾選套用
       }
       const cur = Array.isArray(state.sheetTags) ? state.sheetTags : [];
       if (!cur.includes(clean)) {
@@ -1526,6 +1740,47 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
       triggerHaptic('selection');
       void runBackgroundSync();
     };
+
+    const subAddInput = qId('sheet-subcat-add-input');
+    const subAddConfirm = qId('sheet-subcat-add-confirm');
+    const subAddCancel = qId('sheet-subcat-add-cancel');
+    const subAddRow = qId('sheet-subcat-add-row');
+    const handleInlineSubcatAdd = () => {
+      if (!subAddInput) return;
+      const clean = normalizeTagName(subAddInput.value);
+      if (!clean) {
+        subAddInput.focus();
+        return;
+      }
+      try {
+        store.addSubcategory(state.sheetCategory, clean);
+      } catch {
+        // 若該大分類已存在同名小分類，直接選取
+      }
+      state.sheetSubcategory = clean;
+      subAddInput.value = '';
+      if (subAddRow) subAddRow.hidden = true;
+      renderSheetSubcatPicker();
+      renderEditorRowSummaries();
+      setEditorExpandedRow('tags', { collapseKeypad: false });
+      triggerHaptic('selection');
+      void runBackgroundSync();
+    };
+    subAddConfirm?.addEventListener('click', handleInlineSubcatAdd);
+    subAddCancel?.addEventListener('click', () => {
+      if (subAddInput) subAddInput.value = '';
+      if (subAddRow) subAddRow.hidden = true;
+    });
+    subAddInput?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        handleInlineSubcatAdd();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        subAddInput.value = '';
+        if (subAddRow) subAddRow.hidden = true;
+      }
+    });
 
     if (els.sheetTagAddConfirm) {
       els.sheetTagAddConfirm.addEventListener('click', handleInlineTagAdd);
@@ -1580,6 +1835,7 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     closeDateModal,
     presentEditorSheet,
     openCreateSheet,
+    openTopUpSheet,
     openQuickAddFromParams,
     openDuplicateSheet,
     openEditSheet,

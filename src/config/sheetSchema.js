@@ -30,9 +30,9 @@ export const DEFAULT_LEDGERS = Object.freeze(['總帳本']);
 
 export const DEFAULT_EXPENSE_CATEGORIES = Object.freeze([
   '飲食',
+  '運動娛樂',
   '交通',
   '居住日用',
-  '運動娛樂',
   '個人打理',
   '固定與其他',
 ]);
@@ -52,19 +52,30 @@ export const DEFAULT_PAYMENT_METHODS = Object.freeze([
   '數位扣款',
 ]);
 
-export const DEFAULT_CATEGORY_TAGS = Object.freeze({
+export const LEGACY_DEFAULT_SUBCATEGORIES = Object.freeze({
   飲食: Object.freeze(['早餐', '午餐', '晚餐', '飲料', '聚餐']),
   交通: Object.freeze(['通勤', '計程車', '加油', '停車']),
   居住日用: Object.freeze(['日用品', '水電瓦斯', '房租']),
   運動娛樂: Object.freeze(['運動', '電影', '訂閱']),
   個人打理: Object.freeze(['服飾', '理髮', '保養']),
   固定與其他: Object.freeze(['電信', '保險', '雜支']),
+});
+
+export const DEFAULT_SUBCATEGORIES = Object.freeze({
+  飲食: Object.freeze(['早餐', '午餐', '晚餐', '飲料點心']),
+  運動娛樂: Object.freeze(['運動健身', '聚會活動', '遊戲影音', '旅遊']),
+  交通: Object.freeze(['加油', '大眾運輸', '停車過路', '計程車']),
+  居住日用: Object.freeze(['房租', '水電網路', '日用品', '家電修繕']),
+  個人打理: Object.freeze(['服飾鞋包', '理髮美容', '醫療保健']),
+  固定與其他: Object.freeze(['保險稅金', '訂閱服務', '紅白包', '其他']),
   薪資: Object.freeze(['月薪', '加班費']),
   獎金: Object.freeze(['年終', '績效']),
   投資: Object.freeze(['股息', '資本利得']),
   副業: Object.freeze(['接案', '兼職']),
   其他: Object.freeze(['退款', '紅包']),
 });
+
+export const DEFAULT_CATEGORY_TAGS = DEFAULT_SUBCATEGORIES;
 
 export const DEFAULT_COMMON_TAGS = Object.freeze(['報帳', '代墊', '旅遊']);
 
@@ -83,6 +94,7 @@ export const SHEET_SCHEMA = Object.freeze({
       Object.freeze({ key: 'merchant', header: '店家／對象', type: 'string', required: false }),
       Object.freeze({ key: 'ledger', header: '帳本', type: 'string', required: false }),
       Object.freeze({ key: 'tags', header: '標籤', type: 'string', required: false }),
+      Object.freeze({ key: 'subcategory', header: '小分類', type: 'string', required: false }),
     ]),
   }),
   settings: Object.freeze({

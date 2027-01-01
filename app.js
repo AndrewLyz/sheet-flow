@@ -108,7 +108,7 @@ export {
  * 純 ES6+ 零依賴模組，直接相容靜態託管與 Node 測試環境。
  */
 
-export const APP_VERSION = '0.17.1.1';
+export const APP_VERSION = '0.18.0.0';
 import {
   MASKED_AMOUNT,
   EXPENSE_CATEGORIES,
@@ -665,6 +665,7 @@ function initBrowserApp() {
     editorBudgetBase: null,
     sheetDate: formatLocalDate(new Date()),
     sheetNote: '',
+    sheetSubcategory: '',
     sheetTags: [],
     editorKeypadOpen: true,
     editorExpandedRow: null,
@@ -1091,6 +1092,10 @@ function initBrowserApp() {
   }
 
   function formatTxSignedAmount(tx) {
+    if (tx.type === TX_TYPE.topup) {
+      const isMasked = state.privacy.hideExpense && state.privacy.hideIncome;
+      return `+NT$ ${isMasked ? MASKED_AMOUNT : formatCurrency(tx.amount)}`;
+    }
     const isInc = tx.type === TX_TYPE.income;
     const isMasked = isInc ? state.privacy.hideIncome : state.privacy.hideExpense;
     return `${isInc ? '+' : '-'}NT$ ${isMasked ? MASKED_AMOUNT : formatCurrency(tx.amount)}`;
@@ -1195,6 +1200,7 @@ function initBrowserApp() {
 
   function resetAnalyticsSelections({ keepShowAll = false } = {}) {
     state.analyticsSelectedDim = null;
+    state.analyticsSelectedSubcategory = null;
     state.analyticsSelectedBucket = null;
     state.analyticsSelectedMerchant = null;
     state.analyticsSelectedTag = null;
@@ -2262,6 +2268,7 @@ function initBrowserApp() {
       renderAll: (...args) => renderAll(...args),
       runBackgroundSync,
       openDuplicateSheet,
+      openTopUpSheet: (...args) => editorView.openTopUpSheet(...args),
       confirmAndDeleteTransaction,
       openEditSheet,
       openConfirmDialog,
@@ -2532,7 +2539,7 @@ function initBrowserApp() {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
       if (
         e.target.closest(
-          'button, input, a, .donut-seg, .segmented, .analytics-seg-row, .analytics-time-bars, .ledger-quick-filter-bar, .analytics-preset-row, .pill-row',
+          'button, input, a, .donut-seg, .segmented, .analytics-seg-row, .analytics-time-bars, .ledger-quick-filter-bar, .analytics-preset-row, .pill-row, .stored-value-strip',
         )
       ) {
         return;
@@ -3190,6 +3197,7 @@ function initBrowserApp() {
       type: state.sheetType,
       merchant: els.editMerchant ? els.editMerchant.value : '',
       category: state.sheetCategory,
+      subcategory: state.sheetType === TX_TYPE.topup ? '' : state.sheetSubcategory || '',
       amount,
       paymentMethod: state.sheetPayment,
       note: state.sheetNote,
@@ -3270,12 +3278,18 @@ function initBrowserApp() {
       } else {
         const created = store.addTransaction(payload);
         state.lastAddedTxId = created.id;
-        store.setLastPaymentMethod(state.sheetPayment);
+        if (payload.type !== TX_TYPE.topup) {
+          store.setLastPaymentMethod(state.sheetPayment);
+        }
         state.selectedMonth = payload.date.slice(0, 7);
         const targetPrefix =
           payload.ledger && payload.ledger !== state.activeLedger ? `至「${payload.ledger}」` : '';
         triggerHaptic('success');
-        showToast(`已記一筆${targetPrefix}「${displayLabel} · ${amtText}」`);
+        showToast(
+          payload.type === TX_TYPE.topup
+            ? `已儲值至「${payload.paymentMethod}」+${amtText}（不計入支出）`
+            : `已記一筆${targetPrefix}「${displayLabel} · ${amtText}」`,
+        );
       }
     } catch (err) {
       els.editError.hidden = false;
@@ -3290,6 +3304,7 @@ function initBrowserApp() {
       calc.clear();
       if (els.editMerchant) els.editMerchant.value = '';
       state.sheetNote = '';
+      state.sheetSubcategory = '';
       state.sheetTags = [];
       state.sheetTagsTouched = false;
       state.editorKeypadOpen = true;
@@ -3336,29 +3351,10 @@ function initBrowserApp() {
     void submitEditorTransaction({ keepOpen: false });
   });
 
-  if (els.editSaveBtnTop) {
-    els.editSaveBtnTop.addEventListener('click', () => {
-      void submitEditorTransaction({ keepOpen: false });
-    });
-  }
-
-  if (els.editSaveBtnBottom) {
-    els.editSaveBtnBottom.addEventListener('click', () => {
-      void submitEditorTransaction({ keepOpen: false });
-    });
-  }
-
-  if (els.editSaveMoreBtn) {
-    els.editSaveMoreBtn.addEventListener('click', () => {
-      void submitEditorTransaction({ keepOpen: true });
-    });
-  }
-
-  if (els.editSaveMoreBtnBottom) {
-    els.editSaveMoreBtnBottom.addEventListener('click', () => {
-      void submitEditorTransaction({ keepOpen: true });
-    });
-  }
+  els.editSaveBtnTop?.addEventListener('click', () => void submitEditorTransaction({ keepOpen: false }));
+  els.editSaveBtnBottom?.addEventListener('click', () => void submitEditorTransaction({ keepOpen: false }));
+  els.editSaveMoreBtn?.addEventListener('click', () => void submitEditorTransaction({ keepOpen: true }));
+  els.editSaveMoreBtnBottom?.addEventListener('click', () => void submitEditorTransaction({ keepOpen: true }));
 
   if (els.sheetLedgerBtn) {
     els.sheetLedgerBtn.addEventListener('click', () => {
@@ -3366,7 +3362,7 @@ function initBrowserApp() {
     });
   }
 
-  els.editCancelBtn.addEventListener('click', () => closeEditSheet());
+  els.editCancelBtn.addEventListener('click', () => closeEditSheet({ animate: true }));
   if (els.editDuplicateBtn) {
     els.editDuplicateBtn.addEventListener('click', () => {
       if (!state.editingTx) return;
@@ -3836,12 +3832,14 @@ function initBrowserApp() {
           (state.catalogTab === 'expenseCategories' || state.catalogTab === 'incomeCategories') &&
           state.selectedCategoryForTags
         ) {
-          const cleanTag = normalizeTagName(val);
-          store.addTag(state.selectedCategoryForTags, cleanTag);
+          const clean = normalizeTagName(val);
+          const isCommon = state.selectedCategoryForTags === '__common__';
+          if (isCommon) store.addTag('__common__', clean);
+          else store.addSubcategory(state.selectedCategoryForTags, clean);
           if (els.catalogAddInput) els.catalogAddInput.value = '';
           renderCatalogManager();
           if (!els.editModal.hidden) renderEditorSheet();
-          showToast(`已新增標籤「${cleanTag}」`);
+          showToast(isCommon ? `已新增標籤「${clean}」` : `已新增小分類「${clean}」`);
           void runBackgroundSync();
           return;
         }

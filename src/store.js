@@ -5,6 +5,8 @@
 import {
   DEFAULT_GOOGLE_CLIENT_ID,
   DEFAULT_AUTH_PROXY_URL,
+  LEGACY_DEFAULT_SUBCATEGORIES,
+  DEFAULT_SUBCATEGORIES,
   DEFAULT_CATEGORY_TAGS,
   DEFAULT_COMMON_TAGS,
   normalizeTagName,
@@ -29,6 +31,10 @@ import {
   MERCHANT_FREQ_WINDOW_DAYS,
   computeRollingWindowCutoff,
   TX_TYPE,
+  normalizeTxType,
+  sanitizeStoredValueCardsMap,
+  computeStoredValueCardBalance,
+  computeCalibratedInitialBalance,
   SYNC_STATUS,
   QUEUE_OP,
   validateConfigInput,
@@ -134,13 +140,22 @@ export function createLedgerStore({
 
   function sanitizeCategoryTagsMap(raw) {
     if (!isPlainObject(raw)) {
-      return cloneCategoryTagsMap(DEFAULT_CATEGORY_TAGS);
+      return cloneCategoryTagsMap(DEFAULT_SUBCATEGORIES);
     }
     const out = {};
     for (const [k, v] of Object.entries(raw)) {
       const key = String(k || '').trim().slice(0, 30);
       if (!key) continue;
-      out[key] = parseTagsField(v).slice(0, 40);
+      const parsed = parseTagsField(v).slice(0, 40);
+      const legacy = LEGACY_DEFAULT_SUBCATEGORIES[key];
+      const isExactLegacy =
+        Array.isArray(legacy) &&
+        parsed.length === legacy.length &&
+        parsed.every((item, idx) => item === legacy[idx]);
+      out[key] =
+        isExactLegacy && Array.isArray(DEFAULT_SUBCATEGORIES[key])
+          ? [...DEFAULT_SUBCATEGORIES[key]]
+          : parsed;
     }
     return out;
   }
@@ -169,7 +184,9 @@ export function createLedgerStore({
       quickTemplates: obj.quickTemplates.map((t) => ({ ...t })),
       categoryVisuals: { ...obj.categoryVisuals },
       categoryTags: cloneCategoryTagsMap(obj.categoryTags),
+      subcategories: cloneCategoryTagsMap(obj.subcategories || obj.categoryTags),
       commonTags: [...(Array.isArray(obj.commonTags) ? obj.commonTags : DEFAULT_COMMON_TAGS)],
+      storedValueCards: sanitizeStoredValueCardsMap(obj.storedValueCards),
     };
   }
 
@@ -298,7 +315,9 @@ export function createLedgerStore({
           quickTemplates: [],
           categoryVisuals: {},
           categoryTags: cloneCategoryTagsMap(DEFAULT_CATEGORY_TAGS),
+          subcategories: cloneCategoryTagsMap(DEFAULT_SUBCATEGORIES),
           commonTags: [...DEFAULT_COMMON_TAGS],
+          storedValueCards: {},
           updatedAt: '',
           syncedUpdatedAt: '',
           dirty: false,
@@ -319,7 +338,9 @@ export function createLedgerStore({
           quickTemplates: sanitizeQuickTemplates(raw.quickTemplates),
           categoryVisuals: sanitizeCategoryVisualsMap(raw.categoryVisuals),
           categoryTags: sanitizeCategoryTagsMap(raw.categoryTags),
+          subcategories: sanitizeCategoryTagsMap(raw.subcategories || raw.categoryTags),
           commonTags: sanitizeCommonTagsList(raw.commonTags),
+          storedValueCards: sanitizeStoredValueCardsMap(raw.storedValueCards),
           updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
           syncedUpdatedAt:
             typeof raw.syncedUpdatedAt === 'string'
@@ -362,7 +383,9 @@ export function createLedgerStore({
       quickTemplates: sanitizeQuickTemplates(next.quickTemplates),
       categoryVisuals: sanitizeCategoryVisualsMap(next.categoryVisuals),
       categoryTags: sanitizeCategoryTagsMap(next.categoryTags),
+      subcategories: sanitizeCategoryTagsMap(next.subcategories || next.categoryTags),
       commonTags: sanitizeCommonTagsList(next.commonTags),
+      storedValueCards: sanitizeStoredValueCardsMap(next.storedValueCards, next.paymentMethods),
       updatedAt: typeof next.updatedAt === 'string' ? next.updatedAt : '',
       syncedUpdatedAt: prevSynced,
       dirty: Boolean(next.dirty),
@@ -578,6 +601,10 @@ export function createLedgerStore({
       if (normalizeLedgerName(tx.ledger) === oldName) {
         return { ...tx, ledger: newName };
       }
+    } else if (kind === 'subcategories') {
+      if (String(tx.subcategory || '').trim() === oldName) {
+        return { ...tx, subcategory: newName };
+      }
     } else if (kind === 'tags') {
       const oldTag = normalizeTagName(oldName);
       const newTag = normalizeTagName(newName);
@@ -730,6 +757,21 @@ export function createLedgerStore({
       delete nextCatTags[oldName];
       catalogs.categoryTags = nextCatTags;
     }
+    if (
+      (kind === 'expenseCategories' || kind === 'incomeCategories') &&
+      Array.isArray(catalogs.subcategories?.[oldName])
+    ) {
+      const nextSubs = { ...catalogs.subcategories };
+      nextSubs[nextName] = [...nextSubs[oldName]];
+      delete nextSubs[oldName];
+      catalogs.subcategories = nextSubs;
+    }
+    if (kind === 'paymentMethods' && catalogs.storedValueCards?.[oldName]) {
+      const nextCards = { ...catalogs.storedValueCards };
+      nextCards[nextName] = { ...nextCards[oldName] };
+      delete nextCards[oldName];
+      catalogs.storedValueCards = nextCards;
+    }
     catalogs.updatedAt = clock();
     catalogs.dirty = true;
     const saved = saveCatalogsState(catalogs);
@@ -803,6 +845,11 @@ export function createLedgerStore({
       catalogs.quickTemplates = (catalogs.quickTemplates || []).map((t) =>
         t.paymentMethod === name ? { ...t, paymentMethod: fallbackPay } : t,
       );
+      if (catalogs.storedValueCards?.[name]) {
+        const nextCards = { ...catalogs.storedValueCards };
+        delete nextCards[name];
+        catalogs.storedValueCards = nextCards;
+      }
     }
     if (
       (kind === 'expenseCategories' || kind === 'incomeCategories') &&
@@ -897,9 +944,17 @@ export function createLedgerStore({
       categoryTags: isPlainObject(remote.categoryTags)
         ? sanitizeCategoryTagsMap(remote.categoryTags)
         : local.categoryTags,
+      subcategories: isPlainObject(remote.subcategories)
+        ? sanitizeCategoryTagsMap(remote.subcategories)
+        : isPlainObject(remote.categoryTags)
+          ? sanitizeCategoryTagsMap(remote.categoryTags)
+          : local.subcategories,
       commonTags: Array.isArray(remote.commonTags)
         ? sanitizeCommonTagsList(remote.commonTags)
         : local.commonTags,
+      storedValueCards: isPlainObject(remote.storedValueCards)
+        ? sanitizeStoredValueCardsMap(remote.storedValueCards)
+        : local.storedValueCards,
       updatedAt: remoteUpdatedAt || local.updatedAt,
       syncedUpdatedAt: remoteUpdatedAt || local.syncedUpdatedAt || local.updatedAt,
       dirty: false,
@@ -1751,9 +1806,10 @@ export function createLedgerStore({
     const normalized = {
       id: tx.id,
       date: String(tx.date || ''),
-      type: tx.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense,
+      type: normalizeTxType(tx.type),
       merchant: typeof tx.merchant === 'string' ? tx.merchant.trim() : '',
       category: String(tx.category || '固定與其他'),
+      subcategory: typeof tx.subcategory === 'string' ? tx.subcategory.trim().slice(0, 30) : '',
       amount: Math.round(Number(tx.amount) || 0),
       paymentMethod: String(tx.paymentMethod || '現金'),
       note: typeof tx.note === 'string' ? tx.note : '',
@@ -2698,9 +2754,10 @@ export function createLedgerStore({
     let entry = {
       id,
       date: String(row.date || ''),
-      type: row.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense,
+      type: normalizeTxType(row.type),
       merchant: typeof row.merchant === 'string' ? row.merchant.trim() : '',
       category: String(row.category || '固定與其他'),
+      subcategory: typeof row.subcategory === 'string' ? row.subcategory.trim().slice(0, 30) : '',
       amount: Math.round(Number(row.amount) || 0),
       paymentMethod: String(row.paymentMethod || '現金'),
       note: typeof row.note === 'string' ? row.note : '',
@@ -2872,7 +2929,7 @@ export function createLedgerStore({
     for (const tx of transactions) {
       if (tx.type === TX_TYPE.income) {
         totalIncome += tx.amount;
-      } else {
+      } else if (tx.type !== TX_TYPE.topup) {
         totalExpense += tx.amount;
         categoryTotals.set(tx.category, (categoryTotals.get(tx.category) || 0) + tx.amount);
       }
@@ -2947,8 +3004,9 @@ export function createLedgerStore({
         const cat = validCats.includes(tx.category) ? tx.category : null;
         const pay = catalogs.paymentMethods.includes(tx.paymentMethod) ? tx.paymentMethod : null;
         const tags = getTransactionTags(tx).filter((t) => t !== '待分類');
-        if (cat || pay || tags.length > 0) {
-          best = { category: cat, paymentMethod: pay, tags, type: txType };
+        const subcategory = String(tx.subcategory || '').trim();
+        if (cat || pay || tags.length > 0 || subcategory) {
+          best = { category: cat, subcategory, paymentMethod: pay, tags, type: txType };
           bestKey = recencyKey;
         }
       }
@@ -3269,6 +3327,201 @@ export function createLedgerStore({
     return saveCatalogsState(catalogs);
   }
 
+  function getSubcategories(categoryName) {
+    const cat = String(categoryName || '').trim();
+    if (!cat) return [];
+    const catalogs = getCatalogs();
+    const list = catalogs.subcategories?.[cat] || catalogs.categoryTags?.[cat];
+    return Array.isArray(list) ? [...list] : [];
+  }
+
+  function addSubcategory(categoryName, rawName) {
+    const cat = String(categoryName || '').trim();
+    const sub = normalizeTagName(rawName);
+    if (!cat) throw new Error('請指定大分類');
+    if (!sub) throw new Error('小分類名稱不可為空白');
+    const catalogs = getCatalogs();
+    const cur = Array.isArray(catalogs.subcategories?.[cat]) ? catalogs.subcategories[cat] : [];
+    if (cur.includes(sub)) throw new Error(`「${cat}」已存在小分類「${sub}」`);
+    const nextList = [...cur, sub];
+    catalogs.subcategories = { ...catalogs.subcategories, [cat]: nextList };
+    catalogs.categoryTags = { ...catalogs.categoryTags, [cat]: nextList };
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    return saveCatalogsState(catalogs);
+  }
+
+  function renameSubcategory(categoryName, oldName, rawNewName) {
+    const cat = String(categoryName || '').trim();
+    const oldSub = normalizeTagName(oldName);
+    const nextSub = normalizeTagName(rawNewName);
+    if (!cat || !oldSub) throw new Error('找不到要編輯的小分類');
+    if (!nextSub) throw new Error('小分類名稱不可為空白');
+    const catalogs = getCatalogs();
+    if (oldSub === nextSub) return catalogs;
+    const cur = Array.isArray(catalogs.subcategories?.[cat]) ? catalogs.subcategories[cat] : [];
+    const idx = cur.indexOf(oldSub);
+    if (idx === -1) throw new Error('找不到要編輯的小分類');
+    if (cur.includes(nextSub)) throw new Error(`「${cat}」已存在小分類「${nextSub}」`);
+    const nextList = [...cur];
+    nextList[idx] = nextSub;
+    catalogs.subcategories = { ...catalogs.subcategories, [cat]: nextList };
+    catalogs.categoryTags = { ...catalogs.categoryTags, [cat]: nextList };
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    const saved = saveCatalogsState(catalogs);
+    applyLocalCascadeRename('subcategories', oldSub, nextSub);
+    enqueuePendingRename('subcategories', oldSub, nextSub);
+    return saved;
+  }
+
+  function deleteSubcategory(categoryName, subName) {
+    const cat = String(categoryName || '').trim();
+    const sub = normalizeTagName(subName);
+    if (!cat || !sub) throw new Error('找不到要刪除的小分類');
+    const catalogs = getCatalogs();
+    const cur = Array.isArray(catalogs.subcategories?.[cat]) ? catalogs.subcategories[cat] : [];
+    if (!cur.includes(sub)) throw new Error('找不到要刪除的小分類');
+    const nextList = cur.filter((s) => s !== sub);
+    catalogs.subcategories = { ...catalogs.subcategories, [cat]: nextList };
+    catalogs.categoryTags = { ...catalogs.categoryTags, [cat]: nextList };
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    return saveCatalogsState(catalogs);
+  }
+
+  function reorderSubcategory(categoryName, fromIndex, toIndex) {
+    const cat = String(categoryName || '').trim();
+    const catalogs = getCatalogs();
+    const list = Array.isArray(catalogs.subcategories?.[cat]) ? catalogs.subcategories[cat] : [];
+    if (
+      !Number.isInteger(fromIndex) ||
+      !Number.isInteger(toIndex) ||
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= list.length ||
+      toIndex >= list.length ||
+      fromIndex === toIndex
+    ) {
+      return catalogs;
+    }
+    const next = [...list];
+    const [moved] = next.splice(fromIndex, 1);
+    next.splice(toIndex, 0, moved);
+    catalogs.subcategories = { ...catalogs.subcategories, [cat]: next };
+    catalogs.categoryTags = { ...catalogs.categoryTags, [cat]: next };
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    return saveCatalogsState(catalogs);
+  }
+
+  function getStoredValueCards() {
+    const catalogs = getCatalogs();
+    return sanitizeStoredValueCardsMap(catalogs.storedValueCards, catalogs.paymentMethods);
+  }
+
+  function getEnabledStoredValueCards() {
+    const catalogs = getCatalogs();
+    const map = sanitizeStoredValueCardsMap(catalogs.storedValueCards, catalogs.paymentMethods);
+    const list = [];
+    for (const pm of catalogs.paymentMethods) {
+      if (map[pm]?.enabled) {
+        list.push({ paymentMethod: pm, ...map[pm] });
+      }
+    }
+    return list;
+  }
+
+  function setStoredValueCardConfig(paymentMethod, cfg = {}) {
+    const name = String(paymentMethod || '').trim().slice(0, 30);
+    const catalogs = getCatalogs();
+    if (!name || !catalogs.paymentMethods.includes(name)) {
+      throw new Error('找不到指定的支付方式');
+    }
+    const prev = catalogs.storedValueCards?.[name] || {
+      enabled: false,
+      initialBalance: 0,
+      lowBalanceThreshold: 0,
+    };
+    const nextEntry = {
+      enabled: cfg.enabled !== undefined ? Boolean(cfg.enabled) : Boolean(prev.enabled),
+      initialBalance:
+        cfg.initialBalance !== undefined
+          ? Math.max(-99999999, Math.min(99999999, Math.round(Number(cfg.initialBalance) || 0)))
+          : prev.initialBalance,
+      lowBalanceThreshold:
+        cfg.lowBalanceThreshold !== undefined
+          ? Math.max(0, Math.min(99999999, Math.round(Number(cfg.lowBalanceThreshold) || 0)))
+          : prev.lowBalanceThreshold,
+    };
+    const nextMap = { ...(catalogs.storedValueCards || {}) };
+    if (!nextEntry.enabled && nextEntry.initialBalance === 0 && nextEntry.lowBalanceThreshold === 0) {
+      delete nextMap[name];
+    } else {
+      nextMap[name] = nextEntry;
+    }
+    catalogs.storedValueCards = nextMap;
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    return saveCatalogsState(catalogs);
+  }
+
+  function getStoredValueCardBalance(paymentMethod) {
+    const name = String(paymentMethod || '').trim();
+    const map = getStoredValueCards();
+    const cfg = map[name] || { enabled: false, initialBalance: 0, lowBalanceThreshold: 0 };
+    const matchedTxs = [];
+    forEachEffectiveTransaction((tx) => {
+      if (tx && String(tx.paymentMethod || '').trim() === name) {
+        matchedTxs.push(tx);
+      }
+    });
+    return {
+      ...computeStoredValueCardBalance({
+        paymentMethod: name,
+        cardConfig: cfg,
+        transactions: matchedTxs,
+      }),
+      enabled: Boolean(cfg.enabled),
+    };
+  }
+
+  function getAllStoredValueCardBalances() {
+    const enabled = getEnabledStoredValueCards();
+    if (enabled.length === 0) return [];
+    const enabledNames = new Set(enabled.map((c) => c.paymentMethod));
+    const byPayment = new Map();
+    for (const c of enabled) byPayment.set(c.paymentMethod, []);
+    forEachEffectiveTransaction((tx) => {
+      const pm = String(tx?.paymentMethod || '').trim();
+      if (pm && enabledNames.has(pm)) {
+        byPayment.get(pm).push(tx);
+      }
+    });
+    return enabled.map((c) => ({
+      ...computeStoredValueCardBalance({
+        paymentMethod: c.paymentMethod,
+        cardConfig: c,
+        transactions: byPayment.get(c.paymentMethod) || [],
+      }),
+      enabled: true,
+    }));
+  }
+
+  function calibrateStoredValueCardBalance(paymentMethod, targetBalance) {
+    const current = getStoredValueCardBalance(paymentMethod);
+    const nextInit = computeCalibratedInitialBalance({
+      currentInitialBalance: current.initialBalance,
+      currentBalance: current.balance,
+      targetBalance,
+    });
+    setStoredValueCardConfig(paymentMethod, {
+      enabled: true,
+      initialBalance: nextInit,
+    });
+    return getStoredValueCardBalance(paymentMethod);
+  }
+
   return {
     getConfig,
     getEffectiveClientId,
@@ -3368,6 +3621,17 @@ export function createLedgerStore({
     renameTag,
     deleteTag,
     reorderTag,
+    getSubcategories,
+    addSubcategory,
+    renameSubcategory,
+    deleteSubcategory,
+    reorderSubcategory,
+    getStoredValueCards,
+    getEnabledStoredValueCards,
+    setStoredValueCardConfig,
+    getStoredValueCardBalance,
+    getAllStoredValueCardBalances,
+    calibrateStoredValueCardBalance,
   };
 }
 

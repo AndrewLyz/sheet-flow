@@ -7,6 +7,7 @@ import {
   SYNC_STATUS,
   MASTER_LEDGER_NAME,
   formatLocalDate,
+  formatCurrency,
   groupTransactionsByDate,
   computeLedgerPeriodComparison,
   shiftYearMonth,
@@ -41,6 +42,7 @@ export function createLedgerView({ store, auth = null, state, els, helpers, acti
     renderAll,
     runBackgroundSync,
     openDuplicateSheet,
+    openTopUpSheet,
     confirmAndDeleteTransaction,
     openEditSheet,
     openConfirmDialog,
@@ -267,7 +269,66 @@ export function createLedgerView({ store, auth = null, state, els, helpers, acti
     return options;
   }
 
+  function renderStoredValueStrip() {
+    const stripEl =
+      els.storedValueStrip ||
+      (typeof document !== 'undefined' && typeof document.getElementById === 'function'
+        ? document.getElementById('stored-value-strip')
+        : null);
+    if (!stripEl) return;
+    const cards =
+      typeof store.getAllStoredValueCardBalances === 'function'
+        ? store.getAllStoredValueCardBalances()
+        : [];
+    stripEl.replaceChildren();
+    if (cards.length === 0) {
+      stripEl.hidden = true;
+      return;
+    }
+    stripEl.hidden = false;
+    const hideAll = Boolean(state.privacy?.hideExpense && state.privacy?.hideIncome);
+    for (const card of cards) {
+      const isFiltered =
+        state.ledgerQuickFilter?.kind === 'payment' &&
+        state.ledgerQuickFilter?.value === card.paymentMethod;
+      const chip = createEl(
+        'div',
+        `sv-card-chip${card.isLow ? ' is-low' : ''}${isFiltered ? ' is-active' : ''}`,
+      );
+      const mainBtn = createEl('button', 'sv-card-main');
+      mainBtn.type = 'button';
+      mainBtn.setAttribute('aria-pressed', String(isFiltered));
+      const balText = hideAll
+        ? 'NT$ ••••'
+        : `${card.balance < 0 ? '-' : ''}NT$ ${formatCurrency(Math.abs(card.balance))}`;
+      mainBtn.append(
+        createEl('span', 'sv-card-name', card.paymentMethod),
+        createEl('span', 'sv-card-bal tabular', balText),
+      );
+      mainBtn.addEventListener('click', () => {
+        state.ledgerQuickFilter = isFiltered
+          ? null
+          : { kind: 'payment', value: card.paymentMethod };
+        triggerHaptic('selection');
+        renderAll();
+      });
+      const addBtn = createEl('button', 'sv-card-topup-btn', '＋');
+      addBtn.type = 'button';
+      addBtn.setAttribute('aria-label', `儲值至 ${card.paymentMethod}`);
+      addBtn.title = `儲值至 ${card.paymentMethod}`;
+      addBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (typeof openTopUpSheet === 'function') {
+          openTopUpSheet(card.paymentMethod);
+        }
+      });
+      chip.append(mainBtn, addBtn);
+      stripEl.appendChild(chip);
+    }
+  }
+
   function renderQuickFilterBar(view) {
+    renderStoredValueStrip();
     const list = Array.isArray(view?.transactions) ? view.transactions : [];
     if (list.length === 0) {
       state.ledgerQuickFilter = null;
@@ -464,23 +525,164 @@ export function createLedgerView({ store, auth = null, state, els, helpers, acti
     renderAll();
   }
 
+  const lastRenderCacheByContainer = new WeakMap();
+
+  function buildTxListSignature(
+    groups,
+    { isBatchMode, showLedgerBadge, hasJumpMonth, activeLedger, hideExpense, hideIncome, visualsKey },
+  ) {
+    const parts = [
+      isBatchMode ? 'B1' : 'B0',
+      showLedgerBadge ? 'L1' : 'L0',
+      hasJumpMonth ? 'J1' : 'J0',
+      hideExpense ? 'HE1' : 'HE0',
+      hideIncome ? 'HI1' : 'HI0',
+      activeLedger || '',
+      visualsKey || '',
+    ];
+    for (const g of groups) {
+      parts.push(`#${g.date}|${g.label}|${g.dayExpense}|${g.dayIncome}`);
+      for (const tx of g.items) {
+        parts.push(
+          [
+            tx.id,
+            tx.type,
+            tx.category,
+            tx.subcategory || '',
+            tx.merchant || '',
+            tx.amount,
+            tx.paymentMethod || '',
+            tx.note || '',
+            getTransactionTags(tx).join(','),
+            tx.ledger || '',
+          ].join('\u001f'),
+        );
+      }
+    }
+    return parts.join('\u001e');
+  }
+
+  function renderTxSkeleton(container, count = 4) {
+    lastRenderCacheByContainer.delete(container);
+    container.replaceChildren();
+    const section = createEl('section', 'day-group tx-skeleton-group');
+    section.setAttribute('aria-busy', 'true');
+    section.setAttribute('aria-label', '正在載入雲端明細');
+
+    const header = createEl('div', 'day-header tx-skeleton-header');
+    header.append(
+      createEl('span', 'tx-skeleton-bar is-date'),
+      createEl('span', 'tx-skeleton-bar is-subtotal'),
+    );
+    section.appendChild(header);
+
+    const card = createEl('div', 'tx-card-stack');
+    for (let i = 0; i < count; i += 1) {
+      const row = createEl('div', 'tx-skeleton-row');
+      const avatar = createEl('span', 'tx-skeleton-avatar');
+      const main = createEl('div', 'tx-skeleton-main');
+      main.append(
+        createEl('span', `tx-skeleton-bar is-title${i % 2 === 1 ? ' is-short' : ''}`),
+        createEl('span', `tx-skeleton-bar is-sub${i % 2 === 0 ? ' is-short' : ''}`),
+      );
+      const amt = createEl('span', 'tx-skeleton-bar is-amt');
+      row.append(avatar, main, amt);
+      card.appendChild(row);
+    }
+    section.appendChild(card);
+    container.appendChild(section);
+  }
+
   function renderTxGroupList(
     container,
     transactions,
     emptyMessage,
     animateStagger = false,
-    { showLedgerBadge = false, onJumpMonth = null, enableBatchSelect = false } = {},
+    { showLedgerBadge = false, onJumpMonth = null, enableBatchSelect = false, loading = false } = {},
   ) {
-    container.replaceChildren();
     const groups = groupTransactionsByDate(transactions, formatLocalDate(new Date()));
+    const isLoadingSkeleton =
+      Boolean(loading) ||
+      (container === els.txGroups &&
+        Boolean(state.loadingMonth) &&
+        state.loadingMonth === state.selectedMonth &&
+        groups.length === 0);
+
+    if (isLoadingSkeleton) {
+      renderTxSkeleton(container, 4);
+      return;
+    }
+
     if (groups.length === 0) {
+      lastRenderCacheByContainer.delete(container);
+      container.replaceChildren();
       const card = createEl('div', 'inset-card');
       card.appendChild(createEl('div', 'empty-state', emptyMessage));
       container.appendChild(card);
       return;
     }
 
+    const isBatchMode = Boolean(enableBatchSelect && state.batchMode);
     const categoryVisuals = store.getCatalogs().categoryVisuals;
+    const sig = buildTxListSignature(groups, {
+      isBatchMode,
+      showLedgerBadge: Boolean(showLedgerBadge),
+      hasJumpMonth: typeof onJumpMonth === 'function',
+      activeLedger: state.activeLedger,
+      hideExpense: Boolean(state.privacy?.hideExpense),
+      hideIncome: Boolean(state.privacy?.hideIncome),
+      visualsKey: categoryVisuals ? JSON.stringify(categoryVisuals) : '',
+    });
+    const cached = lastRenderCacheByContainer.get(container);
+    const canPatchInPlace =
+      Boolean(cached) &&
+      cached.sig === sig &&
+      !animateStagger &&
+      !state.lastAddedTxId &&
+      (container.children?.length || container.childNodes?.length || 0) > 0;
+
+    if (canPatchInPlace) {
+      let allMatched = true;
+      for (const group of groups) {
+        for (const tx of group.items) {
+          const entry = cached.rowsById.get(tx.id);
+          if (!entry) {
+            allMatched = false;
+            break;
+          }
+          if (entry.syncStatus !== tx.syncStatus) {
+            if (entry.syncTagEl) {
+              if (typeof entry.syncTagEl.remove === 'function') {
+                entry.syncTagEl.remove();
+              } else if (entry.syncTagEl.parentNode) {
+                entry.syncTagEl.parentNode.removeChild(entry.syncTagEl);
+              }
+            }
+            const tagMeta = getTransactionSyncBadge(tx.syncStatus);
+            if (tagMeta) {
+              const tag = createEl('span', `tx-sync-tag${tagMeta.cls}`);
+              tag.appendChild(createEl('span', 'tx-sync-dot'));
+              tag.appendChild(document.createTextNode(tagMeta.label));
+              entry.rightEl.appendChild(tag);
+              entry.syncTagEl = tag;
+            } else {
+              entry.syncTagEl = null;
+            }
+            entry.syncStatus = tx.syncStatus;
+          }
+          if (isBatchMode) {
+            const checked = state.batchSelectedIds.has(tx.id);
+            entry.fgEl.classList.toggle('is-batch-selected', checked);
+            if (entry.checkEl) entry.checkEl.classList.toggle('is-checked', checked);
+          }
+        }
+        if (!allMatched) break;
+      }
+      if (allMatched) return;
+    }
+
+    container.replaceChildren();
+    const rowsById = new Map();
     const frag =
       typeof document.createDocumentFragment === 'function' ? document.createDocumentFragment() : null;
 
@@ -506,7 +708,7 @@ export function createLedgerView({ store, auth = null, state, els, helpers, acti
       } else {
         header.appendChild(createEl('span', '', group.label));
       }
-      const hasExpense = group.items.some((tx) => tx.type !== TX_TYPE.income);
+      const hasExpense = group.items.some((tx) => tx.type === TX_TYPE.expense);
       const hasIncome = group.items.some((tx) => tx.type === TX_TYPE.income);
       const rightParts = [];
       if (group.dayExpense > 0 || (hasExpense && !hasIncome)) {
@@ -579,22 +781,38 @@ export function createLedgerView({ store, auth = null, state, els, helpers, acti
           'div',
           `tx-row-fg${isBatchSelected ? ' is-batch-selected' : ''}${isJustAdded ? ' is-just-added' : ''}`,
         );
+        fg.dataset.txId = tx.id;
+        let checkEl = null;
         if (isBatchRow) {
-          const check = createEl('span', `tx-batch-check${isBatchSelected ? ' is-checked' : ''}`);
-          check.setAttribute('aria-hidden', 'true');
-          fg.appendChild(check);
+          checkEl = createEl('span', `tx-batch-check${isBatchSelected ? ' is-checked' : ''}`);
+          checkEl.setAttribute('aria-hidden', 'true');
+          fg.appendChild(checkEl);
         }
-        fg.appendChild(createCategoryBadgeEl(tx.category, 36, 10, categoryVisuals));
+        const isTopup = tx.type === TX_TYPE.topup;
+        if (isTopup) {
+          const topupBadge = createEl('span', 'tx-topup-badge', '儲');
+          topupBadge.setAttribute('aria-hidden', 'true');
+          fg.appendChild(topupBadge);
+        } else {
+          fg.appendChild(createCategoryBadgeEl(tx.category, 36, 10, categoryVisuals));
+        }
 
         const main = createEl('div', 'tx-main');
         const titleLine = createEl('div', 'tx-title-line');
-        if (tx.merchant) {
+        const catDisplay = tx.subcategory ? `${tx.category} · ${tx.subcategory}` : tx.category;
+        if (isTopup) {
+          titleLine.appendChild(
+            createEl('span', 'tx-merchant', `${tx.category || '轉帳'} → ${tx.paymentMethod}`),
+          );
+          titleLine.appendChild(createEl('span', 'tx-topup-chip', '儲值'));
+        } else if (tx.merchant) {
           titleLine.appendChild(createEl('span', 'tx-merchant', tx.merchant));
-          titleLine.appendChild(createEl('span', 'tx-cat-chip', tx.category));
+          titleLine.appendChild(createEl('span', 'tx-cat-chip', catDisplay));
+          titleLine.appendChild(createEl('span', 'tx-pay-chip', tx.paymentMethod));
         } else {
-          titleLine.appendChild(createEl('span', 'tx-merchant', tx.category));
+          titleLine.appendChild(createEl('span', 'tx-merchant', catDisplay));
+          titleLine.appendChild(createEl('span', 'tx-pay-chip', tx.paymentMethod));
         }
-        titleLine.appendChild(createEl('span', 'tx-pay-chip', tx.paymentMethod));
         if (
           (showLedgerBadge || state.activeLedger === MASTER_LEDGER_NAME) &&
           tx.ledger &&
@@ -621,18 +839,27 @@ export function createLedgerView({ store, auth = null, state, els, helpers, acti
         const isInc = tx.type === TX_TYPE.income;
         const amt = createEl(
           'span',
-          `tx-amt tabular${isInc ? ' is-income' : ''}`,
+          `tx-amt tabular${isTopup ? ' is-topup' : isInc ? ' is-income' : ''}`,
           formatTxSignedAmount(tx),
         );
         right.appendChild(amt);
         const tagMeta = getTransactionSyncBadge(tx.syncStatus);
+        let syncTagEl = null;
         if (tagMeta) {
           const tag = createEl('span', `tx-sync-tag${tagMeta.cls}`);
           tag.appendChild(createEl('span', 'tx-sync-dot'));
           tag.appendChild(document.createTextNode(tagMeta.label));
           right.appendChild(tag);
+          syncTagEl = tag;
         }
         fg.appendChild(right);
+        rowsById.set(tx.id, {
+          fgEl: fg,
+          rightEl: right,
+          checkEl,
+          syncTagEl,
+          syncStatus: tx.syncStatus,
+        });
 
         fg.addEventListener('click', () => {
           if (fg.dataset.justLongPressed) {
@@ -705,6 +932,7 @@ export function createLedgerView({ store, auth = null, state, els, helpers, acti
       else container.appendChild(section);
     });
     if (frag) container.replaceChildren(frag);
+    lastRenderCacheByContainer.set(container, { sig, rowsById });
   }
 
   function renderLedgerPopover() {
@@ -834,12 +1062,17 @@ export function createLedgerView({ store, auth = null, state, els, helpers, acti
     if (els.batchSelectAllBtn) {
       els.batchSelectAllBtn.addEventListener('click', () => {
         const view = store.getMonthView(state.selectedMonth, state.activeLedger);
-        const ids = applyQuickFilter(view.transactions).map((t) => t.id);
+        const scopedTxs = applyQuickFilter(view.transactions);
+        const ids = scopedTxs.map((t) => t.id);
         const allSelected = ids.length > 0 && ids.every((id) => state.batchSelectedIds.has(id));
         state.batchSelectedIds = allSelected ? new Set() : new Set(ids);
         triggerHaptic('selection');
         updateBatchActionBar();
-        renderAll();
+        if (els.txGroups) {
+          renderTxGroupList(els.txGroups, scopedTxs, '', false, { enableBatchSelect: true });
+        } else {
+          renderAll();
+        }
       });
     }
 

@@ -180,7 +180,7 @@ export function computeAnalyticsModel({
   let totalIncome = 0;
   const scopedList = [];
   for (const tx of list) {
-    if (!tx) continue;
+    if (!tx || tx.type === TX_TYPE.topup) continue;
     const amt = Math.max(0, Math.round(Number(tx.amount) || 0));
     if (tx.type === TX_TYPE.income) {
       totalIncome += amt;
@@ -194,7 +194,7 @@ export function computeAnalyticsModel({
 
   let prevExpense = 0;
   for (const tx of prevList) {
-    if (!tx || tx.type === TX_TYPE.income) continue;
+    if (!tx || tx.type !== TX_TYPE.expense) continue;
     prevExpense += Math.max(0, Math.round(Number(tx.amount) || 0));
   }
 
@@ -251,7 +251,7 @@ export function computeAnalyticsModel({
   const prevDimGroups = new Map();
   let prevScopedTotal = 0;
   for (const tx of prevList) {
-    if (!tx) continue;
+    if (!tx || tx.type === TX_TYPE.topup) continue;
     if ((tx.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense) !== safeType) continue;
     const amt = Math.max(0, Math.round(Number(tx.amount) || 0));
     const key = resolveAnalyticsDimKey(tx, safeDim);
@@ -473,6 +473,32 @@ export function computeAnalyticsModel({
     )
     .slice(0, 5);
 
+  const subcategoryBreakdown = [];
+  if (safeDim === 'category' && cleanSelectedDimKey) {
+    const catTxs = scopedList.filter((tx) => resolveAnalyticsDimKey(tx, 'category') === cleanSelectedDimKey);
+    const hasAnySub = catTxs.some((tx) => Boolean(String(tx.subcategory || '').trim()));
+    if (hasAnySub) {
+      const subMap = new Map();
+      let catTotal = 0;
+      for (const tx of catTxs) {
+        const sub = String(tx.subcategory || '').trim() || '未指定小分類';
+        const cur = subMap.get(sub) || { subcategory: sub, count: 0, total: 0 };
+        cur.count += 1;
+        cur.total += tx.amount;
+        catTotal += tx.amount;
+        subMap.set(sub, cur);
+      }
+      for (const entry of Array.from(subMap.values()).sort(
+        (a, b) => b.total - a.total || b.count - a.count,
+      )) {
+        subcategoryBreakdown.push({
+          ...entry,
+          percentage: catTotal > 0 ? Math.round((entry.total / catTotal) * 1000) / 10 : 0,
+        });
+      }
+    }
+  }
+
   return {
     scope: safeScope,
     periodKey,
@@ -500,6 +526,7 @@ export function computeAnalyticsModel({
       savingsRate,
     },
     breakdown,
+    subcategoryBreakdown,
     timeSeries: {
       granularity,
       buckets,
@@ -523,22 +550,29 @@ export function filterAnalyticsTransactions(
     txType = TX_TYPE.expense,
     dimension = 'category',
     selectedDimKey = null,
+    selectedSubcategory = null,
     selectedBucket = null,
     selectedMerchant = null,
     selectedTag = null,
   } = {},
 ) {
   const list = Array.isArray(transactions) ? transactions : [];
-  const hasFilter = Boolean(selectedDimKey || selectedBucket || selectedMerchant || selectedTag);
+  const hasFilter = Boolean(
+    selectedDimKey || selectedSubcategory || selectedBucket || selectedMerchant || selectedTag,
+  );
   if (!hasFilter) return list.slice();
 
   const safeType = txType === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
   return list.filter((tx) => {
-    if (!tx) return false;
+    if (!tx || tx.type === TX_TYPE.topup) return false;
     const type = tx.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
     if (type !== safeType) return false;
     if (selectedDimKey && resolveAnalyticsDimKey(tx, dimension) !== selectedDimKey) {
       return false;
+    }
+    if (selectedSubcategory) {
+      const txSub = String(tx.subcategory || '').trim() || '未指定小分類';
+      if (txSub !== selectedSubcategory) return false;
     }
     if (selectedBucket) {
       const dateStr = String(tx.date || '');

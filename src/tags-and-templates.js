@@ -336,12 +336,15 @@ export function sanitizeQuickTemplates(list) {
         : DEFAULT_PAYMENT_FALLBACK;
     const amount = Math.max(0, Math.round(Number(raw.amount) || 0));
     const tags = parseTagsField(raw.tags);
+    const subcategory =
+      typeof raw.subcategory === 'string' ? raw.subcategory.trim().slice(0, 30) : '';
     result.push({
       id,
       name: name.slice(0, 40),
       type,
       ledger,
       category,
+      subcategory,
       paymentMethod,
       merchant,
       note,
@@ -361,6 +364,7 @@ export function findMatchingQuickTemplate(templates, draft) {
   const dType = draft.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
   const dLedger = draft.ledger ? normalizeLedgerName(draft.ledger) : MASTER_LEDGER_NAME;
   const dCategory = String(draft.category || '').trim();
+  const dSubcategory = String(draft.subcategory || '').trim();
   const dPayment = String(draft.paymentMethod || '').trim();
   const dMerchant = String(draft.merchant || '').trim();
   const dNote = String(draft.note || '').trim();
@@ -371,6 +375,7 @@ export function findMatchingQuickTemplate(templates, draft) {
     const tType = tpl.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
     const tLedger = tpl.ledger ? normalizeLedgerName(tpl.ledger) : MASTER_LEDGER_NAME;
     const tCategory = String(tpl.category || '').trim();
+    const tSubcategory = String(tpl.subcategory || '').trim();
     const tPayment = String(tpl.paymentMethod || '').trim();
     const tMerchant = String(tpl.merchant || '').trim();
     const tNote = String(tpl.note || '').trim();
@@ -380,6 +385,7 @@ export function findMatchingQuickTemplate(templates, draft) {
       tType === dType &&
       tLedger === dLedger &&
       tCategory === dCategory &&
+      tSubcategory === dSubcategory &&
       tPayment === dPayment &&
       tMerchant === dMerchant &&
       tNote === dNote &&
@@ -424,6 +430,7 @@ export function buildDuplicateDraft(tx, todayIso = formatLocalDate(new Date())) 
     type: tx.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense,
     ledger: tx.ledger ? normalizeLedgerName(tx.ledger) : MASTER_LEDGER_NAME,
     category: String(tx.category || '').trim() || DEFAULT_EXPENSE_CAT_FALLBACK,
+    subcategory: String(tx.subcategory || '').trim(),
     paymentMethod: String(tx.paymentMethod || '').trim() || DEFAULT_PAYMENT_FALLBACK,
     merchant: String(tx.merchant || ''),
     note: stripNoteTags(tx.note),

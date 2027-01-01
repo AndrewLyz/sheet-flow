@@ -44,7 +44,9 @@ const SETTINGS_CATALOG_KEYS = [
   'quickTemplates',
   'categoryVisuals',
   'categoryTags',
+  'subcategories',
   'commonTags',
+  'storedValueCards',
 ];
 
 function parseJsonSetting(raw, fallback) {
@@ -84,7 +86,9 @@ function parseSettingsMapToCatalogs(settingsMap = {}) {
     quickTemplates: parseJsonSetting(getVal('quickTemplates'), []),
     categoryVisuals: parseJsonSetting(getVal('categoryVisuals'), {}),
     categoryTags: parseJsonSetting(getVal('categoryTags'), undefined),
+    subcategories: parseJsonSetting(getVal('subcategories'), undefined),
     commonTags: parseJsonSetting(getVal('commonTags'), undefined),
+    storedValueCards: parseJsonSetting(getVal('storedValueCards'), {}),
     updatedAt,
   };
   return catalogs;
@@ -124,6 +128,11 @@ const RENAME_KIND_MATCHERS = Object.freeze({
     tx.merchant === fromVal ? { ...tx, merchant: toVal } : null,
   merchant: (tx, fromVal, toVal) =>
     tx.merchant === fromVal ? { ...tx, merchant: toVal } : null,
+  subcategories: (tx, fromVal, toVal, rename) => {
+    if (String(tx.subcategory || '').trim() !== fromVal) return null;
+    if (rename?.category && tx.category !== rename.category) return null;
+    return { ...tx, subcategory: toVal };
+  },
   tags: (tx, fromVal, toVal) => {
     const oldTag = normalizeTagName(fromVal);
     const newTag = normalizeTagName(toVal);
@@ -250,6 +259,7 @@ export function createSyncEngine({
       merchant: item.merchant || '',
       ledger: item.ledger || '',
       tags: serializeTagsField(item.tags),
+      subcategory: item.subcategory || '',
     };
   }
 

@@ -398,11 +398,20 @@ export function createAnalyticsView({ state, els, helpers, actions }) {
       return;
     }
 
+    if (
+      !state.analyticsSelectedDim ||
+      model.dimension !== 'category' ||
+      (state.analyticsSelectedSubcategory &&
+        !model.subcategoryBreakdown?.some((s) => s.subcategory === state.analyticsSelectedSubcategory))
+    ) {
+      state.analyticsSelectedSubcategory = null;
+    }
     const filteredTxs = filterAnalyticsTransactions(transactions, {
       scope: model.scope,
       txType: model.txType,
       dimension: model.dimension,
       selectedDimKey: state.analyticsSelectedDim,
+      selectedSubcategory: state.analyticsSelectedSubcategory || null,
       selectedBucket: state.analyticsSelectedBucket,
       selectedMerchant: state.analyticsSelectedMerchant,
       selectedTag: state.analyticsSelectedTag,
@@ -417,6 +426,8 @@ export function createAnalyticsView({ state, els, helpers, actions }) {
     }（${filteredTxs.length} 筆）`;
     if (state.analyticsSelectedTag) {
       bannerLabel = `篩選標籤：${state.analyticsSelectedTag}（${filteredTxs.length} 筆）`;
+    } else if (state.analyticsSelectedDim && state.analyticsSelectedSubcategory) {
+      bannerLabel = `篩選：${state.analyticsSelectedDim} · ${state.analyticsSelectedSubcategory}（${filteredTxs.length} 筆）`;
     } else if (state.analyticsSelectedDim && state.analyticsSelectedMerchant) {
       bannerLabel = `篩選：${state.analyticsSelectedDim} · ${state.analyticsSelectedMerchant}（${filteredTxs.length} 筆）`;
     } else if (state.analyticsSelectedDim) {
@@ -479,6 +490,33 @@ export function createAnalyticsView({ state, els, helpers, actions }) {
     });
     bannerActions.appendChild(clearBtn);
     els.analyticsFilterBanner.appendChild(bannerActions);
+
+    const subBreakdown = Array.isArray(model.subcategoryBreakdown) ? model.subcategoryBreakdown : [];
+    const existingSubBox = els.analyticsFilterBanner.parentElement?.querySelector?.('.analytics-subcat-box');
+    if (existingSubBox) existingSubBox.remove();
+    if (subBreakdown.length > 0 && state.analyticsSelectedDim && els.analyticsFilterBanner.parentElement) {
+      const subBox = createEl('div', 'analytics-subcat-box');
+      subBox.appendChild(
+        createEl('div', 'analytics-subcat-title', `${state.analyticsSelectedDim} · 小分類佔比`),
+      );
+      const chipWrap = createEl('div', 'analytics-subcat-chips');
+      for (const item of subBreakdown) {
+        const active = state.analyticsSelectedSubcategory === item.subcategory;
+        const btn = createEl(
+          'button',
+          `analytics-subcat-chip tabular${active ? ' is-active' : ''}`,
+          `${item.subcategory} ${item.percentage}%`,
+        );
+        btn.type = 'button';
+        btn.addEventListener('click', () => {
+          state.analyticsSelectedSubcategory = active ? null : item.subcategory;
+          renderAnalyticsDrilldown(model, transactions);
+        });
+        chipWrap.appendChild(btn);
+      }
+      subBox.appendChild(chipWrap);
+      els.analyticsFilterBanner.after(subBox);
+    }
 
     const visibleTxs = filteredTxs.slice(0, state.analyticsLimit);
     const remaining = filteredTxs.length - visibleTxs.length;

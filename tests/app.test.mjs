@@ -119,9 +119,9 @@ function createMemoryStorage(initial = {}) {
 test('Slice 1: exports expected domain catalogs and helper formatters', () => {
   assert.deepEqual(EXPENSE_CATEGORIES, [
     '飲食',
+    '運動娛樂',
     '交通',
     '居住日用',
-    '運動娛樂',
     '個人打理',
     '固定與其他',
   ]);
@@ -1132,9 +1132,9 @@ test('Slice H: 6-field schema, legacy history compatibility, custom catalogs CRU
   // 4. Custom catalogs CRUD + guard against duplicates & deleting last item
   assert.deepEqual(store.getCatalogs().expenseCategories, [
     '飲食',
+    '運動娛樂',
     '交通',
     '居住日用',
-    '運動娛樂',
     '個人打理',
     '固定與其他',
   ]);
@@ -3337,6 +3337,7 @@ test('Slice AV: buildDuplicateDraft and iOS circular swipe reveal rubber-band ma
     type: '支出',
     ledger: '旅遊帳本',
     category: '飲食',
+    subcategory: '',
     paymentMethod: '信用卡',
     merchant: '星巴克',
     note: '大杯那堤',
@@ -3348,6 +3349,7 @@ test('Slice AV: buildDuplicateDraft and iOS circular swipe reveal rubber-band ma
     type: '支出',
     ledger: '旅遊帳本',
     category: '飲食',
+    subcategory: '',
     paymentMethod: '信用卡',
     merchant: '星巴克',
     note: '大杯那堤',
@@ -3477,12 +3479,14 @@ test('Slice AX: store.getLatestMerchantDefaults resolves latest category and pay
 
   assert.deepEqual(store.getLatestMerchantDefaults('全聯', { type: '支出' }), {
     category: '居住日用',
+    subcategory: '',
     paymentMethod: '信用卡',
     tags: [],
     type: '支出',
   });
   assert.deepEqual(store.getLatestMerchantDefaults('全聯', { type: '收入' }), {
     category: '獎金',
+    subcategory: '',
     paymentMethod: '數位扣款',
     tags: [],
     type: '收入',

@@ -9,6 +9,8 @@ import {
   DEFAULT_EXPENSE_CATEGORIES as SCHEMA_EXPENSE_CATEGORIES,
   DEFAULT_INCOME_CATEGORIES as SCHEMA_INCOME_CATEGORIES,
   DEFAULT_PAYMENT_METHODS as SCHEMA_PAYMENT_METHODS,
+  LEGACY_DEFAULT_SUBCATEGORIES,
+  DEFAULT_SUBCATEGORIES,
   DEFAULT_CATEGORY_TAGS,
   DEFAULT_COMMON_TAGS,
   normalizeTagName,
@@ -23,6 +25,8 @@ import {
 export {
   DEFAULT_GOOGLE_CLIENT_ID,
   DEFAULT_AUTH_PROXY_URL,
+  LEGACY_DEFAULT_SUBCATEGORIES,
+  DEFAULT_SUBCATEGORIES,
   DEFAULT_CATEGORY_TAGS,
   DEFAULT_COMMON_TAGS,
   normalizeTagName,
@@ -654,8 +658,8 @@ export function groupTransactionsByDate(transactions, todayIso = formatLocalDate
     let dayExpense = 0;
     let dayIncome = 0;
     for (const item of items) {
-      if (item.type === '收入') dayIncome += item.amount;
-      else dayExpense += item.amount;
+      if (item.type === TX_TYPE.income) dayIncome += item.amount;
+      else if (item.type !== TX_TYPE.topup) dayExpense += item.amount;
     }
     return { date, label, items, dayExpense, dayIncome };
   });
@@ -943,7 +947,7 @@ export function computeCategoryBudgetRemaining({
   if (!category || cleanLimit <= 0) return null;
   let spent = 0;
   for (const tx of Array.isArray(transactions) ? transactions : []) {
-    if (!tx || tx.type === TX_TYPE.income) continue;
+    if (!tx || tx.type !== TX_TYPE.expense) continue;
     if (excludeTxId && tx.id === excludeTxId) continue;
     if (String(tx.category || '').trim() !== category) continue;
     spent += Math.max(0, Math.round(Number(tx.amount) || 0));
@@ -1025,7 +1029,7 @@ export function computeBudgetModel({
   const spentByCategory = new Map();
   const txByCategory = new Map();
   for (const tx of Array.isArray(transactions) ? transactions : []) {
-    if (!tx || tx.type === TX_TYPE.income) continue;
+    if (!tx || tx.type !== TX_TYPE.expense) continue;
     const amt = Math.max(0, Math.round(Number(tx.amount) || 0));
     const cat = String(tx.category || '').trim() || '固定與其他';
     totalSpent += amt;
@@ -1313,7 +1317,87 @@ export function resolveCalendarSwipeStep({ deltaX = 0, viewportWidth = 300, velo
 export const TX_TYPE = Object.freeze({
   expense: '支出',
   income: '收入',
+  topup: '儲值',
 });
+
+export function normalizeTxType(raw) {
+  if (raw === TX_TYPE.income) return TX_TYPE.income;
+  if (raw === TX_TYPE.topup) return TX_TYPE.topup;
+  return TX_TYPE.expense;
+}
+
+export function sanitizeStoredValueCardsMap(raw, validPaymentMethods = null) {
+  if (!isPlainObject(raw)) return {};
+  const allowed = Array.isArray(validPaymentMethods) ? new Set(validPaymentMethods) : null;
+  const out = {};
+  for (const [key, val] of Object.entries(raw)) {
+    const name = String(key || '').trim().slice(0, 30);
+    if (!name || !isPlainObject(val)) continue;
+    if (allowed && !allowed.has(name)) continue;
+    const enabled = Boolean(val.enabled);
+    const rawInit = Number(val.initialBalance);
+    const initialBalance = Number.isFinite(rawInit)
+      ? Math.max(-99999999, Math.min(99999999, Math.round(rawInit)))
+      : 0;
+    const rawLow = Number(val.lowBalanceThreshold);
+    const lowBalanceThreshold = Number.isFinite(rawLow)
+      ? Math.max(0, Math.min(99999999, Math.round(rawLow)))
+      : 0;
+    if (!enabled && initialBalance === 0 && lowBalanceThreshold === 0) continue;
+    out[name] = { enabled, initialBalance, lowBalanceThreshold };
+  }
+  return out;
+}
+
+export function computeStoredValueCardBalance({
+  paymentMethod,
+  cardConfig = {},
+  transactions = [],
+} = {}) {
+  const target = String(paymentMethod || '').trim();
+  const initialBalance = Math.round(Number(cardConfig?.initialBalance) || 0);
+  const lowBalanceThreshold = Math.max(0, Math.round(Number(cardConfig?.lowBalanceThreshold) || 0));
+  let totalTopup = 0;
+  let totalSpent = 0;
+  let totalIncome = 0;
+
+  if (target) {
+    for (const tx of Array.isArray(transactions) ? transactions : []) {
+      if (!tx || String(tx.paymentMethod || '').trim() !== target) continue;
+      const amt = Math.max(0, Math.round(Number(tx.amount) || 0));
+      if (tx.type === TX_TYPE.topup) {
+        totalTopup += amt;
+      } else if (tx.type === TX_TYPE.income) {
+        totalIncome += amt;
+      } else {
+        totalSpent += amt;
+      }
+    }
+  }
+
+  const balance = initialBalance + totalTopup + totalIncome - totalSpent;
+  return {
+    paymentMethod: target,
+    initialBalance,
+    lowBalanceThreshold,
+    totalTopup,
+    totalSpent,
+    totalIncome,
+    balance,
+    isLow: lowBalanceThreshold > 0 && balance <= lowBalanceThreshold,
+  };
+}
+
+export function computeCalibratedInitialBalance({
+  currentInitialBalance = 0,
+  currentBalance = 0,
+  targetBalance = 0,
+} = {}) {
+  const curInit = Math.round(Number(currentInitialBalance) || 0);
+  const curBal = Math.round(Number(currentBalance) || 0);
+  const target = Math.round(Number(targetBalance) || 0);
+  return Math.max(-99999999, Math.min(99999999, curInit + (target - curBal)));
+}
 
 export const SYNC_STATUS = Object.freeze({
   synced: 'synced',
@@ -1410,19 +1494,31 @@ export function toggleAmountPrivacy(current = {}, target = 'all') {
  * 驗證並正規化記帳紀錄欄位，供新增與編輯共用。
  */
 export function validateTransactionFields(
-  { date, type, merchant = '', category, amount, paymentMethod, note = '', ledger = '', tags = [] },
+  {
+    date,
+    type,
+    merchant = '',
+    category,
+    subcategory = '',
+    amount,
+    paymentMethod,
+    note = '',
+    ledger = '',
+    tags = [],
+  },
 ) {
   if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     throw new Error('交易日期格式須為 YYYY-MM-DD');
   }
-  if (type !== TX_TYPE.expense && type !== TX_TYPE.income) {
-    throw new Error('收支類型僅限支出或收入');
+  if (type !== TX_TYPE.expense && type !== TX_TYPE.income && type !== TX_TYPE.topup) {
+    throw new Error('收支類型僅限支出、收入或儲值');
   }
   const cleanMerchant = typeof merchant === 'string' ? merchant.trim().slice(0, 60) : '';
   const cleanCategory = typeof category === 'string' ? category.trim().slice(0, 30) : '';
   if (!cleanCategory) {
     throw new Error('請選擇支出／收入分類');
   }
+  const cleanSubcategory = typeof subcategory === 'string' ? subcategory.trim().slice(0, 30) : '';
   if (!Number.isSafeInteger(amount) || amount < 0) {
     throw new Error('金額必須為大於或等於 0 的新台幣整數');
   }
@@ -1437,6 +1533,7 @@ export function validateTransactionFields(
     type,
     merchant: cleanMerchant,
     category: cleanCategory,
+    subcategory: cleanSubcategory,
     amount,
     paymentMethod: cleanPayment,
     note: typeof note === 'string' ? note.trim().slice(0, 200) : '',
@@ -1538,6 +1635,7 @@ export function matchesTransactionSearch(tx, rawQuery) {
     tx.merchant,
     tx.note,
     tx.category,
+    tx.subcategory,
     tx.paymentMethod,
     normalizeLedgerName(tx.ledger),
     tx.date,
@@ -1564,7 +1662,10 @@ export function filterAndSummarizeSearchTransactions(
   { query = '', txType = 'all', ledger = MASTER_LEDGER_NAME } = {},
 ) {
   const list = Array.isArray(transactions) ? transactions : [];
-  const safeType = txType === TX_TYPE.expense || txType === TX_TYPE.income ? txType : 'all';
+  const safeType =
+    txType === TX_TYPE.expense || txType === TX_TYPE.income || txType === TX_TYPE.topup
+      ? txType
+      : 'all';
   const targetLedger = normalizeLedgerName(ledger);
   const filterByLedger = Boolean(targetLedger && targetLedger !== MASTER_LEDGER_NAME);
   const matched = [];
@@ -1573,7 +1674,7 @@ export function filterAndSummarizeSearchTransactions(
 
   for (const tx of list) {
     if (!tx) continue;
-    const normType = tx.type === TX_TYPE.income ? TX_TYPE.income : TX_TYPE.expense;
+    const normType = normalizeTxType(tx.type);
     if (safeType !== 'all' && normType !== safeType) continue;
     const normLedger = normalizeLedgerName(tx.ledger);
     if (filterByLedger && normLedger !== targetLedger) continue;
@@ -1582,7 +1683,7 @@ export function filterAndSummarizeSearchTransactions(
     const normalized = { ...tx, type: normType, amount: amt, ledger: normLedger };
     matched.push(normalized);
     if (normType === TX_TYPE.income) totalIncome += amt;
-    else totalExpense += amt;
+    else if (normType === TX_TYPE.expense) totalExpense += amt;
   }
 
   matched.sort((a, b) => {
@@ -1803,12 +1904,12 @@ export function computeLedgerPeriodComparison({
 
   let curExpense = 0;
   for (const tx of Array.isArray(currentTransactions) ? currentTransactions : []) {
-    if (!tx || tx.type === TX_TYPE.income) continue;
+    if (!tx || tx.type !== TX_TYPE.expense) continue;
     curExpense += Math.max(0, Math.round(Number(tx.amount) || 0));
   }
   let prevExpense = 0;
   for (const tx of Array.isArray(prevTransactions) ? prevTransactions : []) {
-    if (!tx || tx.type === TX_TYPE.income) continue;
+    if (!tx || tx.type !== TX_TYPE.expense) continue;
     if (isSamePeriod && String(tx.date || '') > prevCutoffIso) continue;
     prevExpense += Math.max(0, Math.round(Number(tx.amount) || 0));
   }
@@ -1903,7 +2004,8 @@ export function formatTransactionsToCsv(transactions) {
       return String(b.id || '').localeCompare(String(a.id || ''));
     })
     .map((tx) => {
-      const typeLabel = tx.type === TX_TYPE.income ? '收入' : '支出';
+      const typeLabel =
+        tx.type === TX_TYPE.income ? '收入' : tx.type === TX_TYPE.topup ? '儲值' : '支出';
       const syncLabel =
         tx.syncStatus === SYNC_STATUS.synced
           ? '已同步'
