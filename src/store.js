@@ -5,6 +5,10 @@
 import {
   DEFAULT_GOOGLE_CLIENT_ID,
   DEFAULT_AUTH_PROXY_URL,
+  DEFAULT_CATEGORY_TAGS,
+  DEFAULT_COMMON_TAGS,
+  normalizeTagName,
+  parseTagsField,
   EXPENSE_CATEGORIES,
   INCOME_CATEGORIES,
   PAYMENT_METHODS,
@@ -51,6 +55,7 @@ import {
 
 import {
   collectNoteTagsSummary,
+  getTransactionTags,
   MAX_QUICK_TEMPLATES,
   sanitizeQuickTemplates,
 } from './tags-and-templates.js';
@@ -118,6 +123,35 @@ export function createLedgerStore({
     });
   }
 
+  function cloneCategoryTagsMap(map) {
+    const out = {};
+    if (!isPlainObject(map)) return out;
+    for (const [k, v] of Object.entries(map)) {
+      out[k] = parseTagsField(v);
+    }
+    return out;
+  }
+
+  function sanitizeCategoryTagsMap(raw) {
+    if (!isPlainObject(raw)) {
+      return cloneCategoryTagsMap(DEFAULT_CATEGORY_TAGS);
+    }
+    const out = {};
+    for (const [k, v] of Object.entries(raw)) {
+      const key = String(k || '').trim().slice(0, 30);
+      if (!key) continue;
+      out[key] = parseTagsField(v).slice(0, 40);
+    }
+    return out;
+  }
+
+  function sanitizeCommonTagsList(raw) {
+    if (!Array.isArray(raw)) {
+      return [...DEFAULT_COMMON_TAGS];
+    }
+    return parseTagsField(raw).slice(0, 40);
+  }
+
   function cloneCatalogs(obj) {
     return {
       ...obj,
@@ -134,6 +168,8 @@ export function createLedgerStore({
       budgets: cloneBudgetsMap(obj.budgets),
       quickTemplates: obj.quickTemplates.map((t) => ({ ...t })),
       categoryVisuals: { ...obj.categoryVisuals },
+      categoryTags: cloneCategoryTagsMap(obj.categoryTags),
+      commonTags: [...(Array.isArray(obj.commonTags) ? obj.commonTags : DEFAULT_COMMON_TAGS)],
     };
   }
 
@@ -261,6 +297,8 @@ export function createLedgerStore({
           budgets: {},
           quickTemplates: [],
           categoryVisuals: {},
+          categoryTags: cloneCategoryTagsMap(DEFAULT_CATEGORY_TAGS),
+          commonTags: [...DEFAULT_COMMON_TAGS],
           updatedAt: '',
           syncedUpdatedAt: '',
           dirty: false,
@@ -280,6 +318,8 @@ export function createLedgerStore({
           budgets: sanitizeBudgetsMap(raw.budgets),
           quickTemplates: sanitizeQuickTemplates(raw.quickTemplates),
           categoryVisuals: sanitizeCategoryVisualsMap(raw.categoryVisuals),
+          categoryTags: sanitizeCategoryTagsMap(raw.categoryTags),
+          commonTags: sanitizeCommonTagsList(raw.commonTags),
           updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
           syncedUpdatedAt:
             typeof raw.syncedUpdatedAt === 'string'
@@ -321,6 +361,8 @@ export function createLedgerStore({
       budgets: sanitizeBudgetsMap(next.budgets),
       quickTemplates: sanitizeQuickTemplates(next.quickTemplates),
       categoryVisuals: sanitizeCategoryVisualsMap(next.categoryVisuals),
+      categoryTags: sanitizeCategoryTagsMap(next.categoryTags),
+      commonTags: sanitizeCommonTagsList(next.commonTags),
       updatedAt: typeof next.updatedAt === 'string' ? next.updatedAt : '',
       syncedUpdatedAt: prevSynced,
       dirty: Boolean(next.dirty),
@@ -536,6 +578,23 @@ export function createLedgerStore({
       if (normalizeLedgerName(tx.ledger) === oldName) {
         return { ...tx, ledger: newName };
       }
+    } else if (kind === 'tags') {
+      const oldTag = normalizeTagName(oldName);
+      const newTag = normalizeTagName(newName);
+      if (oldTag && newTag && oldTag !== newTag) {
+        const curTags = parseTagsField(tx.tags);
+        const hasInTags = curTags.includes(oldTag);
+        const nextNote =
+          typeof tx.note === 'string' && tx.note.includes(`#${oldTag}`)
+            ? tx.note.replace(new RegExp(`#${oldTag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[\\s.,;:!?，。；：！？、()（）[\\]{}])`, 'g'), `#${newTag}`)
+            : tx.note;
+        if (hasInTags || nextNote !== tx.note) {
+          const nextTags = parseTagsField(
+            curTags.map((t) => (t === oldTag ? newTag : t)),
+          );
+          return { ...tx, tags: nextTags, note: nextNote };
+        }
+      }
     }
     return tx;
   }
@@ -661,6 +720,15 @@ export function createLedgerStore({
       nextVisuals[nextName] = nextVisuals[oldName];
       delete nextVisuals[oldName];
       catalogs.categoryVisuals = nextVisuals;
+    }
+    if (
+      (kind === 'expenseCategories' || kind === 'incomeCategories') &&
+      Array.isArray(catalogs.categoryTags?.[oldName])
+    ) {
+      const nextCatTags = { ...catalogs.categoryTags };
+      nextCatTags[nextName] = [...nextCatTags[oldName]];
+      delete nextCatTags[oldName];
+      catalogs.categoryTags = nextCatTags;
     }
     catalogs.updatedAt = clock();
     catalogs.dirty = true;
@@ -826,6 +894,12 @@ export function createLedgerStore({
       categoryVisuals: isPlainObject(remote.categoryVisuals)
         ? sanitizeCategoryVisualsMap(remote.categoryVisuals)
         : local.categoryVisuals,
+      categoryTags: isPlainObject(remote.categoryTags)
+        ? sanitizeCategoryTagsMap(remote.categoryTags)
+        : local.categoryTags,
+      commonTags: Array.isArray(remote.commonTags)
+        ? sanitizeCommonTagsList(remote.commonTags)
+        : local.commonTags,
       updatedAt: remoteUpdatedAt || local.updatedAt,
       syncedUpdatedAt: remoteUpdatedAt || local.syncedUpdatedAt || local.updatedAt,
       dirty: false,
@@ -1683,6 +1757,7 @@ export function createLedgerStore({
       amount: Math.round(Number(tx.amount) || 0),
       paymentMethod: String(tx.paymentMethod || '現金'),
       note: typeof tx.note === 'string' ? tx.note : '',
+      tags: parseTagsField(tx.tags),
       ledger: normalizeLedgerName(tx.ledger),
       syncStatus: SYNC_STATUS.synced,
       lastError: '',
@@ -2630,6 +2705,7 @@ export function createLedgerStore({
       paymentMethod: String(row.paymentMethod || '現金'),
       note: typeof row.note === 'string' ? row.note : '',
       ledger: normalizeLedgerName(row.ledger),
+      tags: parseTagsField(row.tags),
       syncStatus: SYNC_STATUS.synced,
       lastError: '',
       createdAt: String(row.syncedAt || row.createdAt || row.date || ''),
@@ -2870,8 +2946,9 @@ export function createLedgerStore({
         const validCats = txType === TX_TYPE.income ? catalogs.incomeCategories : catalogs.expenseCategories;
         const cat = validCats.includes(tx.category) ? tx.category : null;
         const pay = catalogs.paymentMethods.includes(tx.paymentMethod) ? tx.paymentMethod : null;
-        if (cat || pay) {
-          best = { category: cat, paymentMethod: pay, type: txType };
+        const tags = getTransactionTags(tx).filter((t) => t !== '待分類');
+        if (cat || pay || tags.length > 0) {
+          best = { category: cat, paymentMethod: pay, tags, type: txType };
           bestKey = recencyKey;
         }
       }
@@ -3057,6 +3134,141 @@ export function createLedgerStore({
     });
   }
 
+  function getCategoryTags(categoryName) {
+    const cat = String(categoryName || '').trim();
+    if (!cat) return [];
+    const catalogs = getCatalogs();
+    return Array.isArray(catalogs.categoryTags?.[cat])
+      ? [...catalogs.categoryTags[cat]]
+      : [];
+  }
+
+  function getCommonTags() {
+    const catalogs = getCatalogs();
+    return Array.isArray(catalogs.commonTags) ? [...catalogs.commonTags] : [];
+  }
+
+  function addTag(scope, rawName) {
+    const tag = normalizeTagName(rawName);
+    if (!tag) throw new Error('標籤名稱不可為空白');
+    const catalogs = getCatalogs();
+    if (scope === '__common__') {
+      if (catalogs.commonTags.includes(tag)) {
+        throw new Error(`通用標籤「${tag}」已存在`);
+      }
+      catalogs.commonTags = [...catalogs.commonTags, tag];
+    } else {
+      const cat = String(scope || '').trim();
+      if (!cat) throw new Error('請指定分類');
+      const cur = Array.isArray(catalogs.categoryTags?.[cat]) ? catalogs.categoryTags[cat] : [];
+      if (cur.includes(tag)) {
+        throw new Error(`分類「${cat}」已存在標籤「${tag}」`);
+      }
+      catalogs.categoryTags = {
+        ...catalogs.categoryTags,
+        [cat]: [...cur, tag],
+      };
+    }
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    return saveCatalogsState(catalogs);
+  }
+
+  function renameTag(scope, oldName, rawNewName) {
+    const oldTag = normalizeTagName(oldName);
+    const nextTag = normalizeTagName(rawNewName);
+    if (!oldTag) throw new Error('找不到要編輯的標籤');
+    if (!nextTag) throw new Error('標籤名稱不可為空白');
+    const catalogs = getCatalogs();
+    if (oldTag === nextTag) return catalogs;
+    if (scope === '__common__') {
+      const idx = catalogs.commonTags.indexOf(oldTag);
+      if (idx === -1) throw new Error('找不到要編輯的標籤');
+      if (catalogs.commonTags.includes(nextTag)) {
+        throw new Error(`通用標籤「${nextTag}」已存在`);
+      }
+      const next = [...catalogs.commonTags];
+      next[idx] = nextTag;
+      catalogs.commonTags = next;
+    } else {
+      const cat = String(scope || '').trim();
+      const cur = Array.isArray(catalogs.categoryTags?.[cat]) ? catalogs.categoryTags[cat] : [];
+      const idx = cur.indexOf(oldTag);
+      if (idx === -1) throw new Error('找不到要編輯的標籤');
+      if (cur.includes(nextTag)) {
+        throw new Error(`分類「${cat}」已存在標籤「${nextTag}」`);
+      }
+      const next = [...cur];
+      next[idx] = nextTag;
+      catalogs.categoryTags = {
+        ...catalogs.categoryTags,
+        [cat]: next,
+      };
+    }
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    const saved = saveCatalogsState(catalogs);
+    applyLocalCascadeRename('tags', oldTag, nextTag);
+    enqueuePendingRename('tags', oldTag, nextTag);
+    return saved;
+  }
+
+  function deleteTag(scope, tagName) {
+    const tag = normalizeTagName(tagName);
+    if (!tag) throw new Error('找不到要刪除的標籤');
+    const catalogs = getCatalogs();
+    if (scope === '__common__') {
+      if (!catalogs.commonTags.includes(tag)) throw new Error('找不到要刪除的標籤');
+      catalogs.commonTags = catalogs.commonTags.filter((t) => t !== tag);
+    } else {
+      const cat = String(scope || '').trim();
+      const cur = Array.isArray(catalogs.categoryTags?.[cat]) ? catalogs.categoryTags[cat] : [];
+      if (!cur.includes(tag)) throw new Error('找不到要刪除的標籤');
+      catalogs.categoryTags = {
+        ...catalogs.categoryTags,
+        [cat]: cur.filter((t) => t !== tag),
+      };
+    }
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    return saveCatalogsState(catalogs);
+  }
+
+  function reorderTag(scope, fromIndex, toIndex) {
+    const catalogs = getCatalogs();
+    const list =
+      scope === '__common__'
+        ? catalogs.commonTags
+        : Array.isArray(catalogs.categoryTags?.[scope])
+          ? catalogs.categoryTags[scope]
+          : [];
+    if (
+      !Number.isInteger(fromIndex) ||
+      !Number.isInteger(toIndex) ||
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= list.length ||
+      toIndex >= list.length ||
+      fromIndex === toIndex
+    ) {
+      return catalogs;
+    }
+    const next = [...list];
+    const [moved] = next.splice(fromIndex, 1);
+    next.splice(toIndex, 0, moved);
+    if (scope === '__common__') {
+      catalogs.commonTags = next;
+    } else {
+      catalogs.categoryTags = {
+        ...catalogs.categoryTags,
+        [scope]: next,
+      };
+    }
+    catalogs.updatedAt = clock();
+    catalogs.dirty = true;
+    return saveCatalogsState(catalogs);
+  }
+
   return {
     getConfig,
     getEffectiveClientId,
@@ -3150,6 +3362,12 @@ export function createLedgerStore({
     deleteQuickTemplate,
     setCategoryVisual,
     resetCategoryVisual,
+    getCategoryTags,
+    getCommonTags,
+    addTag,
+    renameTag,
+    deleteTag,
+    reorderTag,
   };
 }
 

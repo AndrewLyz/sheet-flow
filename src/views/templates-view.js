@@ -10,7 +10,7 @@ import {
   formatNotePreview,
 } from '../domain.js';
 import {
-  extractNoteTags,
+  getTransactionTags,
   stripNoteTags,
   MAX_QUICK_TEMPLATES,
   findMatchingQuickTemplate,
@@ -83,10 +83,13 @@ export function createTemplatesView({ store, calc, state, els, helpers, actions 
     state.sheetPayment = tpl.paymentMethod;
     state.sheetCategoryTouched = true;
     state.sheetPaymentTouched = true;
+    state.sheetTagsTouched = true;
     state.editorBudgetBase = null;
     state.sheetDate = formatLocalDate(new Date());
     calc.setValue(tpl.amount, { replaceOnDigit: true });
-    presentEditorSheet(tpl.merchant || '', tpl.note || '');
+    presentEditorSheet(tpl.merchant || '', stripNoteTags(tpl.note || ''), getTransactionTags(tpl), {
+      keypadOpen: !(Number(tpl.amount) > 0),
+    });
   }
 
   function renderQuickTemplatesPopover() {
@@ -119,7 +122,7 @@ export function createTemplatesView({ store, calc, state, els, helpers, actions 
       const subParts = [tpl.category, tpl.paymentMethod];
       if (tpl.ledger && tpl.ledger !== MASTER_LEDGER_NAME) subParts.push(tpl.ledger);
       meta.appendChild(createEl('span', 'quick-tpl-sub', subParts.join(' · ')));
-      const noteTags = extractNoteTags(tpl.note);
+      const noteTags = getTransactionTags(tpl);
       const cleanNote = formatNotePreview(stripNoteTags(tpl.note));
       if (cleanNote || noteTags.length > 0) {
         const noteRow = createEl('div', 'quick-tpl-note-row');
@@ -168,11 +171,13 @@ export function createTemplatesView({ store, calc, state, els, helpers, actions 
             category: tpl.category,
             paymentMethod: tpl.paymentMethod,
             merchant: tpl.merchant,
-            note: tpl.note,
+            note: stripNoteTags(tpl.note),
+            tags: getTransactionTags(tpl),
             amount: tpl.amount,
           },
           { holdUntil: Date.now() + 4500 },
         );
+        state.lastAddedTxId = created.id;
         state.selectedMonth = created.date.slice(0, 7);
         const targetPrefix =
           created.ledger && created.ledger !== state.activeLedger ? `至「${created.ledger}」` : '';

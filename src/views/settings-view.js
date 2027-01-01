@@ -22,6 +22,7 @@ import {
   computeSegmentedDragTarget,
 } from '../gestures-and-motion.js';
 import { closeAllOpenSwipeRows, attachVerticalListReorder } from './optics-and-gestures.js';
+import { hasUsableAuthSession } from '../google-auth.js';
 
 export function createSettingsView({ store, auth = null, state, els, helpers, actions, constants }) {
   let activeCatalogDragCancel = null;
@@ -157,6 +158,137 @@ export function createSettingsView({ store, auth = null, state, els, helpers, ac
     }
   }
 
+  function renderCategoryTagsSubView(scope) {
+    const isCommon = scope === '__common__';
+    const scopeTitle = isCommon ? '通用標籤' : scope;
+    if (els.catalogAddVisualBtn) els.catalogAddVisualBtn.hidden = true;
+    if (els.catalogAddInput) {
+      els.catalogAddInput.maxLength = 20;
+      els.catalogAddInput.placeholder = isCommon
+        ? '新增通用標籤名稱…'
+        : `新增「${scopeTitle}」的標籤…`;
+    }
+
+    const head = createEl('div', 'catalog-subview-head');
+    const backBtn = createEl('button', 'catalog-subview-back', '‹ 返回分類');
+    backBtn.type = 'button';
+    backBtn.addEventListener('click', () => {
+      state.selectedCategoryForTags = null;
+      state.editingTagName = null;
+      renderCatalogManager();
+    });
+    const tags = isCommon ? store.getCommonTags() : store.getCategoryTags(scope);
+    const titleEl = createEl('span', 'catalog-subview-title', `${scopeTitle}（${tags.length}）`);
+    head.append(backBtn, titleEl);
+    els.catalogItemsList.appendChild(head);
+
+    if (tags.length === 0) {
+      els.catalogItemsList.appendChild(
+        createEl(
+          'div',
+          'catalog-empty-hint',
+          isCommon ? '尚未設定通用標籤，請由上方輸入框新增' : `「${scopeTitle}」尚無專屬標籤，請由上方輸入框新增`,
+        ),
+      );
+      return;
+    }
+
+    const applyTagReorder = (fromIndex, toIndex) => {
+      if (fromIndex === toIndex) return;
+      try {
+        store.reorderTag(scope, fromIndex, toIndex);
+        renderCatalogManager();
+        if (!els.editModal.hidden) renderEditorSheet();
+        void runBackgroundSync();
+      } catch (err) {
+        showToast(err.message || '無法調整標籤排序');
+      }
+    };
+
+    for (let i = 0; i < tags.length; i += 1) {
+      const tagName = tags[i];
+      const row = createEl('div', 'catalog-item-row');
+      row.dataset.catalogIdx = String(i);
+      if (state.editingTagName === tagName) {
+        const renameForm = createEl('form', 'catalog-item-left');
+        const input = createEl('input', 'catalog-rename-input');
+        input.type = 'text';
+        input.value = tagName;
+        input.maxLength = 20;
+        input.setAttribute('aria-label', `重新命名標籤 ${tagName}`);
+        const saveBtn = createEl('button', 'catalog-mini-btn', '儲存');
+        saveBtn.type = 'submit';
+        const cancelBtn = createEl('button', 'catalog-mini-btn', '取消');
+        cancelBtn.type = 'button';
+        cancelBtn.addEventListener('click', () => {
+          state.editingTagName = null;
+          renderCatalogManager();
+        });
+        renameForm.addEventListener('submit', (e) => {
+          e.preventDefault();
+          try {
+            store.renameTag(scope, tagName, input.value);
+            state.editingTagName = null;
+            renderCatalogManager();
+            renderAll();
+            if (!els.editModal.hidden) renderEditorSheet();
+            showToast('已更新標籤名稱並同步套用至歷史明細');
+            void runBackgroundSync();
+          } catch (err) {
+            showToast(err.message || '無法修改標籤名稱');
+          }
+        });
+        renameForm.append(input, saveBtn, cancelBtn);
+        row.appendChild(renameForm);
+      } else {
+        const left = createEl('div', 'catalog-item-left');
+        const handle = createEl('button', 'catalog-drag-handle');
+        handle.type = 'button';
+        handle.setAttribute('aria-label', `拖曳排序標籤 ${tagName}`);
+        handle.innerHTML =
+          '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="2" y="3.5" width="12" height="1.6" rx="0.8"/><rect x="2" y="7.2" width="12" height="1.6" rx="0.8"/><rect x="2" y="10.9" width="12" height="1.6" rx="0.8"/></svg>';
+        attachVerticalListReorder({
+          handleEl: handle,
+          rowEl: row,
+          listEl: els.catalogItemsList,
+          rowSelector: '.catalog-item-row[data-catalog-idx]',
+          indexAttr: 'catalogIdx',
+          fromIndex: i,
+          autoScroll: false,
+          onReorder: applyTagReorder,
+          onRegisterCancel: (fn) => {
+            activeCatalogDragCancel = fn;
+          },
+        });
+        left.append(handle, createEl('span', 'catalog-item-name', tagName));
+
+        const actions = createEl('div', 'catalog-item-actions');
+        const editBtn = createEl('button', 'catalog-mini-btn', '改名');
+        editBtn.type = 'button';
+        editBtn.addEventListener('click', () => {
+          state.editingTagName = tagName;
+          renderCatalogManager();
+        });
+        const delBtn = createEl('button', 'catalog-mini-btn is-danger', '刪除');
+        delBtn.type = 'button';
+        delBtn.addEventListener('click', () => {
+          try {
+            store.deleteTag(scope, tagName);
+            renderCatalogManager();
+            if (!els.editModal.hidden) renderEditorSheet();
+            showToast(`已刪除標籤「${tagName}」`);
+            void runBackgroundSync();
+          } catch (err) {
+            showToast(err.message || '無法刪除標籤');
+          }
+        });
+        actions.append(editBtn, delBtn);
+        row.append(left, actions);
+      }
+      els.catalogItemsList.appendChild(row);
+    }
+  }
+
   function renderCatalogAddVisualPreview() {
     if (!els.catalogAddVisualBtn) return;
     const isCatTab =
@@ -195,11 +327,44 @@ export function createSettingsView({ store, auth = null, state, els, helpers, ac
 
     const isMerchantsTab = state.catalogTab === 'merchants';
     const isLedgersTab = state.catalogTab === 'ledgers';
+    const isCategoryTabTop =
+      state.catalogTab === 'expenseCategories' || state.catalogTab === 'incomeCategories';
     renderCatalogAddVisualPreview();
     els.catalogItemsList.replaceChildren();
     if (isMerchantsTab && state.selectedMerchantForNotes) {
       renderMerchantNotesSubView(state.selectedMerchantForNotes);
       return;
+    }
+    if (isCategoryTabTop && state.selectedCategoryForTags) {
+      renderCategoryTagsSubView(state.selectedCategoryForTags);
+      return;
+    }
+
+    if (isCategoryTabTop) {
+      const commonCount = store.getCommonTags().length;
+      const commonBar = createEl('div', 'catalog-common-tags-bar');
+      const commonInfo = createEl('div', 'catalog-common-tags-info');
+      commonInfo.append(
+        createEl('span', 'catalog-common-tags-title', `通用標籤（${commonCount}）`),
+        createEl('span', 'catalog-common-tags-desc', '跨分類皆可點選，例如：報帳、代墊、旅遊'),
+      );
+      const commonBtn = createEl('button', 'catalog-mini-btn', '管理 ›');
+      commonBtn.type = 'button';
+      commonBtn.addEventListener('click', () => {
+        state.selectedCategoryForTags = '__common__';
+        state.editingCatalogName = null;
+        state.editingTagName = null;
+        renderCatalogManager();
+      });
+      commonBar.append(commonInfo, commonBtn);
+      els.catalogItemsList.appendChild(commonBar);
+      els.catalogItemsList.appendChild(
+        createEl(
+          'div',
+          'catalog-usage-hint',
+          '點圖示自訂外觀 · 點分類管理標籤 · 拖曳 ≡ 排序',
+        ),
+      );
     }
 
     if (els.catalogAddInput) {
@@ -370,25 +535,39 @@ export function createSettingsView({ store, auth = null, state, els, helpers, ac
             const iconBtn = createEl('button', 'catalog-icon-trigger');
             iconBtn.type = 'button';
             iconBtn.setAttribute('aria-label', `自定義 ${name} 圖示與顏色`);
-            iconBtn.title = '自定義圖示與顏色';
-            iconBtn.appendChild(createCategoryBadgeEl(name, 26, 7, catalogs.categoryVisuals));
+            iconBtn.title = '點此自定義圖示與顏色';
+            iconBtn.appendChild(createCategoryBadgeEl(name, 28, 8, catalogs.categoryVisuals));
             iconBtn.addEventListener('click', () => openCategoryVisualModal(name));
             left.appendChild(iconBtn);
+
+            const tagCount = store.getCategoryTags(name).length;
+            const catTrigger = createEl('button', 'catalog-category-trigger');
+            catTrigger.type = 'button';
+            catTrigger.setAttribute('aria-label', `管理「${name}」標籤（目前 ${tagCount} 個）`);
+            catTrigger.append(
+              createEl('span', 'catalog-item-name', name),
+              createEl(
+                'span',
+                'catalog-tag-sublabel',
+                tagCount > 0 ? `${tagCount} 個標籤 ›` : '設定標籤 ›',
+              ),
+            );
+            catTrigger.addEventListener('click', () => {
+              state.selectedCategoryForTags = name;
+              state.editingCatalogName = null;
+              state.editingTagName = null;
+              renderCatalogManager();
+            });
+            left.appendChild(catTrigger);
+          } else {
+            left.appendChild(createEl('span', 'catalog-item-name', name));
           }
-          left.appendChild(createEl('span', 'catalog-item-name', name));
         }
         const actions = createEl('div', 'catalog-item-actions');
         if (isPinnedMaster) {
           const badge = createEl('span', 'catalog-builtin-badge', '內建彙總');
           actions.appendChild(badge);
         } else {
-          const isCategoryTab = !isMerchantsTab && !isLedgersTab && state.catalogTab !== 'paymentMethods';
-          if (isCategoryTab) {
-            const visBtn = createEl('button', 'catalog-mini-btn', '圖示');
-            visBtn.type = 'button';
-            visBtn.addEventListener('click', () => openCategoryVisualModal(name));
-            actions.appendChild(visBtn);
-          }
           const editBtn = createEl('button', 'catalog-mini-btn', '改名');
           editBtn.type = 'button';
           editBtn.addEventListener('click', () => {
@@ -502,6 +681,8 @@ export function createSettingsView({ store, auth = null, state, els, helpers, ac
       state.editingCatalogName = null;
       state.selectedMerchantForNotes = null;
       state.editingMerchantNote = null;
+      state.selectedCategoryForTags = null;
+      state.editingTagName = null;
     }
     renderCatalogManager();
   }
@@ -1200,13 +1381,7 @@ export function createSettingsView({ store, auth = null, state, els, helpers, ac
   function renderSettingsSheet() {
     const cfg = store.getConfig();
     const hasSheet = Boolean(cfg.spreadsheetId);
-    const hasToken = !auth
-      ? false
-      : typeof auth.hasUsableSession === 'function'
-      ? auth.hasUsableSession()
-      : typeof auth.hasValidToken === 'function'
-      ? auth.hasValidToken()
-      : false;
+    const hasToken = hasUsableAuthSession(auth, false);
     const isExpired = hasSheet && (!hasToken || state.needsReauth);
     const isMissing = Boolean(state.sheetMissing);
 

@@ -4,6 +4,7 @@ const CACHE_NAME = `sheetflow-v${APP_VERSION}`;
 const PRECACHE_ASSETS = [
   './',
   './index.html',
+  './privacy.html',
   './styles.css',
   './app.js',
   './src/config/sheetSchema.js',

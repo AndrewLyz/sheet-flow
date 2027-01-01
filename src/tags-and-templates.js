@@ -10,6 +10,13 @@ import {
   normalizeLedgerName,
   formatLocalDate,
 } from './domain.js';
+import {
+  normalizeTagName,
+  parseTagsField,
+  serializeTagsField,
+} from './config/sheetSchema.js';
+
+export { normalizeTagName, parseTagsField, serializeTagsField };
 
 const DEFAULT_EXPENSE_CAT_FALLBACK = '飲食';
 const DEFAULT_PAYMENT_FALLBACK = '現金';
@@ -21,14 +28,54 @@ export const DEFAULT_QUICK_TAGS = ['#報帳', '#代墊', '#旅遊', '#聚餐'];
 const DEFAULT_SETTLE_TARGET_MAP = Object.freeze({
   '#報帳': '#已報帳',
   '#代墊': '#已結清',
+  報帳: '已報帳',
+  代墊: '已結清',
 });
 
 /**
- * 依來源 `#標籤` 回傳智慧預帶的結清目標標籤。
+ * 合併交易之獨立 `tags` 欄位與歷史備註中的 `#標籤`，回傳去重保序的純文字標籤陣列（不含 `#` 前綴）。
+ */
+export function getTransactionTags(tx) {
+  if (!tx) return [];
+  const seen = new Set();
+  const out = [];
+  for (const t of parseTagsField(tx.tags)) {
+    if (!seen.has(t)) {
+      seen.add(t);
+      out.push(t);
+    }
+  }
+  for (const legacy of extractNoteTags(tx.note)) {
+    const clean = normalizeTagName(legacy);
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
+/**
+ * 在標籤陣列中切換指定標籤（已存在則移除，不存在則附加）。
+ */
+export function toggleTagInList(tags = [], rawTag = '') {
+  const clean = normalizeTagName(rawTag);
+  const current = parseTagsField(tags);
+  if (!clean) return current;
+  if (current.includes(clean)) {
+    return current.filter((t) => t !== clean);
+  }
+  return [...current, clean];
+}
+
+/**
+ * 依來源標籤回傳智慧預帶的結清目標標籤。
  */
 export function resolveDefaultSettleTargetTag(sourceTag) {
-  const clean = extractSingleFilterTag(sourceTag);
-  if (!clean) return '';
+  const raw = String(sourceTag || '').trim();
+  if (!raw) return '';
+  if (DEFAULT_SETTLE_TARGET_MAP[raw]) return DEFAULT_SETTLE_TARGET_MAP[raw];
+  const clean = normalizeTagName(raw);
   return DEFAULT_SETTLE_TARGET_MAP[clean] || '';
 }
 
@@ -208,13 +255,13 @@ export function formatFilteredTransactionsForShare(
 }
 
 /**
- * 彙整交易清單內所有備註 `#標籤` 的筆數與收支金額。
+ * 彙整交易清單內所有標籤（合併獨立 tags 與歷史備註 #標籤）的筆數與收支金額。
  */
 export function collectNoteTagsSummary(transactions = []) {
   const map = new Map();
   for (const tx of Array.isArray(transactions) ? transactions : []) {
     if (!tx) continue;
-    const tags = extractNoteTags(tx.note);
+    const tags = getTransactionTags(tx);
     if (tags.length === 0) continue;
     const amt = Math.max(0, Math.round(Number(tx.amount) || 0));
     const isIncome = tx.type === TX_TYPE.income;
@@ -288,6 +335,7 @@ export function sanitizeQuickTemplates(list) {
         ? raw.paymentMethod.trim().slice(0, 40)
         : DEFAULT_PAYMENT_FALLBACK;
     const amount = Math.max(0, Math.round(Number(raw.amount) || 0));
+    const tags = parseTagsField(raw.tags);
     result.push({
       id,
       name: name.slice(0, 40),
@@ -297,6 +345,7 @@ export function sanitizeQuickTemplates(list) {
       paymentMethod,
       merchant,
       note,
+      tags,
       amount,
     });
     if (result.length >= MAX_QUICK_TEMPLATES) break;
@@ -305,7 +354,7 @@ export function sanitizeQuickTemplates(list) {
 }
 
 /**
- * 依 7 個核心欄位（不含日期）比對目前編輯器內容是否已存在於常用範本清單。
+ * 依核心欄位（不含日期）比對目前編輯器內容是否已存在於常用範本清單。
  */
 export function findMatchingQuickTemplate(templates, draft) {
   if (!Array.isArray(templates) || !isPlainObject(draft)) return null;
@@ -315,6 +364,7 @@ export function findMatchingQuickTemplate(templates, draft) {
   const dPayment = String(draft.paymentMethod || '').trim();
   const dMerchant = String(draft.merchant || '').trim();
   const dNote = String(draft.note || '').trim();
+  const dTags = parseTagsField(draft.tags).join(',');
   const dAmount = Math.max(0, Math.round(Number(draft.amount) || 0));
   for (const tpl of templates) {
     if (!tpl) continue;
@@ -324,6 +374,7 @@ export function findMatchingQuickTemplate(templates, draft) {
     const tPayment = String(tpl.paymentMethod || '').trim();
     const tMerchant = String(tpl.merchant || '').trim();
     const tNote = String(tpl.note || '').trim();
+    const tTags = parseTagsField(tpl.tags).join(',');
     const tAmount = Math.max(0, Math.round(Number(tpl.amount) || 0));
     if (
       tType === dType &&
@@ -332,6 +383,7 @@ export function findMatchingQuickTemplate(templates, draft) {
       tPayment === dPayment &&
       tMerchant === dMerchant &&
       tNote === dNote &&
+      tTags === dTags &&
       tAmount === dAmount
     ) {
       return tpl;
@@ -348,17 +400,19 @@ export function hasUnsavedCreateDraft({
   merchant = '',
   note = '',
   expression = '',
+  tags = [],
 } = {}) {
   const numAmt = Math.max(0, Number(amount) || 0);
   if (numAmt > 0) return true;
   if (String(expression || '').trim().length > 0) return true;
   if (String(merchant || '').trim().length > 0) return true;
   if (String(note || '').trim().length > 0) return true;
+  if (Array.isArray(tags) && tags.length > 0) return true;
   return false;
 }
 
 /**
- * 依既有交易建立今日的新增草稿（保留收支、帳本、分類、付款方式、店家、備註與金額）。
+ * 依既有交易建立今日的新增草稿（保留收支、帳本、分類、付款方式、店家、備註、標籤與金額）。
  */
 export function buildDuplicateDraft(tx, todayIso = formatLocalDate(new Date())) {
   if (!tx) return null;
@@ -372,7 +426,8 @@ export function buildDuplicateDraft(tx, todayIso = formatLocalDate(new Date())) 
     category: String(tx.category || '').trim() || DEFAULT_EXPENSE_CAT_FALLBACK,
     paymentMethod: String(tx.paymentMethod || '').trim() || DEFAULT_PAYMENT_FALLBACK,
     merchant: String(tx.merchant || ''),
-    note: String(tx.note || ''),
+    note: stripNoteTags(tx.note),
+    tags: getTransactionTags(tx),
     amount: Math.max(0, Math.round(Number(tx.amount) || 0)),
   };
 }

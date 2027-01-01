@@ -11,6 +11,9 @@ import {
   QUEUE_OP,
   MASTER_LEDGER_NAME,
   normalizeLedgerName,
+  normalizeTagName,
+  parseTagsField,
+  serializeTagsField,
   isPlainObject,
 } from './domain.js';
 import {
@@ -21,6 +24,7 @@ import {
   MAX_MUTATION_BATCH_SIZE,
 } from './tags-and-templates.js';
 import { createSheetsClient, MAX_SETTINGS_CELL_CHARS } from './sheets-client.js';
+import { hasUsableAuthSession } from './google-auth.js';
 
 const CROSS_TAB_LOCK_KEY = 'sheetflow_sync_lock';
 const CROSS_TAB_LOCK_TTL_MS = 35 * 1000;
@@ -39,6 +43,8 @@ const SETTINGS_CATALOG_KEYS = [
   'budgets',
   'quickTemplates',
   'categoryVisuals',
+  'categoryTags',
+  'commonTags',
 ];
 
 function parseJsonSetting(raw, fallback) {
@@ -77,6 +83,8 @@ function parseSettingsMapToCatalogs(settingsMap = {}) {
     budgets: parseJsonSetting(getVal('budgets'), {}),
     quickTemplates: parseJsonSetting(getVal('quickTemplates'), []),
     categoryVisuals: parseJsonSetting(getVal('categoryVisuals'), {}),
+    categoryTags: parseJsonSetting(getVal('categoryTags'), undefined),
+    commonTags: parseJsonSetting(getVal('commonTags'), undefined),
     updatedAt,
   };
   return catalogs;
@@ -99,50 +107,53 @@ function buildSettingsEntries(catalogs, updatedAt) {
   return entries;
 }
 
+const RENAME_KIND_MATCHERS = Object.freeze({
+  ledgers: (tx, fromVal, toVal) => (normalizeLedgerName(tx.ledger) === fromVal ? { ...tx, ledger: toVal } : null),
+  ledger: (tx, fromVal, toVal) => (normalizeLedgerName(tx.ledger) === fromVal ? { ...tx, ledger: toVal } : null),
+  expenseCategories: (tx, fromVal, toVal) =>
+    tx.type === '支出' && tx.category === fromVal ? { ...tx, category: toVal } : null,
+  incomeCategories: (tx, fromVal, toVal) =>
+    tx.type === '收入' && tx.category === fromVal ? { ...tx, category: toVal } : null,
+  category: (tx, fromVal, toVal, rename) =>
+    tx.type === rename.txType && tx.category === fromVal ? { ...tx, category: toVal } : null,
+  paymentMethods: (tx, fromVal, toVal) =>
+    tx.paymentMethod === fromVal ? { ...tx, paymentMethod: toVal } : null,
+  paymentMethod: (tx, fromVal, toVal) =>
+    tx.paymentMethod === fromVal ? { ...tx, paymentMethod: toVal } : null,
+  merchants: (tx, fromVal, toVal) =>
+    tx.merchant === fromVal ? { ...tx, merchant: toVal } : null,
+  merchant: (tx, fromVal, toVal) =>
+    tx.merchant === fromVal ? { ...tx, merchant: toVal } : null,
+  tags: (tx, fromVal, toVal) => {
+    const oldTag = normalizeTagName(fromVal);
+    const newTag = normalizeTagName(toVal);
+    if (!oldTag || !newTag || oldTag === newTag) return null;
+    const curTags = parseTagsField(tx.tags);
+    const hasInTags = curTags.includes(oldTag);
+    const nextNote =
+      typeof tx.note === 'string' && tx.note.includes(`#${oldTag}`)
+        ? tx.note.replace(
+            new RegExp(
+              `#${oldTag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[\\s.,;:!?，。；：！？、()（）[\\]{}])`,
+              'g',
+            ),
+            `#${newTag}`,
+          )
+        : tx.note;
+    if (!hasInTags && nextNote === tx.note) return null;
+    const nextTags = parseTagsField(curTags.map((t) => (t === oldTag ? newTag : t)));
+    return { ...tx, tags: serializeTagsField(nextTags), note: nextNote };
+  },
+});
+
 function applyRenameToTxRecord(tx, rename) {
   if (!tx || !rename) return null;
+  const matcher = RENAME_KIND_MATCHERS[rename.kind];
+  if (!matcher) return null;
   const fromVal = String(rename.oldName ?? rename.from ?? '').trim();
   const toVal = String(rename.newName ?? rename.to ?? '').trim();
   if (!fromVal || !toVal || fromVal === toVal) return null;
-
-  if (rename.kind === 'ledgers' || rename.kind === 'ledger') {
-    const cur = normalizeLedgerName(tx.ledger);
-    if (cur === fromVal) {
-      return { ...tx, ledger: toVal };
-    }
-    return null;
-  }
-  if (rename.kind === 'expenseCategories') {
-    if (tx.type === '支出' && tx.category === fromVal) {
-      return { ...tx, category: toVal };
-    }
-    return null;
-  }
-  if (rename.kind === 'incomeCategories') {
-    if (tx.type === '收入' && tx.category === fromVal) {
-      return { ...tx, category: toVal };
-    }
-    return null;
-  }
-  if (rename.kind === 'category') {
-    if (tx.type === rename.txType && tx.category === fromVal) {
-      return { ...tx, category: toVal };
-    }
-    return null;
-  }
-  if (rename.kind === 'paymentMethods' || rename.kind === 'paymentMethod') {
-    if (tx.paymentMethod === fromVal) {
-      return { ...tx, paymentMethod: toVal };
-    }
-    return null;
-  }
-  if (rename.kind === 'merchants' || rename.kind === 'merchant') {
-    if (tx.merchant === fromVal) {
-      return { ...tx, merchant: toVal };
-    }
-    return null;
-  }
-  return null;
+  return matcher(tx, fromVal, toVal, rename);
 }
 
 /**
@@ -186,10 +197,7 @@ export function createSyncEngine({
   }
 
   function hasValidToken() {
-    if (!auth) return true;
-    if (typeof auth.hasUsableSession === 'function') return auth.hasUsableSession();
-    if (typeof auth.hasValidToken === 'function') return auth.hasValidToken();
-    return true;
+    return hasUsableAuthSession(auth, true);
   }
 
   function getSpreadsheetId() {
@@ -241,19 +249,20 @@ export function createSyncEngine({
       syncedAt: syncedAtIso,
       merchant: item.merchant || '',
       ledger: item.ledger || '',
+      tags: serializeTagsField(item.tags),
     };
   }
 
-  async function connectAndInit({ prompt = '', forceCreate = false } = {}) {
+  async function connectAndInit({ prompt = '', forceCreate = false, forceAuth = false } = {}) {
     if (!isOnline()) {
       return { ok: false, offline: true, message: '目前處於離線狀態，請連線後再連結 Google 帳號' };
     }
 
     let email = store.getConfig().accountEmail || '';
-    if (auth && (prompt || !auth.hasValidToken())) {
+    if (auth && (forceAuth || prompt || !auth.hasValidToken())) {
       const authRes = await auth.requestAccessToken({
         prompt,
-        loginHint: email,
+        loginHint: prompt === 'select_account' ? '' : email,
       });
       if (!authRes.ok) return authRes;
       if (authRes.email) email = authRes.email;
@@ -409,17 +418,7 @@ export function createSyncEngine({
     if (renames.length > 0) {
       const validRenames = [];
       for (const r of renames) {
-        const validKind = [
-          'ledgers',
-          'ledger',
-          'expenseCategories',
-          'incomeCategories',
-          'category',
-          'paymentMethods',
-          'paymentMethod',
-          'merchants',
-          'merchant',
-        ].includes(r?.kind);
+        const validKind = Boolean(RENAME_KIND_MATCHERS[r?.kind]);
         const fromVal = String(r?.oldName ?? r?.from ?? '').trim();
         const toVal = String(r?.newName ?? r?.to ?? '').trim();
         if (!validKind || !fromVal || !toVal || fromVal === toVal) {

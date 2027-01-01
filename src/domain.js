@@ -9,6 +9,11 @@ import {
   DEFAULT_EXPENSE_CATEGORIES as SCHEMA_EXPENSE_CATEGORIES,
   DEFAULT_INCOME_CATEGORIES as SCHEMA_INCOME_CATEGORIES,
   DEFAULT_PAYMENT_METHODS as SCHEMA_PAYMENT_METHODS,
+  DEFAULT_CATEGORY_TAGS,
+  DEFAULT_COMMON_TAGS,
+  normalizeTagName,
+  parseTagsField,
+  serializeTagsField,
   extractSpreadsheetId,
   isValidGoogleClientId,
   isValidAuthProxyUrl,
@@ -18,6 +23,11 @@ import {
 export {
   DEFAULT_GOOGLE_CLIENT_ID,
   DEFAULT_AUTH_PROXY_URL,
+  DEFAULT_CATEGORY_TAGS,
+  DEFAULT_COMMON_TAGS,
+  normalizeTagName,
+  parseTagsField,
+  serializeTagsField,
   extractSpreadsheetId,
   isValidGoogleClientId,
   isValidAuthProxyUrl,
@@ -1400,7 +1410,7 @@ export function toggleAmountPrivacy(current = {}, target = 'all') {
  * 驗證並正規化記帳紀錄欄位，供新增與編輯共用。
  */
 export function validateTransactionFields(
-  { date, type, merchant = '', category, amount, paymentMethod, note = '', ledger = '' },
+  { date, type, merchant = '', category, amount, paymentMethod, note = '', ledger = '', tags = [] },
 ) {
   if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     throw new Error('交易日期格式須為 YYYY-MM-DD');
@@ -1421,6 +1431,7 @@ export function validateTransactionFields(
     throw new Error('請選擇支付方式');
   }
   const cleanLedger = typeof ledger === 'string' ? ledger.trim().slice(0, 30) : '';
+  const cleanTags = parseTagsField(tags);
   return {
     date,
     type,
@@ -1430,6 +1441,7 @@ export function validateTransactionFields(
     paymentMethod: cleanPayment,
     note: typeof note === 'string' ? note.trim().slice(0, 200) : '',
     ledger: cleanLedger,
+    tags: cleanTags,
   };
 }
 
@@ -1520,6 +1532,8 @@ export function matchesTransactionSearch(tx, rawQuery) {
   const amountNum = Math.max(0, Math.round(Number(tx.amount) || 0));
   const amountPlain = String(amountNum);
   const amountFormatted = formatCurrency(amountNum).toLowerCase();
+  const txTags = parseTagsField(tx.tags);
+  const tagTokens = txTags.flatMap((t) => [t, `#${t}`]);
   const haystack = [
     tx.merchant,
     tx.note,
@@ -1530,6 +1544,7 @@ export function matchesTransactionSearch(tx, rawQuery) {
     tx.type,
     amountPlain,
     amountFormatted,
+    ...tagTokens,
   ]
     .map((v) => String(v || '').toLowerCase())
     .join(' ');

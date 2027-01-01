@@ -52,6 +52,22 @@ export const DEFAULT_PAYMENT_METHODS = Object.freeze([
   '數位扣款',
 ]);
 
+export const DEFAULT_CATEGORY_TAGS = Object.freeze({
+  飲食: Object.freeze(['早餐', '午餐', '晚餐', '飲料', '聚餐']),
+  交通: Object.freeze(['通勤', '計程車', '加油', '停車']),
+  居住日用: Object.freeze(['日用品', '水電瓦斯', '房租']),
+  運動娛樂: Object.freeze(['運動', '電影', '訂閱']),
+  個人打理: Object.freeze(['服飾', '理髮', '保養']),
+  固定與其他: Object.freeze(['電信', '保險', '雜支']),
+  薪資: Object.freeze(['月薪', '加班費']),
+  獎金: Object.freeze(['年終', '績效']),
+  投資: Object.freeze(['股息', '資本利得']),
+  副業: Object.freeze(['接案', '兼職']),
+  其他: Object.freeze(['退款', '紅包']),
+});
+
+export const DEFAULT_COMMON_TAGS = Object.freeze(['報帳', '代墊', '旅遊']);
+
 export const SHEET_SCHEMA = Object.freeze({
   transactions: Object.freeze({
     title: 'Transactions',
@@ -66,6 +82,7 @@ export const SHEET_SCHEMA = Object.freeze({
       Object.freeze({ key: 'syncedAt', header: '同步時間', type: 'datetime', required: false }),
       Object.freeze({ key: 'merchant', header: '店家／對象', type: 'string', required: false }),
       Object.freeze({ key: 'ledger', header: '帳本', type: 'string', required: false }),
+      Object.freeze({ key: 'tags', header: '標籤', type: 'string', required: false }),
     ]),
   }),
   settings: Object.freeze({
@@ -292,6 +309,45 @@ export function isValidAuthProxyUrl(input) {
   } catch {
     return null;
   }
+}
+
+/**
+ * 正規化單一標籤名稱（移除前導 # 與不合法分隔符號，上限 20 字元）。
+ */
+export function normalizeTagName(raw) {
+  const cleaned = String(raw ?? '')
+    .trim()
+    .replace(/^#+/, '')
+    .replace(/[\s#.,;:!?，。；：！？、()（）[\]{}]+/g, '')
+    .slice(0, 20);
+  return cleaned;
+}
+
+/**
+ * 解析獨立標籤欄位（支援陣列或逗號／空白分隔字串）為去重保序之純文字標籤陣列。
+ */
+export function parseTagsField(raw) {
+  const items = Array.isArray(raw)
+    ? raw
+    : typeof raw === 'string'
+    ? raw.split(/[,，、\s]+/)
+    : [];
+  const seen = new Set();
+  const out = [];
+  for (const item of items) {
+    const tag = normalizeTagName(item);
+    if (!tag || seen.has(tag)) continue;
+    seen.add(tag);
+    out.push(tag);
+  }
+  return out;
+}
+
+/**
+ * 將標籤陣列序列化為 Google Sheet 單格儲存字串（以 ", " 分隔）。
+ */
+export function serializeTagsField(tags) {
+  return parseTagsField(tags).join(', ');
 }
 
 /**

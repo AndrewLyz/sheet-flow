@@ -434,6 +434,7 @@ test('Slice 6: GIS OAuth & Sheets API v4 architecture replaces GAS cleanly', () 
   assert.ok(html.includes('id="open-sheet-link"'));
 
   for (const mod of [
+    './privacy.html',
     './src/config/sheetSchema.js',
     './src/google-auth.js',
     './src/sheets-client.js',
@@ -1088,7 +1089,7 @@ test('v0.15.9.0 (U2+P3+V3+F2): modal markup, responsive CSS, glossary, and ADR 0
   assert.ok(css.includes('.tag-settle-backdrop'));
   assert.ok(css.includes('z-index: 75;'));
   assert.ok(css.includes('.ios-switch'));
-  assert.ok(glossary.includes('Note Tag（備註標籤）'));
+  assert.ok(glossary.includes('Tag（標籤）'));
   assert.ok(adr17.includes('memoryRemoteMonths'));
 });
 
@@ -1231,7 +1232,7 @@ test('v0.16.3.0 (P1+U1+U2): SWR pull, #待分類 triage chip, and iOS 錢包/數
   assert.ok(ledgerSrc.includes('is-triage'));
   assert.ok(ledgerSrc.includes('#待分類'));
   assert.ok(editorSrc.includes('editCategoryExplicitlySelected'));
-  assert.ok(app.includes('並移除 #待分類'));
+  assert.ok(app.includes('並移除「待分類」'));
 
   assert.ok(html.includes('錢包'));
   assert.ok(html.includes('[數量]'));

@@ -2,7 +2,8 @@
  * SheetFlow — 財務分析引擎（月/年/自訂區間 KPI、多維度佔比、時間趨勢、Top 5 與 #標籤彙總）
  */
 
-import { extractNoteTags } from './tags-and-templates.js';
+import { getTransactionTags } from './tags-and-templates.js';
+import { normalizeTagName } from './config/sheetSchema.js';
 import {
   MASKED_AMOUNT,
   TX_TYPE,
@@ -447,7 +448,7 @@ export function computeAnalyticsModel({
 
   const tagGroups = new Map();
   for (const tx of scopedList) {
-    const tags = extractNoteTags(tx.note);
+    const tags = getTransactionTags(tx);
     for (const tag of tags) {
       const cur = tagGroups.get(tag) || { tag, count: 0, total: 0 };
       cur.count += 1;
@@ -550,8 +551,11 @@ export function filterAnalyticsTransactions(
     if (selectedMerchant && resolveAnalyticsMerchant(tx) !== selectedMerchant) {
       return false;
     }
-    if (selectedTag && !extractNoteTags(tx.note).includes(selectedTag)) {
-      return false;
+    if (selectedTag) {
+      const targetTag = normalizeTagName(selectedTag);
+      if (targetTag && !getTransactionTags(tx).includes(targetTag)) {
+        return false;
+      }
     }
     return true;
   });

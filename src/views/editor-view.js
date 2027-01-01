@@ -11,6 +11,8 @@ import {
   PAYMENT_METHODS,
   MASTER_LEDGER_NAME,
   normalizeLedgerName,
+  normalizeTagName,
+  parseTagsField,
   formatLocalDate,
   formatDateDisplayLabel,
   formatNotePreview,
@@ -27,6 +29,8 @@ import {
 } from '../domain.js';
 import {
   DEFAULT_QUICK_TAGS,
+  getTransactionTags,
+  toggleTagInList,
   extractNoteTags,
   stripNoteTags,
   toggleNoteTag,
@@ -34,7 +38,7 @@ import {
   hasUnsavedCreateDraft,
   buildDuplicateDraft,
 } from '../tags-and-templates.js';
-import { prefersReducedMotion } from '../gestures-and-motion.js';
+import { prefersReducedMotion, triggerHaptic } from '../gestures-and-motion.js';
 import { closeAllOpenSwipeRows } from './optics-and-gestures.js';
 
 export function createEditorView({ store, calc, state, els, helpers, actions }) {
@@ -144,8 +148,17 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
               state.sheetPayment = defaults.paymentMethod;
               appliedParts.push(defaults.paymentMethod);
             }
+            if (
+              !state.sheetTagsTouched &&
+              Array.isArray(defaults.tags) &&
+              defaults.tags.length > 0
+            ) {
+              state.sheetTags = defaults.tags.slice();
+              appliedParts.push(defaults.tags.join('、'));
+            }
             if (appliedParts.length > 0) {
               showToast(`已自動帶入「${appliedParts.join(' · ')}」`);
+              collapseKeypadIfAmountEntered();
               renderEditorSheet();
               els.sheetCatGrid
                 ?.querySelector('.sheet-cat-btn.is-active')
@@ -153,28 +166,137 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
               return;
             }
           }
+          if (collapseKeypadIfAmountEntered()) {
+            renderEditorSheet();
+            return;
+          }
         }
         renderMerchantChips();
+        renderEditorRowSummaries();
         syncTemplateStarUi();
       });
       els.merchantChips.appendChild(btn);
     }
   }
 
-  function setSheetLedgerMenuOpen(open) {
-    state.sheetLedgerMenuOpen = Boolean(open);
-    if (els.sheetLedgerMenu) els.sheetLedgerMenu.hidden = !state.sheetLedgerMenuOpen;
-    if (els.sheetLedgerBtn) {
-      els.sheetLedgerBtn.setAttribute('aria-expanded', String(state.sheetLedgerMenuOpen));
+  const qId = (id) =>
+    typeof document !== 'undefined' && typeof document.getElementById === 'function'
+      ? document.getElementById(id)
+      : null;
+  const getRowEls = () => ({
+    catBtn: els.editorRowCatBtn || qId('editor-row-cat-btn'),
+    catVal: els.editorRowCatVal || qId('editor-row-cat-val'),
+    catPanel: els.editorPanelCat || qId('editor-panel-cat'),
+    tagsBtn: els.editorRowTagsBtn || qId('editor-row-tags-btn'),
+    tagsVal: els.editorRowTagsVal || qId('editor-row-tags-val'),
+    tagsPanel: els.editorPanelTags || qId('editor-panel-tags'),
+    merchantBtn: els.editorRowMerchantBtn || qId('editor-row-merchant-btn'),
+    merchantVal: els.editorRowMerchantVal || qId('editor-row-merchant-val'),
+    merchantPanel: els.editorPanelMerchant || qId('editor-panel-merchant'),
+    paymentBtn: els.editorRowPaymentBtn || qId('editor-row-payment-btn'),
+    paymentVal: els.editorRowPaymentVal || qId('editor-row-payment-val'),
+    paymentPanel: els.editorPanelPayment || qId('editor-panel-payment'),
+  });
+
+  function syncAccordionUi() {
+    const activeRow = state.editorExpandedRow || null;
+    const r = getRowEls();
+    const pairs = [
+      ['category', r.catBtn, r.catPanel],
+      ['tags', r.tagsBtn, r.tagsPanel],
+      ['merchant', r.merchantBtn, r.merchantPanel],
+      ['payment', r.paymentBtn, r.paymentPanel],
+      ['ledger', els.sheetLedgerBtn, els.sheetLedgerMenu],
+    ];
+    for (const [key, btn, panel] of pairs) {
+      const open = activeRow === key;
+      if (panel) panel.hidden = !open;
+      if (btn) {
+        btn.setAttribute('aria-expanded', String(open));
+        btn.closest?.('.editor-list-item')?.classList?.toggle('is-expanded', open);
+      }
     }
+    state.sheetLedgerMenuOpen = activeRow === 'ledger';
     if (typeof syncOutsideLedgerShield === 'function') {
       syncOutsideLedgerShield();
     }
   }
 
+  function setEditorExpandedRow(rowKey, { collapseKeypad = true } = {}) {
+    const nextRow = rowKey || null;
+    state.editorExpandedRow = nextRow;
+    if (nextRow && collapseKeypad && state.editorKeypadOpen) {
+      if (calc.getValue() >= 0 && calc.hasOperator()) {
+        calc.evaluate();
+        renderCalcAndBudgetHint();
+      }
+      setEditorKeypadOpen(false);
+    }
+    syncAccordionUi();
+    if (nextRow) {
+      const r = getRowEls();
+      const targetBtn =
+        nextRow === 'category'
+          ? r.catBtn
+          : nextRow === 'tags'
+            ? r.tagsBtn
+            : nextRow === 'merchant'
+              ? r.merchantBtn
+              : nextRow === 'payment'
+                ? r.paymentBtn
+                : nextRow === 'ledger'
+                  ? els.sheetLedgerBtn
+                  : null;
+      targetBtn?.closest?.('.editor-list-item')?.scrollIntoView?.({
+        block: 'nearest',
+        behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+      });
+    }
+  }
+
+  function setSheetLedgerMenuOpen(open) {
+    setEditorExpandedRow(open ? 'ledger' : null, { collapseKeypad: Boolean(open) });
+  }
+
   function closeSheetLedgerMenu() {
-    if (!state.sheetLedgerMenuOpen) return;
-    setSheetLedgerMenuOpen(false);
+    if (state.editorExpandedRow === 'ledger' || state.sheetLedgerMenuOpen) {
+      setEditorExpandedRow(null, { collapseKeypad: false });
+    }
+  }
+
+  function renderEditorRowSummaries() {
+    const r = getRowEls();
+    if (r.catVal) {
+      r.catVal.replaceChildren();
+      r.catVal.appendChild(createCssCategoryBadgeEl(state.sheetCategory));
+      r.catVal.appendChild(createEl('span', '', state.sheetCategory || ''));
+    }
+    if (r.tagsVal) {
+      r.tagsVal.replaceChildren();
+      const selected = Array.isArray(state.sheetTags) ? state.sheetTags : [];
+      if (selected.length === 0) {
+        r.tagsVal.classList.add('is-placeholder');
+        r.tagsVal.textContent = '選填';
+      } else {
+        r.tagsVal.classList.remove('is-placeholder');
+        for (const tag of selected.slice(0, 3)) {
+          r.tagsVal.appendChild(createEl('span', 'editor-row-tag-pill', tag));
+        }
+        if (selected.length > 3) {
+          r.tagsVal.appendChild(
+            createEl('span', 'editor-row-tag-pill', `+${selected.length - 3}`),
+          );
+        }
+      }
+    }
+    if (r.merchantVal) {
+      const m = String(els.editMerchant?.value || '').trim();
+      r.merchantVal.textContent = m || '選填';
+      r.merchantVal.classList.toggle('is-placeholder', !m);
+    }
+    if (r.paymentVal) {
+      r.paymentVal.textContent = state.sheetPayment || '';
+    }
   }
 
   function setEditorType(nextType) {
@@ -193,13 +315,106 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     renderEditorSheet();
   }
 
+  function collapseKeypadIfAmountEntered() {
+    if (!state.editorKeypadOpen) return false;
+    const val = calc.getValue();
+    if (val < 0) return false;
+    if (val === 0 && !calc.hasOperator()) return false;
+    if (calc.hasOperator()) {
+      calc.evaluate();
+      renderCalcAndBudgetHint();
+    }
+    setEditorKeypadOpen(false);
+    triggerHaptic('selection');
+    return true;
+  }
+
+  function setEditorKeypadOpen(open) {
+    const isOpen = Boolean(open);
+    state.editorKeypadOpen = isOpen;
+    const isEdit = Boolean(state.editingTx);
+    if (els.editSheetPanel?.classList) {
+      els.editSheetPanel.classList.toggle('is-keypad-collapsed', !isOpen);
+    }
+    if (els.calcKeypad) els.calcKeypad.hidden = !isOpen;
+    if (els.editorBottomBar) els.editorBottomBar.hidden = isOpen;
+    if (els.calcDisplay?.classList) {
+      els.calcDisplay.classList.toggle('is-clickable', !isOpen);
+    }
+    if (els.calcExpandHint) els.calcExpandHint.hidden = isOpen;
+    if (els.editSaveBtnTop) els.editSaveBtnTop.hidden = !isOpen;
+    if (els.editSaveMoreBtn) els.editSaveMoreBtn.hidden = isEdit || !isOpen;
+    if (els.editSaveBtnBottom) {
+      els.editSaveBtnBottom.textContent = isEdit ? '儲存變更' : '儲存記帳';
+    }
+    if (els.editSaveMoreBtnBottom) {
+      els.editSaveMoreBtnBottom.hidden = isEdit;
+    }
+  }
+
+  function renderSheetTagPicker() {
+    if (!els.sheetTagChips) return;
+    els.sheetTagChips.replaceChildren();
+    const catTags =
+      typeof store.getCategoryTags === 'function'
+        ? store.getCategoryTags(state.sheetCategory)
+        : [];
+    const commonTags =
+      typeof store.getCommonTags === 'function' ? store.getCommonTags() : [];
+    const selectedList = Array.isArray(state.sheetTags) ? state.sheetTags : [];
+    const selectedSet = new Set(selectedList);
+
+    const orderedItems = [];
+    const seen = new Set();
+    for (const tag of catTags) {
+      if (seen.has(tag)) continue;
+      seen.add(tag);
+      orderedItems.push({ tag, isCommon: false });
+    }
+    for (const tag of commonTags) {
+      if (seen.has(tag)) continue;
+      seen.add(tag);
+      orderedItems.push({ tag, isCommon: true });
+    }
+    for (const tag of selectedList) {
+      if (seen.has(tag)) continue;
+      seen.add(tag);
+      orderedItems.push({ tag, isCommon: false });
+    }
+
+    for (const item of orderedItems) {
+      const active = selectedSet.has(item.tag);
+      const cls = `sheet-tag-chip${item.isCommon ? ' is-common' : ''}${active ? ' is-active' : ''}`;
+      const btn = createEl('button', cls, item.tag);
+      btn.type = 'button';
+      btn.setAttribute('aria-pressed', String(active));
+      btn.addEventListener('click', () => {
+        state.sheetTags = toggleTagInList(state.sheetTags, item.tag);
+        state.sheetTagsTouched = true;
+        renderSheetTagPicker();
+        renderEditorRowSummaries();
+      });
+      els.sheetTagChips.appendChild(btn);
+    }
+
+    const addBtn = createEl('button', 'sheet-tag-chip sheet-tag-add-btn', '＋ 新增標籤');
+    addBtn.type = 'button';
+    addBtn.addEventListener('click', () => {
+      if (!els.sheetTagAddRow || !els.sheetTagAddInput) return;
+      els.sheetTagAddRow.hidden = false;
+      els.sheetTagAddInput.value = '';
+      els.sheetTagAddInput.focus({ preventScroll: true });
+    });
+    els.sheetTagChips.appendChild(addBtn);
+  }
+
   function renderEditorSheet() {
     const isEdit = Boolean(state.editingTx);
     els.editModalTitle.textContent = isEdit ? '編輯記帳紀錄' : '記一筆';
-    if (els.editSaveMoreBtn) els.editSaveMoreBtn.hidden = isEdit;
     if (els.editDuplicateBtn) els.editDuplicateBtn.hidden = !isEdit;
     els.editDeleteBtn.hidden = !isEdit;
     els.editRevertBtn.hidden = !(isEdit && state.editingTx?.op === QUEUE_OP.update);
+    setEditorKeypadOpen(state.editorKeypadOpen !== false);
 
     els.editTypeSeg.dataset.index = state.sheetType === TX_TYPE.income ? '1' : '0';
     for (const btn of els.editSegmentBtns) {
@@ -243,6 +458,7 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
         state.sheetCategoryByType[state.sheetType] = cat;
         state.sheetCategoryTouchedByType[state.sheetType] = true;
         renderEditorSheet();
+        setEditorExpandedRow('tags', { collapseKeypad: true });
       });
       els.sheetCatGrid.appendChild(btn);
     }
@@ -271,6 +487,7 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
         state.sheetPayment = method;
         state.sheetPaymentTouched = true;
         renderEditorSheet();
+        setEditorExpandedRow(null, { collapseKeypad: false });
       });
       els.sheetPaymentPills.appendChild(btn);
     }
@@ -307,8 +524,10 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
       if (els.sheetLedgerLabel) {
         els.sheetLedgerLabel.textContent = state.sheetLedger;
       }
-      els.sheetLedgerBtn.disabled = Boolean(isSingleLedger && !showQuickDate);
-      setSheetLedgerMenuOpen(showQuickDate || isSingleLedger ? false : state.sheetLedgerMenuOpen);
+      els.sheetLedgerBtn.disabled = Boolean(isSingleLedger);
+      if (isSingleLedger && state.editorExpandedRow === 'ledger') {
+        state.editorExpandedRow = null;
+      }
       els.sheetLedgerMenu.replaceChildren();
       for (const ledgerName of ledgersList) {
         const selected = ledgerName === state.sheetLedger;
@@ -324,7 +543,7 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
         }
         opt.addEventListener('click', () => {
           state.sheetLedger = ledgerName;
-          closeSheetLedgerMenu();
+          setEditorExpandedRow(null, { collapseKeypad: false });
           renderEditorSheet();
         });
         els.sheetLedgerMenu.appendChild(opt);
@@ -332,37 +551,17 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     }
 
     renderMerchantChips();
+    renderSheetTagPicker();
+    renderEditorRowSummaries();
+    syncAccordionUi();
     if (els.editDateLabel) {
       els.editDateLabel.textContent = formatDateDisplayLabel(state.sheetDate);
     }
     if (els.editNoteTrigger && els.editNotePreview) {
-      const tags = extractNoteTags(state.sheetNote);
       const cleanPreview = formatNotePreview(stripNoteTags(state.sheetNote));
-      if (cleanPreview) {
-        els.editNotePreview.hidden = false;
-        els.editNotePreview.textContent = cleanPreview;
-      } else if (tags.length > 0) {
-        els.editNotePreview.hidden = true;
-        els.editNotePreview.textContent = '';
-      } else {
-        els.editNotePreview.hidden = false;
-        els.editNotePreview.textContent = '備註（選填，點此輸入多行說明）';
-      }
-      els.editNoteTrigger.classList.toggle('is-placeholder', !cleanPreview && tags.length === 0);
-      if (els.editNoteTags) {
-        els.editNoteTags.replaceChildren();
-        if (tags.length === 0) {
-          els.editNoteTags.hidden = true;
-        } else {
-          els.editNoteTags.hidden = false;
-          for (const tag of tags.slice(0, 3)) {
-            els.editNoteTags.appendChild(createEl('span', 'tx-tag-chip', tag));
-          }
-          if (tags.length > 3) {
-            els.editNoteTags.appendChild(createEl('span', 'tx-tag-chip', `+${tags.length - 3}`));
-          }
-        }
-      }
+      els.editNotePreview.hidden = false;
+      els.editNotePreview.textContent = cleanPreview || '選填';
+      els.editNoteTrigger.classList.toggle('is-placeholder', !cleanPreview);
     }
 
     if (els.editSplitBtn) {
@@ -465,6 +664,7 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
       paymentMethod: state.sheetPayment,
       merchant: String(els.editMerchant?.value || '').trim(),
       note: String(state.sheetNote || '').trim(),
+      tags: parseTagsField(state.sheetTags),
       amount: calc.getValue(),
     };
   }
@@ -631,7 +831,8 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
 
   function openNoteModal() {
     if (!els.noteModal || !els.editNote) return;
-    closeSheetLedgerMenu();
+    setEditorExpandedRow(null, { collapseKeypad: false });
+    if (state.editorKeypadOpen) setEditorKeypadOpen(false);
     state.noteDraftOriginal = state.sheetNote;
     state.noteCalcSnapshot = calc.getSnapshot();
     els.editNote.value = state.sheetNote;
@@ -848,7 +1049,8 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
 
   function openDateModal() {
     if (!els.dateModal) return;
-    closeSheetLedgerMenu();
+    setEditorExpandedRow(null, { collapseKeypad: false });
+    if (state.editorKeypadOpen) setEditorKeypadOpen(false);
     state.calendarContext = 'editor';
     state.calendarMonth = resolveYearMonth(state.sheetDate);
     state.calendarViewMode = 'days';
@@ -881,9 +1083,14 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     }
   }
 
-  function presentEditorSheet(merchant, note) {
+  function presentEditorSheet(merchant, note, tags = [], { keypadOpen = true } = {}) {
     state.calendarMonth = resolveYearMonth(state.sheetDate);
     state.sheetNote = note;
+    state.sheetTags = parseTagsField(tags);
+    state.editorKeypadOpen = Boolean(keypadOpen);
+    state.editorExpandedRow = null;
+    if (els.sheetTagAddRow) els.sheetTagAddRow.hidden = true;
+    if (els.sheetTagAddInput) els.sheetTagAddInput.value = '';
     if (els.editMerchant) els.editMerchant.value = merchant;
     if (els.editNote) els.editNote.value = note;
     els.editError.hidden = true;
@@ -919,10 +1126,11 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
       : catalogs.paymentMethods[0] || PAYMENT_METHODS[0];
     state.sheetCategoryTouched = false;
     state.sheetPaymentTouched = false;
+    state.sheetTagsTouched = false;
     state.editorBudgetBase = null;
     state.sheetDate = resolveDefaultCreateDate(state.selectedMonth, formatLocalDate(new Date()));
     calc.clear();
-    presentEditorSheet('', '');
+    presentEditorSheet('', '', [], { keypadOpen: true });
   }
 
   function openQuickAddFromParams(params = {}) {
@@ -992,6 +1200,7 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     state.sheetPayment = paymentMethod;
     state.sheetCategoryTouched = Boolean(params.category);
     state.sheetPaymentTouched = Boolean(rawPay);
+    state.sheetTagsTouched = Array.isArray(params.tags) && params.tags.length > 0;
     state.editorBudgetBase = null;
     state.sheetDate = date;
     if (amount > 0) {
@@ -999,7 +1208,7 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     } else {
       calc.clear();
     }
-    presentEditorSheet(merchant, note);
+    presentEditorSheet(merchant, note, params.tags || [], { keypadOpen: true });
   }
 
   function openDuplicateSheet(tx) {
@@ -1026,10 +1235,11 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     state.sheetPayment = draft.paymentMethod;
     state.sheetCategoryTouched = true;
     state.sheetPaymentTouched = true;
+    state.sheetTagsTouched = true;
     state.editorBudgetBase = null;
     state.sheetDate = draft.date;
     calc.setValue(draft.amount, { replaceOnDigit: true });
-    presentEditorSheet(draft.merchant, draft.note);
+    presentEditorSheet(draft.merchant, draft.note, draft.tags || [], { keypadOpen: true });
     showToast('已複製為今日新紀錄');
   }
 
@@ -1058,10 +1268,13 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     state.sheetCategoryTouched = true;
     state.editCategoryExplicitlySelected = false;
     state.sheetPaymentTouched = true;
+    state.sheetTagsTouched = true;
     state.editorBudgetBase = null;
     state.sheetDate = tx.date || formatLocalDate(new Date());
     calc.setValue(tx.amount, { replaceOnDigit: true });
-    presentEditorSheet(tx.merchant || '', tx.note || '');
+    presentEditorSheet(tx.merchant || '', stripNoteTags(tx.note || ''), getTransactionTags(tx), {
+      keypadOpen: false,
+    });
   }
 
   function openRestoredDraftSheet(draft) {
@@ -1090,7 +1303,9 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     state.editorBudgetBase = null;
     state.sheetDate = draft.date;
     calc.restoreSnapshot(draft.calcSnapshot);
-    presentEditorSheet(draft.merchant, draft.note);
+    presentEditorSheet(draft.merchant, draft.note, draft.tags || [], {
+      keypadOpen: draft.keypadOpen !== false,
+    });
   }
 
   function closeEditSheet(opts = {}) {
@@ -1102,6 +1317,7 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     const currentNote = String(state.sheetNote || '');
     const currentExpr = calc.getExpression();
     const currentAmt = calc.getValue();
+    const currentTags = parseTagsField(state.sheetTags);
     const hasDirtyCreate =
       wasCreate &&
       hasUnsavedCreateDraft({
@@ -1109,7 +1325,12 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
         merchant: currentMerchant,
         note: currentNote,
         expression: currentExpr,
+        tags: currentTags,
       });
+    const prevTags = prevEditingTx ? getTransactionTags(prevEditingTx) : [];
+    const tagsChanged =
+      currentTags.length !== prevTags.length ||
+      currentTags.some((t, idx) => t !== prevTags[idx]);
     const hasDirtyEdit = Boolean(
       prevEditingTx &&
         isModalOpen &&
@@ -1119,7 +1340,8 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
           state.sheetPayment !== prevEditingTx.paymentMethod ||
           state.sheetDate !== (prevEditingTx.date || '') ||
           currentMerchant.trim() !== String(prevEditingTx.merchant || '').trim() ||
-          currentNote !== String(prevEditingTx.note || '') ||
+          currentNote !== stripNoteTags(String(prevEditingTx.note || '')) ||
+          tagsChanged ||
           currentAmt !== Math.round(Number(prevEditingTx.amount) || 0) ||
           Boolean(currentExpr)),
     );
@@ -1136,6 +1358,8 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
           date: state.sheetDate,
           merchant: currentMerchant,
           note: currentNote,
+          tags: currentTags,
+          keypadOpen: state.editorKeypadOpen !== false,
           calcSnapshot: calc.getSnapshot(),
         }
       : null;
@@ -1145,10 +1369,21 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     closeSheetLedgerMenu();
     state.editingTx = null;
     state.editingTemplateId = null;
-    els.editModal.hidden = true;
     els.editError.hidden = true;
-    if (els.settingsModal.hidden && (!els.searchModal || els.searchModal.hidden) && (!els.queueModal || els.queueModal.hidden)) {
-      setStageDepth(false);
+    els.editSheetPanel?.classList?.remove('is-native-kbd-open');
+    const shouldAnimate = Boolean(opts?.animate && !prefersReducedMotion() && els.editSheetPanel);
+    const finishHide = () => {
+      els.editSheetPanel?.classList?.remove('is-closing');
+      els.editModal.hidden = true;
+      if (els.settingsModal.hidden && (!els.searchModal || els.searchModal.hidden) && (!els.queueModal || els.queueModal.hidden)) {
+        setStageDepth(false);
+      }
+    };
+    if (shouldAnimate) {
+      els.editSheetPanel.classList.add('is-closing');
+      window.setTimeout(finishHide, 190);
+    } else {
+      finishHide();
     }
     if (draftSnapshot) {
       const toastMsg = draftSnapshot.editingTx ? '已放棄未儲存的修改' : '已關閉未儲存的草稿';
@@ -1156,8 +1391,172 @@ export function createEditorView({ store, calc, state, els, helpers, actions }) 
     }
   }
 
+  function bindEditorTagAndKeypadEvents({ onQuickSubmit = null } = {}) {
+    if (els.calcDisplay) {
+      const expandKeypadFromDisplay = () => {
+        if (state.editorKeypadOpen) return;
+        setEditorExpandedRow(null, { collapseKeypad: false });
+        setEditorKeypadOpen(true);
+        triggerHaptic('selection');
+      };
+      els.calcDisplay.addEventListener('click', expandKeypadFromDisplay);
+      els.calcDisplay.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          expandKeypadFromDisplay();
+        }
+      });
+    }
+
+    if (els.editReopenKeypadBtn) {
+      els.editReopenKeypadBtn.addEventListener('click', () => {
+        setEditorExpandedRow(null, { collapseKeypad: false });
+        setEditorKeypadOpen(true);
+        triggerHaptic('selection');
+      });
+    }
+
+    const r = getRowEls();
+    const rowToggleMap = [
+      ['category', r.catBtn],
+      ['tags', r.tagsBtn],
+      ['merchant', r.merchantBtn],
+      ['payment', r.paymentBtn],
+    ];
+    for (const [key, btn] of rowToggleMap) {
+      if (!btn) continue;
+      btn.addEventListener('click', () => {
+        const next = state.editorExpandedRow === key ? null : key;
+        setEditorExpandedRow(next, { collapseKeypad: Boolean(next) });
+        triggerHaptic('selection');
+      });
+    }
+
+    if (els.editMerchant) {
+      els.editMerchant.addEventListener('focus', () => {
+        els.editSheetPanel?.classList?.add('is-native-kbd-open');
+      });
+      els.editMerchant.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          els.editMerchant.blur();
+        }
+      });
+      els.editMerchant.addEventListener('blur', () => {
+        const restoreAfterNativeKbd = () => {
+          els.editSheetPanel?.classList?.remove('is-native-kbd-open');
+          if (els.editModal.hidden) return;
+          if (calc.getValue() > 0) {
+            setEditorKeypadOpen(false);
+          } else if (!state.editingTx) {
+            setEditorKeypadOpen(true);
+          }
+        };
+        if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+          window.requestAnimationFrame(restoreAfterNativeKbd);
+        } else {
+          restoreAfterNativeKbd();
+        }
+      });
+    }
+
+    if (els.calcSubmitBtn && typeof onQuickSubmit === 'function') {
+      let longPressTimer = null;
+      let suppressNextClick = false;
+      const clearTimer = () => {
+        if (longPressTimer !== null) {
+          window.clearTimeout(longPressTimer);
+          longPressTimer = null;
+        }
+        els.calcSubmitBtn.classList.remove('is-long-press');
+      };
+      els.calcSubmitBtn.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 && e.pointerType === 'mouse') return;
+        if (els.calcSubmitBtn.disabled) return;
+        suppressNextClick = false;
+        clearTimer();
+        longPressTimer = window.setTimeout(() => {
+          longPressTimer = null;
+          suppressNextClick = true;
+          els.calcSubmitBtn.classList.add('is-long-press');
+          triggerHaptic('medium');
+          onQuickSubmit();
+          window.setTimeout(() => {
+            els.calcSubmitBtn.classList.remove('is-long-press');
+          }, 160);
+        }, 420);
+      });
+      els.calcSubmitBtn.addEventListener('pointerup', clearTimer);
+      els.calcSubmitBtn.addEventListener('pointercancel', clearTimer);
+      els.calcSubmitBtn.addEventListener('pointerleave', clearTimer);
+      els.calcSubmitBtn.addEventListener(
+        'click',
+        (e) => {
+          if (suppressNextClick) {
+            suppressNextClick = false;
+            e.preventDefault();
+            e.stopPropagation();
+          }
+        },
+        true,
+      );
+    }
+
+    const handleInlineTagAdd = () => {
+      if (!els.sheetTagAddInput) return;
+      const clean = normalizeTagName(els.sheetTagAddInput.value);
+      if (!clean) {
+        els.sheetTagAddInput.focus();
+        return;
+      }
+      try {
+        store.addTag(state.sheetCategory, clean);
+      } catch {
+        // 若該分類已存在同名標籤，仍直接勾選套用
+      }
+      const cur = Array.isArray(state.sheetTags) ? state.sheetTags : [];
+      if (!cur.includes(clean)) {
+        state.sheetTags = [...cur, clean];
+      }
+      state.sheetTagsTouched = true;
+      els.sheetTagAddInput.value = '';
+      if (els.sheetTagAddRow) els.sheetTagAddRow.hidden = true;
+      renderSheetTagPicker();
+      renderEditorRowSummaries();
+      triggerHaptic('selection');
+      void runBackgroundSync();
+    };
+
+    if (els.sheetTagAddConfirm) {
+      els.sheetTagAddConfirm.addEventListener('click', handleInlineTagAdd);
+    }
+    if (els.sheetTagAddCancel) {
+      els.sheetTagAddCancel.addEventListener('click', () => {
+        if (els.sheetTagAddInput) els.sheetTagAddInput.value = '';
+        if (els.sheetTagAddRow) els.sheetTagAddRow.hidden = true;
+      });
+    }
+    if (els.sheetTagAddInput) {
+      els.sheetTagAddInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          handleInlineTagAdd();
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          els.sheetTagAddInput.value = '';
+          if (els.sheetTagAddRow) els.sheetTagAddRow.hidden = true;
+        }
+      });
+    }
+  }
+
   return {
     renderMerchantChips,
+    setEditorKeypadOpen,
+    setEditorExpandedRow,
+    renderEditorRowSummaries,
+    renderSheetTagPicker,
+    bindEditorTagAndKeypadEvents,
     setSheetLedgerMenuOpen,
     closeSheetLedgerMenu,
     setEditorType,

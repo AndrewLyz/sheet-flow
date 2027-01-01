@@ -22,6 +22,13 @@ import {
 export const GOOGLE_TOKEN_STORAGE_KEY = 'sheetflow_google_token_v1';
 const TOKEN_EXPIRY_BUFFER_MS = 30 * 1000;
 
+export function hasUsableAuthSession(auth, defaultWhenMissing = true) {
+  if (!auth) return defaultWhenMissing;
+  if (typeof auth.hasUsableSession === 'function') return Boolean(auth.hasUsableSession());
+  if (typeof auth.hasValidToken === 'function') return Boolean(auth.hasValidToken());
+  return defaultWhenMissing;
+}
+
 function getDefaultLocalStorage() {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
@@ -240,7 +247,7 @@ export function createGoogleAuth({
     return inflightRefresh;
   }
 
-  function requestViaCodeClient({ oauth2, clientId, proxyUrl, loginHint }) {
+  function requestViaCodeClient({ oauth2, clientId, proxyUrl, prompt = '', loginHint = '' }) {
     return new Promise((resolve) => {
       let settled = false;
       const done = (result) => {
@@ -250,11 +257,13 @@ export function createGoogleAuth({
       };
 
       try {
+        const selectAccount = prompt === 'select_account';
         const client = oauth2.initCodeClient({
           client_id: clientId,
           scope: GOOGLE_OAUTH_SCOPES.join(' '),
           ux_mode: 'popup',
-          ...(loginHint ? { hint: loginHint } : {}),
+          ...(selectAccount ? { select_account: true } : {}),
+          ...(!selectAccount && loginHint ? { hint: loginHint } : {}),
           callback: async (resp) => {
             if (!resp || resp.error) {
               const code = resp?.error || 'AUTH_FAILED';
@@ -389,7 +398,7 @@ export function createGoogleAuth({
 
     const proxyUrl = getAuthProxyUrl();
     if (proxyUrl && typeof oauth2.initCodeClient === 'function') {
-      return requestViaCodeClient({ oauth2, clientId, proxyUrl, loginHint });
+      return requestViaCodeClient({ oauth2, clientId, proxyUrl, prompt, loginHint });
     }
 
     if (typeof oauth2.initTokenClient !== 'function') {

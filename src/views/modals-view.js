@@ -17,9 +17,11 @@ import {
   formatTransactionsToCsv,
   buildInstallmentPayloads,
   computeSplitCalculation,
+  normalizeTagName,
+  parseTagsField,
 } from '../domain.js';
 import {
-  extractNoteTags,
+  getTransactionTags,
   extractSingleFilterTag,
   resolveDefaultSettleTargetTag,
   replaceNoteTag,
@@ -523,7 +525,7 @@ export function createModalsView({ store, syncEngine, calc, state, els, helpers,
 
   function openTagSettleModal({ sourceTag, transactions = [], source = 'analytics', truncated = false } = {}) {
     if (!els.tagSettleModal) return;
-    const cleanSource = extractSingleFilterTag(sourceTag);
+    const cleanSource = normalizeTagName(sourceTag);
     const rows = Array.isArray(transactions) ? transactions.filter(Boolean) : [];
     if (!cleanSource || rows.length === 0) return;
 
@@ -534,7 +536,7 @@ export function createModalsView({ store, syncEngine, calc, state, els, helpers,
       if (tx.type === TX_TYPE.income) totalIncome += amt;
       else totalExpense += amt;
     }
-    const defaultTarget = resolveDefaultSettleTargetTag(cleanSource);
+    const defaultTarget = normalizeTagName(resolveDefaultSettleTargetTag(cleanSource));
     const catalogs = store.getCatalogs();
     const defaultCat = catalogs.incomeCategories.includes('其他')
       ? '其他'
@@ -582,8 +584,7 @@ export function createModalsView({ store, syncEngine, calc, state, els, helpers,
       els.tagSettleIncomeAmount.value = totalExpense > 0 ? String(totalExpense) : '';
     }
     if (els.tagSettleIncomeNote) {
-      const baseNoteTag = defaultTarget || '';
-      els.tagSettleIncomeNote.value = `${cleanSource.slice(1)}結清（${rows.length} 筆）${baseNoteTag ? ` ${baseNoteTag}` : ''}`;
+      els.tagSettleIncomeNote.value = `${cleanSource}結清（${rows.length} 筆）`;
     }
     if (els.tagSettleError) {
       els.tagSettleError.hidden = true;
@@ -591,7 +592,7 @@ export function createModalsView({ store, syncEngine, calc, state, els, helpers,
     }
     if (els.tagSettleQuickChips) {
       for (const btn of els.tagSettleQuickChips.querySelectorAll('[data-settle-chip]')) {
-        btn.classList.toggle('is-active', btn.dataset.settleChip === defaultTarget);
+        btn.classList.toggle('is-active', normalizeTagName(btn.dataset.settleChip) === defaultTarget);
       }
     }
     renderTagSettleIncomeOptions();
@@ -604,10 +605,9 @@ export function createModalsView({ store, syncEngine, calc, state, els, helpers,
     if (!els.tagSettleModal) return;
     const syncQuickChipActive = () => {
       if (!els.tagSettleQuickChips || !els.tagSettleTargetInput) return;
-      const val = els.tagSettleTargetInput.value.trim();
-      const normalized = val ? `#${val.replace(/^#*/, '')}` : '';
+      const normalized = normalizeTagName(els.tagSettleTargetInput.value);
       for (const btn of els.tagSettleQuickChips.querySelectorAll('[data-settle-chip]')) {
-        btn.classList.toggle('is-active', btn.dataset.settleChip === normalized);
+        btn.classList.toggle('is-active', normalizeTagName(btn.dataset.settleChip) === normalized);
       }
     };
     const showSettleError = (msg) => {
@@ -624,13 +624,12 @@ export function createModalsView({ store, syncEngine, calc, state, els, helpers,
       els.tagSettleQuickChips.addEventListener('click', (e) => {
         const chip = e.target?.closest?.('[data-settle-chip]');
         if (!chip) return;
-        els.tagSettleTargetInput.value = chip.dataset.settleChip || '';
+        const cleanChip = normalizeTagName(chip.dataset.settleChip || '');
+        els.tagSettleTargetInput.value = cleanChip;
         syncQuickChipActive();
         showSettleError('');
         if (activeTagSettleCtx && els.tagSettleIncomeNote) {
-          const tVal = els.tagSettleTargetInput.value.trim();
-          const tNorm = tVal ? `#${tVal.replace(/^#*/, '')}` : '';
-          els.tagSettleIncomeNote.value = `${activeTagSettleCtx.sourceTag.slice(1)}結清（${activeTagSettleCtx.transactions.length} 筆）${tNorm ? ` ${tNorm}` : ''}`;
+          els.tagSettleIncomeNote.value = `${activeTagSettleCtx.sourceTag}結清（${activeTagSettleCtx.transactions.length} 筆）`;
         }
       });
     }
@@ -652,11 +651,12 @@ export function createModalsView({ store, syncEngine, calc, state, els, helpers,
       let normalizedTarget = '';
       if (rawTarget) {
         const stripped = rawTarget.replace(/^#*/, '');
-        normalizedTarget = extractSingleFilterTag(`#${stripped}`);
-        if (!normalizedTarget) {
+        const checked = extractSingleFilterTag(`#${stripped}`);
+        if (!checked) {
           showSettleError('目標標籤不可包含空白或標點符號');
           return;
         }
+        normalizedTarget = normalizeTagName(checked);
         if (normalizedTarget === sourceTag) {
           showSettleError('目標標籤不可與原標籤相同');
           return;
@@ -684,14 +684,26 @@ export function createModalsView({ store, syncEngine, calc, state, els, helpers,
           paymentMethod: incomePayment,
           merchant: '',
           note: String(els.tagSettleIncomeNote?.value || '').trim().slice(0, 200),
+          tags: normalizedTarget ? [normalizedTarget] : [],
           ledger: incomeLedger || state.activeLedger,
         };
       }
 
       const editEntries = [];
       for (const tx of transactions) {
-        const nextNote = replaceNoteTag(tx.note, sourceTag, normalizedTarget);
-        if (nextNote === String(tx.note || '')) continue;
+        const curAllTags = getTransactionTags(tx);
+        if (!curAllTags.includes(sourceTag)) continue;
+        const nextNote = replaceNoteTag(tx.note, `#${sourceTag}`, '');
+        const nextTags = parseTagsField(
+          curAllTags
+            .map((t) => (t === sourceTag ? normalizedTarget : t))
+            .filter(Boolean),
+        );
+        const prevTags = parseTagsField(tx.tags);
+        const tagsChanged =
+          nextTags.length !== prevTags.length ||
+          nextTags.some((t, i) => t !== prevTags[i]);
+        if (!tagsChanged && nextNote === String(tx.note || '')) continue;
         editEntries.push({
           id: tx.id,
           remoteTx: tx.syncStatus === SYNC_STATUS.synced ? tx : null,
@@ -703,6 +715,7 @@ export function createModalsView({ store, syncEngine, calc, state, els, helpers,
             paymentMethod: tx.paymentMethod,
             merchant: tx.merchant || '',
             note: nextNote,
+            tags: nextTags,
             ledger: tx.ledger || MASTER_LEDGER_NAME,
           },
         });
@@ -848,23 +861,26 @@ export function createModalsView({ store, syncEngine, calc, state, els, helpers,
         });
         calc.setValue(res.appliedAmount);
         const existingNote = String(state.sheetNote || '').trim();
-        const existingTags = extractNoteTags(existingNote);
         const parts = [];
         if (existingNote) parts.push(existingNote);
-        if (res.tagToAdd && !existingTags.includes(res.tagToAdd)) {
-          parts.push(res.tagToAdd);
-        }
         if (res.noteAddon && !existingNote.includes(res.noteAddon)) {
           parts.push(res.noteAddon);
         }
         state.sheetNote = parts.join(' ').trim().slice(0, 200);
+        if (res.tagToAdd) {
+          const cleanTag = normalizeTagName(res.tagToAdd);
+          const curTags = Array.isArray(state.sheetTags) ? state.sheetTags : [];
+          if (cleanTag && !curTags.includes(cleanTag)) {
+            state.sheetTags = [...curTags, cleanTag];
+          }
+        }
         closeSplitModal();
         renderCalcAndBudgetHint();
         renderEditorSheet();
         triggerHaptic('success');
         showToast(
           res.mode === 'proxy'
-            ? `已套用代墊 NT$ ${formatCurrency(res.appliedAmount)} 並標記 #代墊`
+            ? `已套用代墊 NT$ ${formatCurrency(res.appliedAmount)} 並加上「代墊」標籤`
             : `已套用 AA 自付 NT$ ${formatCurrency(res.appliedAmount)}`,
         );
       });

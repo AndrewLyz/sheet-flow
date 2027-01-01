@@ -12,9 +12,12 @@ import {
   shiftYearMonth,
   resolveBatchSelectionMeta,
   normalizeLedgerName,
+  normalizeTagName,
+  parseTagsField,
 } from '../domain.js';
-import { extractNoteTags, stripNoteTags, replaceNoteTag } from '../tags-and-templates.js';
+import { getTransactionTags, extractNoteTags, stripNoteTags, replaceNoteTag } from '../tags-and-templates.js';
 import { getTransactionSyncBadge, triggerHaptic } from '../gestures-and-motion.js';
+import { hasUsableAuthSession } from '../google-auth.js';
 import { bindSwipeRow, closeAllOpenSwipeRows } from './optics-and-gestures.js';
 
 const LEDGER_EYE_OPEN_SVG =
@@ -138,13 +141,7 @@ export function createLedgerView({ store, auth = null, state, els, helpers, acti
     }
 
     const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
-    const tokenValid = !auth
-      ? true
-      : typeof auth.hasUsableSession === 'function'
-      ? auth.hasUsableSession()
-      : typeof auth.hasValidToken === 'function'
-      ? auth.hasValidToken()
-      : true;
+    const tokenValid = hasUsableAuthSession(auth, true);
     if (!store.hasValidConfig()) {
       els.recordsStatusBanner.hidden = false;
       els.recordsStatusBanner.appendChild(
@@ -219,7 +216,8 @@ export function createLedgerView({ store, auth = null, state, els, helpers, acti
       return list.filter((tx) => tx.type === filter.value);
     }
     if (filter.kind === 'tag') {
-      return list.filter((tx) => extractNoteTags(tx?.note).includes(filter.value));
+      const targetTag = normalizeTagName(filter.value);
+      return list.filter((tx) => getTransactionTags(tx).includes(targetTag));
     }
     if (filter.kind === 'payment') {
       return list.filter((tx) => String(tx?.paymentMethod || '') === filter.value);
@@ -232,7 +230,7 @@ export function createLedgerView({ store, auth = null, state, els, helpers, acti
     const tagCounts = new Map();
     const payCounts = new Map();
     for (const tx of list) {
-      for (const tag of extractNoteTags(tx?.note)) {
+      for (const tag of getTransactionTags(tx)) {
         tagCounts.set(tag, (tagCounts.get(tag) || 0) + 1);
       }
       const pm = String(tx?.paymentMethod || '').trim();
@@ -240,12 +238,12 @@ export function createLedgerView({ store, auth = null, state, els, helpers, acti
         payCounts.set(pm, (payCounts.get(pm) || 0) + 1);
       }
     }
-    const untaggedCount = tagCounts.get('#待分類') || 0;
+    const untaggedCount = tagCounts.get('待分類') || 0;
     const options = [{ label: '全部', filter: null }];
     if (untaggedCount > 0) {
       options.push({
-        label: `#待分類 (${untaggedCount})`,
-        filter: { kind: 'tag', value: '#待分類' },
+        label: `待分類 (${untaggedCount})`,
+        filter: { kind: 'tag', value: '待分類' },
         isTriage: true,
       });
     }
@@ -254,7 +252,7 @@ export function createLedgerView({ store, auth = null, state, els, helpers, acti
       { label: '收入', filter: { kind: 'type', value: TX_TYPE.income } },
     );
     const topTags = Array.from(tagCounts.entries())
-      .filter(([tag]) => tag !== '#待分類')
+      .filter(([tag]) => tag !== '待分類')
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-Hant'))
       .slice(0, 3);
     for (const [tag] of topTags) {
@@ -575,7 +573,12 @@ export function createLedgerView({ store, auth = null, state, els, helpers, acti
 
         const isBatchRow = enableBatchSelect && state.batchMode;
         const isBatchSelected = isBatchRow && state.batchSelectedIds.has(tx.id);
-        const fg = createEl('div', `tx-row-fg${isBatchSelected ? ' is-batch-selected' : ''}`);
+        const isJustAdded = Boolean(state.lastAddedTxId && tx.id === state.lastAddedTxId);
+        if (isJustAdded) state.lastAddedTxId = null;
+        const fg = createEl(
+          'div',
+          `tx-row-fg${isBatchSelected ? ' is-batch-selected' : ''}${isJustAdded ? ' is-just-added' : ''}`,
+        );
         if (isBatchRow) {
           const check = createEl('span', `tx-batch-check${isBatchSelected ? ' is-checked' : ''}`);
           check.setAttribute('aria-hidden', 'true');
@@ -600,19 +603,17 @@ export function createLedgerView({ store, auth = null, state, els, helpers, acti
           titleLine.appendChild(createEl('span', 'tx-ledger-chip', tx.ledger));
         }
         main.appendChild(titleLine);
-        if (tx.note) {
-          const cleanNote = stripNoteTags(tx.note);
-          const tags = extractNoteTags(tx.note);
-          if (cleanNote) {
-            main.appendChild(createEl('span', 'tx-note', cleanNote));
+        const cleanNote = tx.note ? stripNoteTags(tx.note) : '';
+        const tags = getTransactionTags(tx);
+        if (cleanNote) {
+          main.appendChild(createEl('span', 'tx-note', cleanNote));
+        }
+        if (tags.length > 0) {
+          const tagRow = createEl('div', 'tx-tag-row');
+          for (const tag of tags.slice(0, 4)) {
+            tagRow.appendChild(createEl('span', 'tx-tag-chip', tag));
           }
-          if (tags.length > 0) {
-            const tagRow = createEl('div', 'tx-tag-row');
-            for (const tag of tags.slice(0, 4)) {
-              tagRow.appendChild(createEl('span', 'tx-tag-chip', tag));
-            }
-            main.appendChild(tagRow);
-          }
+          main.appendChild(tagRow);
         }
         fg.appendChild(main);
 
@@ -859,9 +860,18 @@ export function createLedgerView({ store, auth = null, state, els, helpers, acti
         let cleanedUntaggedCount = 0;
         const editEntries = meta.items.map((tx) => {
           let nextNote = tx.note || '';
-          if (kind === 'category' && extractNoteTags(nextNote).includes('#待分類')) {
-            nextNote = replaceNoteTag(nextNote, '#待分類', '');
-            cleanedUntaggedCount += 1;
+          let nextTags = parseTagsField(tx.tags);
+          let removedUntagged = false;
+          if (kind === 'category') {
+            if (nextTags.includes('待分類')) {
+              nextTags = nextTags.filter((t) => t !== '待分類');
+              removedUntagged = true;
+            }
+            if (extractNoteTags(nextNote).includes('#待分類')) {
+              nextNote = replaceNoteTag(nextNote, '#待分類', '');
+              removedUntagged = true;
+            }
+            if (removedUntagged) cleanedUntaggedCount += 1;
           }
           return {
             id: tx.id,
@@ -874,6 +884,7 @@ export function createLedgerView({ store, auth = null, state, els, helpers, acti
               amount: tx.amount,
               paymentMethod: tx.paymentMethod,
               note: nextNote,
+              tags: nextTags,
               ledger:
                 kind === 'ledger'
                   ? targetVal
@@ -890,7 +901,7 @@ export function createLedgerView({ store, auth = null, state, els, helpers, acti
         showToast(
           kind === 'category'
             ? cleanedUntaggedCount > 0
-              ? `已將 ${meta.count} 筆分類改為「${targetVal}」並移除 #待分類`
+              ? `已將 ${meta.count} 筆分類改為「${targetVal}」並移除「待分類」`
               : `已將 ${meta.count} 筆分類改為「${targetVal}」`
             : `已將 ${meta.count} 筆移至「${targetVal}」`,
         );

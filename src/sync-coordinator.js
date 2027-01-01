@@ -4,6 +4,7 @@
 
 import { SYNC_STATUS } from './domain.js';
 import { normalizeCustomDateRange } from './analytics.js';
+import { hasUsableAuthSession } from './google-auth.js';
 
 export function createSyncCoordinator({ store, syncEngine, auth = null, state, els, helpers, actions }) {
   const { computeBackoffDelayMs } = helpers;
@@ -68,10 +69,7 @@ export function createSyncCoordinator({ store, syncEngine, auth = null, state, e
   }
 
   function hasValidAuthToken() {
-    if (!auth) return true;
-    if (typeof auth.hasUsableSession === 'function') return auth.hasUsableSession();
-    if (typeof auth.hasValidToken === 'function') return auth.hasValidToken();
-    return true;
+    return hasUsableAuthSession(auth, true);
   }
 
   function applyAuthAndSheetFlags(res) {

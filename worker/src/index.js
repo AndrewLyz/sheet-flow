@@ -114,8 +114,9 @@ export async function handleAuthProxyRequest(request, env = {}, fetchImpl = (...
   const url = new URL(request.url);
   const origin = (request.headers.get('Origin') || '').trim().replace(/\/+$/g, '');
   const allowedOrigins = parseAllowedOrigins(env);
+  const isAuthRoute = url.pathname.startsWith('/auth/');
 
-  if (origin && !allowedOrigins.has(origin)) {
+  if ((origin && !allowedOrigins.has(origin)) || (isAuthRoute && !origin)) {
     return jsonResponse({ ok: false, error: 'ORIGIN_NOT_ALLOWED', message: '不允許的來源網址' }, 403, '');
   }
 
@@ -222,7 +223,7 @@ export async function handleAuthProxyRequest(request, env = {}, fetchImpl = (...
     const tokenData = await tokenRes.json().catch(() => ({}));
 
     if (!tokenRes.ok || !tokenData.access_token) {
-      const isInvalidGrant = tokenData.error === 'invalid_grant' || tokenRes.status === 400;
+      const isInvalidGrant = tokenData.error === 'invalid_grant';
       return jsonResponse(
         {
           ok: false,

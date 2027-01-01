@@ -3351,6 +3351,7 @@ test('Slice AV: buildDuplicateDraft and iOS circular swipe reveal rubber-band ma
     paymentMethod: '信用卡',
     merchant: '星巴克',
     note: '大杯那堤',
+    tags: [],
     amount: 155,
   });
 
@@ -3477,11 +3478,13 @@ test('Slice AX: store.getLatestMerchantDefaults resolves latest category and pay
   assert.deepEqual(store.getLatestMerchantDefaults('全聯', { type: '支出' }), {
     category: '居住日用',
     paymentMethod: '信用卡',
+    tags: [],
     type: '支出',
   });
   assert.deepEqual(store.getLatestMerchantDefaults('全聯', { type: '收入' }), {
     category: '獎金',
     paymentMethod: '數位扣款',
+    tags: [],
     type: '收入',
   });
   assert.equal(store.getLatestMerchantDefaults('不存在的店', { type: '支出' }), null);
@@ -3629,16 +3632,16 @@ test('Slice BC: #tag extraction, toggle, cross-category summary, and analytics t
   ];
   const summary = collectNoteTagsSummary(txs);
   assert.equal(summary.length, 3);
-  assert.equal(summary[0].tag, '#日本旅遊');
+  assert.equal(summary[0].tag, '日本旅遊');
   assert.equal(summary[0].count, 2);
   assert.equal(summary[0].totalExpense, 2000);
-  assert.equal(summary[1].tag, '#公司報帳');
+  assert.equal(summary[1].tag, '公司報帳');
   assert.equal(summary[1].totalExpense, 500);
   assert.equal(summary[1].totalIncome, 500);
 
   const filtered = filterAnalyticsTransactions(txs, {
     txType: '支出',
-    selectedTag: '#日本旅遊',
+    selectedTag: '日本旅遊',
   });
   assert.equal(filtered.length, 2);
 
@@ -3651,7 +3654,7 @@ test('Slice BC: #tag extraction, toggle, cross-category summary, and analytics t
     todayIso: '2026-12-21',
   });
   assert.ok(Array.isArray(model.tagSummary));
-  assert.equal(model.tagSummary[0].tag, '#日本旅遊');
+  assert.equal(model.tagSummary[0].tag, '日本旅遊');
   assert.equal(model.tagSummary[0].total, 2000);
   assert.equal(model.tagSummary[0].percentage, 80);
 });
@@ -5687,8 +5690,8 @@ test('v0.15.9.0 (P3): >24-month applyRemoteYear overflows into session memory ca
   assert.equal(rangeView.transactions.length, 4);
   assert.equal(store.getYearView('2023', MASTER_LEDGER_NAME).totalExpense, 300);
 
-  // Summary index reflects session-cached month tag
-  assert.ok(store.getAllNoteTagsSummary().some((t) => t.tag === '#舊標籤'));
+  // Summary index reflects session-cached month tag (normalized pure tag name)
+  assert.ok(store.getAllNoteTagsSummary().some((t) => t.tag === '舊標籤'));
 
   // Cascade rename updates session-cached row and invalidates summary index
   store.renameCatalogItem('expenseCategories', '飲食', '餐飲');
@@ -5706,7 +5709,7 @@ test('v0.15.9.0 (P3): >24-month applyRemoteYear overflows into session memory ca
     ledger: MASTER_LEDGER_NAME,
   });
   assert.equal(edited.amount, 350);
-  assert.ok(store.getAllNoteTagsSummary().some((t) => t.tag === '#新標籤'));
+  assert.ok(store.getAllNoteTagsSummary().some((t) => t.tag === '新標籤'));
   assert.equal(store.getAllNoteTagsSummary().some((t) => t.tag === '#舊標籤'), false);
 
   const delRes = store.queueDeleteTransaction('tx_2023');
@@ -6797,12 +6800,12 @@ test('v0.16.4.0 (P4+P5+F3+U4): periodView cache, invalidateMemoryCache, syncPend
   assert.equal(allRows.length, 2);
   assert.equal(filterBarEl.hidden, false);
   const chipLabels = filterBarEl.children.map((c) => c.textContent);
-  assert.deepEqual(chipLabels.slice(0, 4), ['全部', '#待分類 (1)', '支出', '收入']);
+  assert.deepEqual(chipLabels.slice(0, 4), ['全部', '待分類 (1)', '支出', '收入']);
 
-  // Click pinned #待分類 (1) chip
+  // Click pinned 待分類 (1) chip
   filterBarEl.children[1].click();
   assert.equal(renderAllCalls, 1);
-  assert.deepEqual(fState.ledgerQuickFilter, { kind: 'tag', value: '#待分類' });
+  assert.deepEqual(fState.ledgerQuickFilter, { kind: 'tag', value: '待分類' });
   const taggedRows = ledgerView.renderQuickFilterBar(monthView);
   assert.equal(taggedRows.length, 1);
   ledgerView.updateRecordsCountLabel(monthView, taggedRows);
@@ -7217,11 +7220,11 @@ test('v0.16.7.0 (P1+U1+V1+U2+F1+F2): persistent lastSeenTxVer with cache guard, 
   const mv = store2.getMonthView('2026-12', MASTER_LEDGER_NAME);
   ledgerView.renderQuickFilterBar(mv);
   assert.equal(filterStatusEl.hidden, true);
-  assert.equal(filterBarEl.children[1].textContent, '#待分類 (1)');
+  assert.equal(filterBarEl.children[1].textContent, '待分類 (1)');
   assert.ok(filterBarEl.children[1].className.includes('is-triage'));
-  // #待分類 should not be duplicated in topTags
+  // 待分類 should not be duplicated in topTags
   assert.equal(
-    filterBarEl.children.filter((c) => c.textContent.includes('#待分類')).length,
+    filterBarEl.children.filter((c) => c.textContent.includes('待分類')).length,
     1,
   );
 
@@ -7235,7 +7238,7 @@ test('v0.16.7.0 (P1+U1+V1+U2+F1+F2): persistent lastSeenTxVer with cache guard, 
   assert.equal(actionBtns[0].textContent, '匯出 CSV');
   assert.equal(actionBtns[1].textContent, '清除');
   actionBtns[0].click();
-  assert.equal(exportedPayload.filenameBase, '2026-12-#待分類');
+  assert.equal(exportedPayload.filenameBase, '2026-12-待分類');
   assert.equal(exportedPayload.transactions.length, 1);
   actionBtns[1].click();
   assert.equal(fState.ledgerQuickFilter, null);

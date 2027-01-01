@@ -453,7 +453,7 @@ test('worker auth proxy: AES-256-GCM round-trip, CORS allowlist, /auth/exchange,
     ALLOWED_ORIGINS: 'https://andrewlyz.github.io',
   };
 
-  // Disallowed origin gets 403
+  // Disallowed origin gets 403; missing Origin on /auth/* gets 403; GET /health without Origin gets 200
   const blockedRes = await handleAuthProxyRequest(
     new Request('https://proxy.example/health', {
       method: 'GET',
@@ -462,6 +462,22 @@ test('worker auth proxy: AES-256-GCM round-trip, CORS allowlist, /auth/exchange,
     env,
   );
   assert.equal(blockedRes.status, 403);
+
+  const missingOriginAuthRes = await handleAuthProxyRequest(
+    new Request('https://proxy.example/auth/refresh', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refreshBlob: blob }),
+    }),
+    env,
+  );
+  assert.equal(missingOriginAuthRes.status, 403);
+
+  const healthNoOriginRes = await handleAuthProxyRequest(
+    new Request('https://proxy.example/health', { method: 'GET' }),
+    env,
+  );
+  assert.equal(healthNoOriginRes.status, 200);
 
   // /auth/exchange returns accessToken + encrypted refreshBlob
   const exRes = await handleAuthProxyRequest(
@@ -509,7 +525,7 @@ test('worker auth proxy: AES-256-GCM round-trip, CORS allowlist, /auth/exchange,
   const refBody = await refRes.json();
   assert.equal(refBody.accessToken, 'ya29.fresh-2');
 
-  // /auth/refresh maps Google invalid_grant to 401 INVALID_GRANT
+  // /auth/refresh maps Google invalid_grant to 401 INVALID_GRANT, but non-invalid_grant 400 stays 502 (does NOT wipe refreshBlob)
   const invalidRes = await handleAuthProxyRequest(
     new Request('https://proxy.example/auth/refresh', {
       method: 'POST',
@@ -524,6 +540,21 @@ test('worker auth proxy: AES-256-GCM round-trip, CORS allowlist, /auth/exchange,
   );
   assert.equal(invalidRes.status, 401);
   assert.equal((await invalidRes.json()).error, 'INVALID_GRANT');
+
+  const nonInvalidGrant400 = await handleAuthProxyRequest(
+    new Request('https://proxy.example/auth/refresh', {
+      method: 'POST',
+      headers: {
+        Origin: 'https://andrewlyz.github.io',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ refreshBlob: exBody.refreshBlob }),
+    }),
+    env,
+    async () => makeJsonResponse(400, { error: 'invalid_request' }),
+  );
+  assert.equal(nonInvalidGrant400.status, 502);
+  assert.equal((await nonInvalidGrant400.json()).error, 'invalid_request');
 });
 
 test('google-auth & sheets-client: initCodeClient stores refreshBlob in localStorage and transparently refreshes on 401', async () => {
@@ -602,4 +633,43 @@ test('google-auth & sheets-client: initCodeClient stores refreshBlob in localSto
   assert.equal(expiredRes.needsReauth, true);
   assert.equal(auth.hasUsableSession(), false);
   assert.equal(auth.getAuthState(), 'expired');
+
+  // Re-auth / switch-account passes select_account: true to initCodeClient and omits hint
+  let capturedCodeClientConfig = null;
+  const switchAuth = createGoogleAuth({
+    store,
+    storageImpl: localStorage,
+    clock: () => now,
+    fetchImpl: async (url) => {
+      if (String(url).endsWith('/auth/exchange')) {
+        return makeJsonResponse(200, {
+          ok: true,
+          accessToken: 'tok-switched',
+          expiresIn: 3600,
+          scope: 'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.file',
+          refreshBlob: 'sf1.iv2.cipher2',
+        });
+      }
+      return makeJsonResponse(200, { email: 'other@example.com' });
+    },
+    getGisOAuth2: () => ({
+      initCodeClient: (cfg) => {
+        capturedCodeClientConfig = cfg;
+        return {
+          requestCode: () =>
+            cfg.callback({
+              code: 'code-switch',
+              scope: 'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.file',
+            }),
+        };
+      },
+    }),
+  });
+  const switchRes = await switchAuth.requestAccessToken({
+    prompt: 'select_account',
+    loginHint: 'old@example.com',
+  });
+  assert.equal(switchRes.ok, true);
+  assert.equal(capturedCodeClientConfig.select_account, true);
+  assert.equal('hint' in capturedCodeClientConfig, false);
 });

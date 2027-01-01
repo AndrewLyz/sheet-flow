@@ -2,8 +2,8 @@
  * SheetFlow — 視圖層：全域搜尋（本機即時篩選 + 雲端合併與跳轉月份）
  */
 
-import { TX_TYPE, MASTER_LEDGER_NAME } from '../domain.js';
-import { extractSingleFilterTag } from '../tags-and-templates.js';
+import { TX_TYPE, MASTER_LEDGER_NAME, normalizeTagName } from '../domain.js';
+import { extractSingleFilterTag, getTransactionTags } from '../tags-and-templates.js';
 
 export function createSearchView({ store, syncEngine, state, els, helpers, actions }) {
   const {
@@ -231,7 +231,15 @@ export function createSearchView({ store, syncEngine, state, els, helpers, actio
     if (els.searchSummaryActions) {
       els.searchSummaryActions.replaceChildren();
       const hasRows = result.transactions.length > 0;
-      const singleTag = extractSingleFilterTag(trimmed);
+      const explicitHashTag = extractSingleFilterTag(trimmed);
+      const normalizedQueryTag = normalizeTagName(trimmed);
+      const singleTag = explicitHashTag
+        ? normalizeTagName(explicitHashTag)
+        : normalizedQueryTag &&
+            !/\s/.test(trimmed) &&
+            result.transactions.every((tx) => getTransactionTags(tx).includes(normalizedQueryTag))
+          ? normalizedQueryTag
+          : '';
       const canSettle = Boolean(hasRows && singleTag && typeof onOpenTagSettle === 'function');
       const canCopy = Boolean(hasRows && typeof onCopyFilteredList === 'function');
       const canCsv = Boolean(hasRows && typeof onExportFilteredCsv === 'function');

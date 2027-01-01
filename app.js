@@ -162,6 +162,8 @@ import {
   matchesTransactionSearch,
   filterAndSummarizeSearchTransactions,
   normalizeLedgerName,
+  normalizeTagName,
+  parseTagsField,
   MAX_REMOTE_CACHE_MONTHS,
   pruneRemoteCache,
 } from './src/domain.js';
@@ -222,6 +224,8 @@ export {
   matchesTransactionSearch,
   filterAndSummarizeSearchTransactions,
   normalizeLedgerName,
+  normalizeTagName,
+  parseTagsField,
   MAX_REMOTE_CACHE_MONTHS,
   pruneRemoteCache,
   createLedgerStore,
@@ -661,6 +665,10 @@ function initBrowserApp() {
     editorBudgetBase: null,
     sheetDate: formatLocalDate(new Date()),
     sheetNote: '',
+    sheetTags: [],
+    editorKeypadOpen: true,
+    editorExpandedRow: null,
+    lastAddedTxId: null,
     noteDraftOriginal: '',
     noteCalcSnapshot: null,
     searchQuery: '',
@@ -735,8 +743,6 @@ function initBrowserApp() {
     searchQuickChips: document.getElementById('search-quick-chips'),
     searchTagSection: document.getElementById('search-tag-section'),
     searchTagChips: document.getElementById('search-tag-chips'),
-    noteTagSection: document.getElementById('note-tag-section'),
-    noteTagChips: document.getElementById('note-tag-chips'),
     analyticsTagsCard: document.getElementById('analytics-tags-card'),
     analyticsTagsList: document.getElementById('analytics-tags-list'),
     searchResultsScroll: document.getElementById('search-results-scroll'),
@@ -862,13 +868,22 @@ function initBrowserApp() {
     editTypeSeg: document.getElementById('edit-type-seg'),
     editSegmentBtns: Array.from(document.querySelectorAll('.edit-segment-btn')),
     editSaveMoreBtn: document.getElementById('edit-save-more-btn'),
+    editSaveBtnTop: document.getElementById('edit-save-btn-top'),
     editDuplicateBtn: document.getElementById('edit-duplicate-btn'),
     editRevertBtn: document.getElementById('edit-revert-btn'),
     editDeleteBtn: document.getElementById('edit-delete-btn'),
     editForm: document.getElementById('edit-form'),
+    calcDisplay: document.getElementById('calc-display'),
+    calcExpandHint: document.getElementById('calc-expand-hint'),
     calcExpr: document.getElementById('calc-expr'),
     calcValue: document.getElementById('calc-value'),
     sheetCatGrid: document.getElementById('sheet-cat-grid'),
+    sheetTagSection: document.getElementById('sheet-tag-section'),
+    sheetTagChips: document.getElementById('sheet-tag-chips'),
+    sheetTagAddRow: document.getElementById('sheet-tag-add-row'),
+    sheetTagAddInput: document.getElementById('sheet-tag-add-input'),
+    sheetTagAddConfirm: document.getElementById('sheet-tag-add-confirm'),
+    sheetTagAddCancel: document.getElementById('sheet-tag-add-cancel'),
     sheetPaymentPills: document.getElementById('sheet-payment-pills'),
     sheetLedgerDropdown: document.getElementById('sheet-ledger-dropdown'),
     sheetLedgerBtn: document.getElementById('sheet-ledger-btn'),
@@ -881,7 +896,6 @@ function initBrowserApp() {
     editDateLabel: document.getElementById('edit-date-label'),
     editNoteTrigger: document.getElementById('edit-note-trigger'),
     editNotePreview: document.getElementById('edit-note-preview'),
-    editNoteTags: document.getElementById('edit-note-tags'),
     noteModal: document.getElementById('note-modal'),
     noteCancelBtn: document.getElementById('note-cancel-btn'),
     noteDoneBtn: document.getElementById('note-done-btn'),
@@ -913,6 +927,10 @@ function initBrowserApp() {
     calcKeypad: document.getElementById('calc-keypad'),
     calcTripleZeroBtn: document.getElementById('calc-triple-zero-btn'),
     calcSubmitBtn: document.getElementById('calc-submit-btn'),
+    editorBottomBar: document.getElementById('editor-bottom-bar'),
+    editReopenKeypadBtn: document.getElementById('edit-reopen-keypad-btn'),
+    editSaveBtnBottom: document.getElementById('edit-save-btn-bottom'),
+    editSaveMoreBtnBottom: document.getElementById('edit-save-more-btn-bottom'),
     settingsModal: document.getElementById('settings-modal'),
     settingsSheetPanel: document.getElementById('settings-sheet-panel'),
     settingsSheetGrab: document.getElementById('settings-sheet-grab'),
@@ -2126,6 +2144,8 @@ function initBrowserApp() {
     },
   });
   const renderMerchantChips = () => editorView.renderMerchantChips();
+  const setEditorKeypadOpen = (...args) => editorView.setEditorKeypadOpen(...args);
+  const renderSheetTagPicker = () => editorView.renderSheetTagPicker();
   const setSheetLedgerMenuOpen = (...args) => editorView.setSheetLedgerMenuOpen(...args);
   const closeSheetLedgerMenu = () => editorView.closeSheetLedgerMenu();
   const setEditorType = (...args) => editorView.setEditorType(...args);
@@ -2959,8 +2979,8 @@ function initBrowserApp() {
       openSettingsSheet(0);
       return;
     }
-    if (!googleAuth.hasUsableSession()) {
-      void handleConnectGoogle({ prompt: '' });
+    if (state.needsReauth || !googleAuth.hasUsableSession()) {
+      void handleConnectGoogle({ prompt: 'consent', forceAuth: true });
       return;
     }
     const unsyncedCount = store.getQueue().length + store.getPendingRenames().length;
@@ -2992,6 +3012,7 @@ function initBrowserApp() {
     els.editMerchant.addEventListener('input', () => {
       els.editError.hidden = true;
       renderMerchantChips();
+      editorView.renderEditorRowSummaries();
       syncTemplateStarUi();
     });
   }
@@ -3107,7 +3128,24 @@ function initBrowserApp() {
 
   els.calcKeypad.addEventListener('click', (e) => {
     const btn = e.target.closest('.k-btn');
-    if (!btn || btn.type === 'submit') return;
+    if (!btn) return;
+    if (btn.dataset.action === 'confirm-amount') {
+      if (calc.getValue() < 0) {
+        els.editError.hidden = false;
+        els.editError.textContent = '金額不可為負數，請檢查算式';
+        triggerHaptic('warning');
+        triggerTransientClass(els.calcValue, 'is-pop', 180);
+        return;
+      }
+      if (calc.hasOperator()) {
+        calc.evaluate();
+        renderCalcAndBudgetHint();
+      }
+      els.editError.hidden = true;
+      setEditorKeypadOpen(false);
+      triggerHaptic('selection');
+      return;
+    }
     if (btn.dataset.adaptiveMode === 'decimal') {
       calc.pressDecimal();
     } else if (btn.dataset.k !== undefined) {
@@ -3123,6 +3161,10 @@ function initBrowserApp() {
     }
     els.editError.hidden = true;
     renderCalcAndBudgetHint();
+  });
+
+  editorView.bindEditorTagAndKeypadEvents({
+    onQuickSubmit: () => void submitEditorTransaction({ keepOpen: false }),
   });
 
   let isSubmittingEditor = false;
@@ -3151,6 +3193,7 @@ function initBrowserApp() {
       amount,
       paymentMethod: state.sheetPayment,
       note: state.sheetNote,
+      tags: parseTagsField(state.sheetTags),
       ledger: state.sheetLedger,
     };
 
@@ -3203,17 +3246,20 @@ function initBrowserApp() {
       const amtText = formatTxRawAmount(payload.type, amount);
       if (state.editingTx) {
         let removedUntagged = false;
-        if (
-          state.editCategoryExplicitlySelected &&
-          extractNoteTags(payload.note).includes('#待分類')
-        ) {
-          payload.note = replaceNoteTag(payload.note, '#待分類', '');
-          removedUntagged = true;
+        if (state.editCategoryExplicitlySelected) {
+          if (Array.isArray(payload.tags) && payload.tags.includes('待分類')) {
+            payload.tags = payload.tags.filter((t) => t !== '待分類');
+            removedUntagged = true;
+          }
+          if (extractNoteTags(payload.note).includes('#待分類')) {
+            payload.note = replaceNoteTag(payload.note, '#待分類', '');
+            removedUntagged = true;
+          }
         }
         store.queueEditTransaction(state.editingTx.id, payload);
         triggerHaptic('success');
         const nextMonth = String(payload.date || '').slice(0, 7);
-        const untaggedSuffix = removedUntagged ? '並移除 #待分類' : '';
+        const untaggedSuffix = removedUntagged ? '並移除「待分類」' : '';
         if (nextMonth && nextMonth !== state.selectedMonth) {
           showToast(
             `已更新「${displayLabel} · ${amtText}」${untaggedSuffix}，並移至 ${formatMonthPillLabel(nextMonth)}`,
@@ -3222,7 +3268,8 @@ function initBrowserApp() {
           showToast(`已更新「${displayLabel} · ${amtText}」${untaggedSuffix}`);
         }
       } else {
-        store.addTransaction(payload);
+        const created = store.addTransaction(payload);
+        state.lastAddedTxId = created.id;
         store.setLastPaymentMethod(state.sheetPayment);
         state.selectedMonth = payload.date.slice(0, 7);
         const targetPrefix =
@@ -3239,9 +3286,13 @@ function initBrowserApp() {
     }
 
     if (canKeepOpen) {
+      const savedAmtLabel = formatTxRawAmount(payload.type, amount);
       calc.clear();
       if (els.editMerchant) els.editMerchant.value = '';
       state.sheetNote = '';
+      state.sheetTags = [];
+      state.sheetTagsTouched = false;
+      state.editorKeypadOpen = true;
       if (els.editNote) els.editNote.value = '';
       state.sheetCategoryTouched = false;
       state.sheetPaymentTouched = false;
@@ -3257,11 +3308,25 @@ function initBrowserApp() {
       els.editError.hidden = true;
       renderAll();
       renderEditorSheet();
+      if (els.calcExpr) {
+        els.calcExpr.textContent = `✓ 已存 ${savedAmtLabel}`;
+        triggerTransientClass(els.calcExpr, 'is-saved-flash', 1400);
+      }
       void runBackgroundSync();
       return;
     }
 
-    closeEditSheet({ preserveDraft: false });
+    const saveBtn = els.editSaveBtnBottom;
+    if (saveBtn && !state.editorKeypadOpen && !prefersReducedMotion()) {
+      const prevText = saveBtn.textContent;
+      saveBtn.textContent = state.editingTx ? '✓ 已更新' : '✓ 已記帳';
+      saveBtn.classList.add('is-saved');
+      window.setTimeout(() => {
+        saveBtn.classList.remove('is-saved');
+        saveBtn.textContent = prevText;
+      }, 220);
+    }
+    closeEditSheet({ preserveDraft: false, animate: true });
     renderAll();
     void runBackgroundSync();
   }
@@ -3271,52 +3336,28 @@ function initBrowserApp() {
     void submitEditorTransaction({ keepOpen: false });
   });
 
+  if (els.editSaveBtnTop) {
+    els.editSaveBtnTop.addEventListener('click', () => {
+      void submitEditorTransaction({ keepOpen: false });
+    });
+  }
+
+  if (els.editSaveBtnBottom) {
+    els.editSaveBtnBottom.addEventListener('click', () => {
+      void submitEditorTransaction({ keepOpen: false });
+    });
+  }
+
   if (els.editSaveMoreBtn) {
     els.editSaveMoreBtn.addEventListener('click', () => {
       void submitEditorTransaction({ keepOpen: true });
     });
   }
 
-  if (els.calcSubmitBtn) {
-    let longPressTimer = null;
-    let suppressNextSubmitClick = false;
-    const clearLongPress = () => {
-      if (longPressTimer !== null) {
-        window.clearTimeout(longPressTimer);
-        longPressTimer = null;
-      }
-      els.calcSubmitBtn.classList.remove('is-long-press');
-    };
-    els.calcSubmitBtn.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 && e.pointerType === 'mouse') return;
-      if (state.editingTx || els.calcSubmitBtn.disabled) return;
-      suppressNextSubmitClick = false;
-      clearLongPress();
-      longPressTimer = window.setTimeout(() => {
-        longPressTimer = null;
-        suppressNextSubmitClick = true;
-        els.calcSubmitBtn.classList.add('is-long-press');
-        triggerHaptic('medium');
-        void submitEditorTransaction({ keepOpen: true });
-        window.setTimeout(() => {
-          els.calcSubmitBtn.classList.remove('is-long-press');
-        }, 160);
-      }, 420);
+  if (els.editSaveMoreBtnBottom) {
+    els.editSaveMoreBtnBottom.addEventListener('click', () => {
+      void submitEditorTransaction({ keepOpen: true });
     });
-    els.calcSubmitBtn.addEventListener('pointerup', clearLongPress);
-    els.calcSubmitBtn.addEventListener('pointercancel', clearLongPress);
-    els.calcSubmitBtn.addEventListener('pointerleave', clearLongPress);
-    els.calcSubmitBtn.addEventListener(
-      'click',
-      (e) => {
-        if (suppressNextSubmitClick) {
-          suppressNextSubmitClick = false;
-          e.preventDefault();
-          e.stopPropagation();
-        }
-      },
-      true,
-    );
   }
 
   if (els.sheetLedgerBtn) {
@@ -3441,7 +3482,11 @@ function initBrowserApp() {
     }
   });
 
-  async function handleConnectGoogle({ prompt = '', forceCreate = false } = {}) {
+  async function handleConnectGoogle({
+    prompt = '',
+    forceCreate = false,
+    forceAuth = false,
+  } = {}) {
     if (els.googleConnectBtn) {
       els.googleConnectBtn.disabled = true;
       els.googleConnectBtn.textContent = '連結中…';
@@ -3449,7 +3494,7 @@ function initBrowserApp() {
     if (els.recreateSheetBtn) els.recreateSheetBtn.disabled = true;
     if (els.connectionResult) els.connectionResult.hidden = true;
     try {
-      const res = await syncEngine.connectAndInit({ prompt, forceCreate });
+      const res = await syncEngine.connectAndInit({ prompt, forceCreate, forceAuth });
       if (els.connectionResult) els.connectionResult.hidden = false;
       if (res.ok) {
         state.needsReauth = false;
@@ -3483,8 +3528,11 @@ function initBrowserApp() {
 
   if (els.googleConnectBtn) {
     els.googleConnectBtn.addEventListener('click', () => {
-      const shouldPromptAccount = !store.getConfig().accountEmail;
-      void handleConnectGoogle({ prompt: shouldPromptAccount ? 'select_account' : '' });
+      const isAlreadyConnected =
+        store.hasValidConfig() && googleAuth.hasUsableSession() && !state.needsReauth;
+      const prompt =
+        isAlreadyConnected || !store.getConfig().accountEmail ? 'select_account' : 'consent';
+      void handleConnectGoogle({ prompt, forceAuth: true });
     });
   }
 
@@ -3507,8 +3555,8 @@ function initBrowserApp() {
       els.syncSchemaBtn.textContent = '檢查中…';
       if (els.connectionResult) els.connectionResult.hidden = true;
       try {
-        if (!googleAuth.hasUsableSession()) {
-          await handleConnectGoogle({ prompt: '' });
+        if (state.needsReauth || !googleAuth.hasUsableSession()) {
+          await handleConnectGoogle({ prompt: 'consent', forceAuth: true });
           return;
         }
         const res = await syncEngine.syncSchema();
@@ -3781,6 +3829,19 @@ function initBrowserApp() {
           renderCatalogManager();
           if (els.noteModal && !els.noteModal.hidden) renderNoteHistoryChips();
           showToast(`已新增備註「${val.trim()}」`);
+          void runBackgroundSync();
+          return;
+        }
+        if (
+          (state.catalogTab === 'expenseCategories' || state.catalogTab === 'incomeCategories') &&
+          state.selectedCategoryForTags
+        ) {
+          const cleanTag = normalizeTagName(val);
+          store.addTag(state.selectedCategoryForTags, cleanTag);
+          if (els.catalogAddInput) els.catalogAddInput.value = '';
+          renderCatalogManager();
+          if (!els.editModal.hidden) renderEditorSheet();
+          showToast(`已新增標籤「${cleanTag}」`);
           void runBackgroundSync();
           return;
         }
